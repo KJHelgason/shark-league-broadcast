@@ -38,16 +38,16 @@ body.debug-backdrop .overlay-canvas {
 .debug-minimap-guide {
   display: none;
   position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 284px;
-  height: 284px;
+  left: 1655px;
+  top: 813px;
+  width: 253px;
+  height: 253px;
   border: 2px dashed rgba(34, 197, 94, 0.55);
   background: rgba(16, 38, 28, 0.42);
   color: rgba(134, 239, 172, 0.85);
   font-size: 11px;
   font-weight: 700;
-  letter-spacing: 0.14em;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
   align-items: center;
   justify-content: center;
@@ -1004,21 +1004,22 @@ body.debug-backdrop .debug-minimap-guide {
 }
 
 /* ==========================================================================
-   5A. BOTTOM-LEFT SELECTED CHAMPION STATS PANEL (X:12..288, Y:856..1080)
-   Worlds-style live focused champion vitals + 2x4 combat stats grid.
+   5A. BOTTOM-LEFT SELECTED CHAMPION STATS PANEL (X:0..272, Y:856..1080)
+   Flush left edge — exact 272px mirror of the 272px Minimap Container!
    ========================================================================== */
 .champ-focus-panel {
   position: absolute;
-  left: 12px;
+  left: 0;
   bottom: 0;
-  width: 276px;
+  width: 272px;
   height: 224px;
   z-index: 30;
   display: flex;
   flex-direction: column;
-  background: linear-gradient(180deg, rgba(13, 18, 32, 0.96) 0%, rgba(8, 12, 22, 0.98) 100%);
-  border: 1px solid var(--border-strong);
+  background: linear-gradient(180deg, rgba(13, 18, 32, 0.97) 0%, rgba(8, 12, 22, 0.99) 100%);
   border-top: 2px solid var(--blue-primary);
+  border-right: 1px solid rgba(255, 255, 255, 0.10);
+  border-left: 0;
   border-bottom: 0;
   box-shadow: var(--shadow-panel);
   backdrop-filter: blur(8px);
@@ -1304,9 +1305,158 @@ body.debug-backdrop .debug-minimap-guide {
 .cf-summ img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
 /* ==========================================================================
+   5B & 5C. WORLDS FEATURED PLAYER CAM PLACEHOLDER CARDS (Symmetric 148x224)
+   - Blue Player Card: X:272..420   (148x224) seamlessly welded left of Dock
+   - Red Player Card:  X:1500..1648 (148x224) seamlessly welded right of Dock
+   Full Continuous 0..1920px Lower-Third: 272 + 148 + 1080 + 148 + 272 = 1920!
+   ========================================================================== */
+.player-cam-card {
+  position: absolute;
+  bottom: 0;
+  width: 148px;
+  height: 224px;
+  z-index: 29;
+  display: flex;
+  flex-direction: column;
+  background: #090d17;
+  border-top: 2px solid var(--blue-primary);
+  border-bottom: 0;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  overflow: hidden;
+}
+.player-cam-card.blue {
+  left: 272px;
+  border-top-color: var(--blue-primary);
+}
+.player-cam-card.red {
+  left: 1500px;
+  border-top-color: var(--red-primary);
+}
+
+.pcam-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  overflow: hidden;
+}
+.player-cam-card.blue .pcam-stage {
+  background:
+    radial-gradient(ellipse 130px 120px at 50% 34%, rgba(43, 127, 255, 0.24), transparent 72%),
+    linear-gradient(180deg, #10192d 0%, #090e1a 100%);
+}
+.player-cam-card.red .pcam-stage {
+  background:
+    radial-gradient(ellipse 130px 120px at 50% 34%, rgba(238, 62, 84, 0.24), transparent 72%),
+    linear-gradient(180deg, #21101a 0%, #0c0912 100%);
+}
+
+.pcam-watermark {
+  position: absolute;
+  top: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 96px;
+  height: 96px;
+  opacity: 0.14;
+  filter: saturate(0.8);
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pcam-watermark .team-logo-wrap,
+.pcam-watermark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.pcam-silhouette {
+  position: relative;
+  z-index: 2;
+  width: 118px;
+  height: 154px;
+  display: block;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.68));
+}
+
+.pcam-top-badge {
+  position: absolute;
+  top: 7px;
+  left: 8px;
+  right: 8px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+.pcam-team-tag {
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: rgba(7, 10, 18, 0.82);
+}
+.pcam-team-tag.blue {
+  color: var(--blue-bright);
+  border: 1px solid rgba(92, 160, 255, 0.42);
+}
+.pcam-team-tag.red {
+  color: var(--red-bright);
+  border: 1px solid rgba(255, 107, 125, 0.42);
+}
+.pcam-role-tag {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: rgba(226, 232, 240, 0.72);
+  padding: 1px 4px;
+  background: rgba(7, 10, 18, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+}
+
+.pcam-nameplate {
+  height: 32px;
+  flex-shrink: 0;
+  padding: 0 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(180deg, rgba(6, 9, 17, 0.96) 0%, rgba(3, 5, 11, 0.99) 100%);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+}
+.player-cam-card.blue .pcam-nameplate {
+  border-top-color: rgba(43, 127, 255, 0.45);
+}
+.player-cam-card.red .pcam-nameplate {
+  border-top-color: rgba(238, 62, 84, 0.45);
+}
+.pcam-name {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+  line-height: 1;
+}
+
+/* ==========================================================================
    5. BOTTOM-CENTER PRIMARY DOCK (DEAD-CENTER X:420..1500, Y:856..1080 | 1080px)
    Dead-center at X = 960px directly beneath the Top Scorebar!
-   Strictly clears Champion Panel (X <= 288) and Minimap Container (X >= 1628)!
+   Welded flush between Blue Player Card (272..420) and Red Player Card (1500..1648)!
    ========================================================================== */
 .bottom-dock {
   position: absolute;
@@ -1571,112 +1721,95 @@ body.debug-backdrop .debug-minimap-guide {
   background: rgba(148, 163, 184, 0.35);
 }
 
-/* Rich Worlds Broadcast Minimap Container (284x284 100% transparent interior!) */
+/* Pixel-Exact Border-Only Worlds Minimap Container (NO labels, 0px snow leak!)
+   Outer box: X:1648..1920, Y:806..1080 (272x274)
+   Solid obsidian walls: top 7px, left 7px, right 12px, bottom 14px
+   100% transparent interior aperture: (1655, 813) -> (1908, 1066) = 253x253 px */
 .worlds-minimap-frame {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 292px;
-  height: 312px;
+  left: 1648px;
+  top: 806px;
+  width: 272px;
+  height: 274px;
   pointer-events: none;
-  z-index: 26;
+  z-index: 31;
   background: transparent;
 }
 
-/* Top metallic Worlds bezel sitting strictly ABOVE the 284x284 minimap (Y:768..796) */
-.mm-top-bezel {
+.mm-wall {
   position: absolute;
+  background: linear-gradient(180deg, rgba(13, 18, 32, 0.98) 0%, rgba(7, 10, 19, 0.99) 100%);
+  pointer-events: none;
+}
+.mm-wall.top {
   left: 0;
   right: 0;
   top: 0;
-  height: 28px;
-  padding: 0 10px 0 12px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  background: linear-gradient(180deg, rgba(16, 22, 38, 0.98) 0%, rgba(9, 13, 23, 0.96) 100%);
-  border-top: 2px solid var(--gold-bright);
-  border-left: 2px solid rgba(232, 194, 102, 0.78);
-  border-bottom: 1px solid rgba(232, 194, 102, 0.45);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 245, 214, 0.22),
-    -4px -4px 18px rgba(3, 6, 14, 0.72);
+  height: 7px;
+  border-top: 2px solid rgba(232, 194, 102, 0.88);
+  border-left: 2px solid rgba(232, 194, 102, 0.88);
+  box-shadow: 0 -4px 14px rgba(3, 6, 14, 0.65);
 }
-.mm-bezel-left {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-.mm-live-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #38e59b;
-  box-shadow: 0 0 8px rgba(56, 229, 155, 0.75);
-}
-.mm-bezel-title {
-  font-family: var(--font-display);
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  color: var(--text-cream);
-  line-height: 1;
-}
-.mm-bezel-patch {
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  color: var(--gold-bright);
-  padding: 2px 6px;
-  background: rgba(232, 194, 102, 0.14);
-  border: 1px solid rgba(232, 194, 102, 0.42);
-}
-
-/* Solid obsidian-gold vertical left casing strictly to the LEFT of the 284x284 map (X:1628..1636) */
-.mm-left-casing {
-  position: absolute;
+.mm-wall.left {
   left: 0;
-  top: 28px;
+  top: 7px;
   bottom: 0;
-  width: 8px;
-  background: linear-gradient(90deg, rgba(16, 22, 38, 0.98) 0%, rgba(8, 12, 22, 0.96) 100%);
-  border-left: 2px solid rgba(232, 194, 102, 0.78);
-  border-right: 1px solid rgba(232, 194, 102, 0.36);
-  box-shadow: -6px 0 18px rgba(3, 6, 14, 0.72);
+  width: 7px;
+  border-left: 2px solid rgba(232, 194, 102, 0.88);
+  box-shadow: -4px 0 14px rgba(3, 6, 14, 0.65);
+}
+.mm-wall.right {
+  right: 0;
+  top: 7px;
+  bottom: 0;
+  width: 12px;
+}
+.mm-wall.bottom {
+  left: 7px;
+  right: 12px;
+  bottom: 0;
+  height: 14px;
 }
 
-/* 284x284 100% transparent minimap aperture — zero pixels obstructed */
+/* Exact 253x253 100% transparent aperture at (1655, 813) -> (1908, 1066) */
 .mm-aperture {
   position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 284px;
-  height: 284px;
+  left: 7px;
+  top: 7px;
+  width: 253px;
+  height: 253px;
   background: transparent;
+  box-shadow: inset 0 0 0 1px rgba(232, 194, 102, 0.42);
 }
 .mm-corner {
   position: absolute;
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   pointer-events: none;
 }
 .mm-corner.tl {
-  top: -2px;
-  left: -2px;
-  border-top: 2px solid var(--gold-bright);
-  border-left: 2px solid var(--gold-bright);
+  top: -1px;
+  left: -1px;
+  border-top: 2px solid #f7df9d;
+  border-left: 2px solid #f7df9d;
 }
 .mm-corner.tr {
-  top: -2px;
-  right: 0;
-  border-top: 2px solid var(--gold-bright);
-  border-right: 2px solid rgba(232, 194, 102, 0.65);
+  top: -1px;
+  right: -1px;
+  border-top: 2px solid #f7df9d;
+  border-right: 2px solid #f7df9d;
 }
 .mm-corner.bl {
-  bottom: 0;
-  left: -2px;
-  border-bottom: 2px solid rgba(232, 194, 102, 0.65);
-  border-left: 2px solid var(--gold-bright);
+  bottom: -1px;
+  left: -1px;
+  border-bottom: 2px solid #f7df9d;
+  border-left: 2px solid #f7df9d;
+}
+.mm-corner.br {
+  bottom: -1px;
+  right: -1px;
+  border-bottom: 2px solid #f7df9d;
+  border-right: 2px solid #f7df9d;
 }
 
 /* Pure Worlds Center Spine: Uncluttered Lane Gold Diff + Side Lead Bar (No Role Icons) */

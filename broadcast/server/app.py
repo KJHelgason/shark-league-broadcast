@@ -659,6 +659,9 @@ class BroadcastServerApp:
         self._last_recorded_fight_id: Optional[str] = None
         self._comms_armed_for_game: Optional[int] = None
         self._hud_configured_for_game: Optional[int] = None
+        self._hud_reverified_for_game: Optional[int] = None
+        self._last_hud_verify_wall: float = 0.0
+        self._last_live_t_game_s: float = -1.0
         self._game_ended_for_game: Optional[int] = None
         self._loading_entered_for_game: Optional[int] = None
         self._current_match_id: str = self._compute_match_id()
@@ -1589,25 +1592,85 @@ class BroadcastServerApp:
                     sf.set_phase("live")
                     await self._sync_obs_scene_for_phase("live")
 
-            # Auto-configure clean Worlds Spectator HUD + unlock camera via official /replay/render once per game
+            # Auto-configure clean Worlds Spectator HUD + unlock camera via official /replay/render,
+            # re-verify once at t >= 3.0s (after Riot HUD finishes init), and periodically ensure
+            # Riot's native top-middle/bottom-left chrome never reappears (with unlock_camera=False
+            # on re-applies so we never disturb the running camera).
             if (
                 self.mode == "live"
                 and self._replay_api is not None
-                and self._hud_configured_for_game != game_num
                 and frame.source_health.get("liveclient", False)
             ):
-                try:
-                    res = self._replay_api.configure_broadcast_hud(
-                        hide_native_scoreboard=True,
-                        hide_native_top_bar=True,
-                        unlock_camera=True,
-                        baseline_fov=46.0,
-                    )
-                    if res is not None:
-                        self._hud_configured_for_game = game_num
-                except Exception as exc:
-                    logger.debug("configure_broadcast_hud warning: %s", exc)
-                    phase = sf.state.phase
+                now_hud = time.monotonic()
+                rewound = self._last_live_t_game_s >= 0.0 and (frame.t_game_s + 5.0 < self._last_live_t_game_s)
+                self._last_live_t_game_s = float(frame.t_game_s)
+                if rewound:
+                    self._hud_reverified_for_game = None
+                    self._last_hud_verify_wall = 0.0
+
+                def _hud_kwargs(*, unlock_camera: bool, baseline_fov: Optional[float] = None) -> Dict[str, Any]:
+                    kw: Dict[str, Any] = {
+                        "hide_native_scoreboard": True,
+                        "hide_native_top_bar": True,
+                        "unlock_camera": unlock_camera,
+                    }
+                    if baseline_fov is not None:
+                        kw["baseline_fov"] = baseline_fov
+                    try:
+                        params = inspect.signature(self._replay_api.configure_broadcast_hud).parameters
+                        if "hide_side_frames" in params or any(
+                            p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+                        ):
+                            kw["hide_side_frames"] = False
+                    except Exception:
+                        pass
+                    return kw
+
+                if self._hud_configured_for_game != game_num:
+                    try:
+                        res = await asyncio.to_thread(
+                            self._replay_api.configure_broadcast_hud,
+                            **_hud_kwargs(unlock_camera=True, baseline_fov=46.0),
+                        )
+                        if res is not None:
+                            self._hud_configured_for_game = game_num
+                            self._last_hud_verify_wall = now_hud
+                    except Exception as exc:
+                        logger.debug("configure_broadcast_hud warning: %s", exc)
+                elif self._hud_reverified_for_game != game_num and frame.t_game_s >= 3.0:
+                    try:
+                        res = await asyncio.to_thread(
+                            self._replay_api.configure_broadcast_hud,
+                            **_hud_kwargs(unlock_camera=False),
+                        )
+                        if res is not None:
+                            self._hud_reverified_for_game = game_num
+                            self._last_hud_verify_wall = now_hud
+                    except Exception as exc:
+                        logger.debug("configure_broadcast_hud t>=3s re-apply warning: %s", exc)
+                elif (now_hud - self._last_hud_verify_wall) >= 8.0:
+                    self._last_hud_verify_wall = now_hud
+                    try:
+                        render = await asyncio.to_thread(self._replay_api.get_render)
+                        if isinstance(render, dict):
+                            clutter_keys = (
+                                "interfaceScore",
+                                "interfaceScoreboard",
+                                "interfaceTarget",
+                                "interfaceReplay",
+                                "interfaceTimeline",
+                                "interfaceChat",
+                                "interfaceNeutralTimers",
+                                "interfaceQuests",
+                                "interfaceAnnounce",
+                            )
+                            if any(bool(render.get(k)) for k in clutter_keys):
+                                await asyncio.to_thread(
+                                    self._replay_api.configure_broadcast_hud,
+                                    **_hud_kwargs(unlock_camera=False),
+                                )
+                    except Exception as exc:
+                        logger.debug("configure_broadcast_hud watchdog warning: %s", exc)
 
             # Auto-switch live <-> draft <-> loading in sim when seeking chapters
             if self.mode == "sim" and self._manual_phase_lock is None:
@@ -2058,6 +2121,10 @@ class BroadcastServerApp:
         self._manual_phase_lock = None
         self._last_recorded_fight_id = None
         self._comms_armed_for_game = None
+        self._hud_configured_for_game = None
+        self._hud_reverified_for_game = None
+        self._last_hud_verify_wall = 0.0
+        self._last_live_t_game_s = -1.0
         self._game_ended_for_game = None
         self._loading_entered_for_game = None
         self._loading_state = LoadingScreenState(

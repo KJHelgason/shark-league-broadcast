@@ -300,13 +300,16 @@ function renderTopLeftRail(frame, config, powerPlay) {
     el('topPitPill').classList.toggle('imminent', (obj.top_pit_eta_s || 999) <= 45);
   }
 
-  const drakeRaw = obj.next_drake_type || 'Infernal';
-  el('drakeLabel').textContent = drakeFullName(drakeRaw);
+  const drakeRaw = obj.next_drake_type || 'Dragon';
+  const isNeutralDrake = ['dragon', 'neutral', 'unknown', ''].includes(String(drakeRaw).trim().toLowerCase());
+  el('drakeLabel').textContent = isNeutralDrake ? 'DRAGON' : drakeFullName(drakeRaw);
   const drakeIcoEl = el('drakeIco');
-  const drakeCls = drakeCssClass(drakeRaw);
-  if (drakeIcoEl.dataset.sig !== drakeCls) {
-    drakeIcoEl.dataset.sig = drakeCls;
-    drakeIcoEl.innerHTML = svgDrakeIcon(drakeRaw);
+  const drakeSig = isNeutralDrake ? 'neutral-dragon' : drakeCssClass(drakeRaw);
+  if (drakeIcoEl.dataset.sig !== drakeSig) {
+    drakeIcoEl.dataset.sig = drakeSig;
+    drakeIcoEl.innerHTML = isNeutralDrake
+      ? `<img class="obj-asset-ico" src="/assets/objectives/dragon.png" alt="Dragon" loading="eager" onerror="this.outerHTML=''">`
+      : svgDrakeIcon(drakeRaw);
   }
 
   const drakeVal = el('drakeVal');
@@ -1228,6 +1231,68 @@ function renderChampionFocusPanel(frame, config, camera) {
 }
 
 /* ==========================================================================
+   5B & 5C. WORLDS FEATURED PLAYER CAM PLACEHOLDER CARDS (Blue Left + Red Right)
+   ========================================================================== */
+function renderPlayerCamCards(frame, config) {
+  const b = frame.blue || {};
+  const r = frame.red || {};
+  const cfgB = config.blue_team || {};
+  const cfgR = config.red_team || {};
+  const bTag = b.tag || cfgB.tag || 'BLU';
+  const rTag = r.tag || cfgR.tag || 'RED';
+  const bLogo = b.logo_url || cfgB.logo_url || '';
+  const rLogo = r.logo_url || cfgR.logo_url || '';
+
+  const blues = sortTeamPlayers(frame.players, 'blue');
+  const reds = sortTeamPlayers(frame.players, 'red');
+  const roleShortMap = { TOP: 'TOP', JUNGLE: 'JGL', MIDDLE: 'MID', BOTTOM: 'BOT', UTILITY: 'SUP' };
+
+  const resolveFeatured = (sidePlayers, explicitName, fallbackRoster) => {
+    const targetLow = String(explicitName || '').trim().toLowerCase();
+    let matched =
+      (targetLow &&
+        sidePlayers.find((p) => String(p.display_name || '').toLowerCase().includes(targetLow))) ||
+      sidePlayers.find((p) => String(p.role || '').toUpperCase() === 'MIDDLE') ||
+      sidePlayers[0] ||
+      null;
+    if (matched) {
+      const roleKey = String(matched.role || 'TOP').toUpperCase();
+      return {
+        name: matched.display_name || explicitName || 'PLAYER',
+        role: roleShortMap[roleKey] || roleKey.slice(0, 3),
+      };
+    }
+    const roster = Array.isArray(fallbackRoster) ? fallbackRoster : [];
+    const fallbackName = explicitName || roster[2] || roster[0] || 'PLAYER';
+    const rIdx = roster.findIndex((x) => String(x || '').toLowerCase() === String(fallbackName).toLowerCase());
+    const roleByIdx = ['TOP', 'JGL', 'MID', 'BOT', 'SUP'][rIdx >= 0 ? rIdx : 0] || 'TOP';
+    return { name: fallbackName, role: roleByIdx };
+  };
+
+  const featBlue = resolveFeatured(blues, config.featured_player_blue || '', cfgB.roster);
+  const featRed = resolveFeatured(reds, config.featured_player_red || config.featured_player || '', cfgR.roster);
+
+  if (el('pcamBlueTag')) el('pcamBlueTag').textContent = bTag;
+  if (el('pcamBlueRole')) el('pcamBlueRole').textContent = featBlue.role;
+  if (el('pcamBlueName')) el('pcamBlueName').textContent = String(featBlue.name).toUpperCase();
+
+  if (el('pcamRedTag')) el('pcamRedTag').textContent = rTag;
+  if (el('pcamRedRole')) el('pcamRedRole').textContent = featRed.role;
+  if (el('pcamRedName')) el('pcamRedName').textContent = String(featRed.name).toUpperCase();
+
+  const bWm = el('pcamBlueWatermark');
+  if (bWm && bWm.dataset.sig !== `${bTag}|${bLogo}`) {
+    bWm.dataset.sig = `${bTag}|${bLogo}`;
+    bWm.innerHTML = renderTeamLogoHtml({ tag: bTag, logo_url: bLogo }, 'blue');
+  }
+  const rWm = el('pcamRedWatermark');
+  if (rWm && rWm.dataset.sig !== `${rTag}|${rLogo}`) {
+    rWm.dataset.sig = `${rTag}|${rLogo}`;
+    rWm.innerHTML = renderTeamLogoHtml({ tag: rTag, logo_url: rLogo }, 'red');
+  }
+}
+
+/* ==========================================================================
    MASTER RENDER TICK
    ========================================================================== */
 function setBottomDockView(kind) {
@@ -1276,7 +1341,7 @@ function render(state) {
   renderMicroToast(slots.micro_toast);
   renderTopRightCard(slots.top_right_card, frame, config);
   renderChampionFocusPanel(frame, config, state.camera);
-  if (el('mmPatchTag')) el('mmPatchTag').textContent = `PATCH ${config.patch || '26.22'}`;
+  renderPlayerCamCards(frame, config);
 
   const dockChanged = setBottomDockView(dockKind);
   if (dockKind === 'scoreboard') {

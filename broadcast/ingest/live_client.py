@@ -236,7 +236,7 @@ class LiveClientPoller:
         self._last_drake_kill_t: Optional[float] = None
         self._last_baron_kill_t: Optional[float] = None
         self._soul_type: Optional[str] = None
-        self._next_drake_type: str = "Infernal"
+        self._next_drake_type: str = "Dragon"
         self._prev_items: Dict[int, set[int]] = {i: set() for i in range(10)}
         self._prev_quests: Dict[int, bool] = {i: False for i in range(10)}
         self._player_team_by_name: Dict[str, Literal["blue", "red"]] = {}
@@ -256,7 +256,7 @@ class LiveClientPoller:
         self._last_drake_kill_t = None
         self._last_baron_kill_t = None
         self._soul_type = None
-        self._next_drake_type = "Infernal"
+        self._next_drake_type = "Dragon"
         self._prev_items = {i: set() for i in range(10)}
         self._prev_quests = {i: False for i in range(10)}
         self._player_team_by_name = {}
@@ -341,9 +341,15 @@ class LiveClientPoller:
     ) -> Tuple[TelemetryFrame, List[GameEvent]]:
         """Pure conversion from raw Riot Live Client payloads into TelemetryFrame + GameEvents."""
         t_game_s = float(gamestats.get("gameTime") or 0.0)
-        terrain = str(gamestats.get("mapTerrain") or "")
-        if terrain and terrain in DRAGON_TYPE_NORM:
-            self._next_drake_type = DRAGON_TYPE_NORM[terrain]
+        terrain = str(gamestats.get("mapTerrain") or "").strip()
+        terrain_norm = DRAGON_TYPE_NORM.get(terrain) or DRAGON_TYPE_NORM.get(terrain.title())
+        soul_claimed_now = len(self._team_drakes["blue"]) >= 4 or len(self._team_drakes["red"]) >= 4
+        if soul_claimed_now:
+            self._next_drake_type = "Elder"
+        elif terrain_norm and terrain_norm != "Elder":
+            self._next_drake_type = terrain_norm
+        elif not terrain or terrain.lower() in ("default", "none", "unknown"):
+            self._next_drake_type = "Dragon"
 
         # 1. Organize 10 players by (side, role) -> slots 0..4 blue, 5..9 red
         by_side: Dict[str, List[Dict[str, Any]]] = {"blue": [], "red": []}
@@ -441,8 +447,10 @@ class LiveClientPoller:
                         self._elder_buff_end[side_of_killer] = ev_t + 150.0
                     else:
                         self._team_drakes[side_of_killer].append(dtype)
-                        if len(self._team_drakes[side_of_killer]) >= 4 and not self._soul_type:
-                            self._soul_type = dtype
+                        if len(self._team_drakes[side_of_killer]) >= 4:
+                            if not self._soul_type:
+                                self._soul_type = dtype
+                            self._next_drake_type = "Elder"
                 self._last_drake_kill_t = ev_t
             elif ev_name == "HordeKill":
                 if side_of_killer in ("blue", "red"):

@@ -50,8 +50,15 @@ BOT_2V2_FRAME_RADIUS = 0.155   # Worlds Bot 2v2 framing radius (~2300u, holds bo
 GANK_APPROACH_RADIUS = 0.13    # Pre-gank jungler/roamer approach precursor radius (~1930u)
 LANING_MAX_HEIGHT_Y = 2350.0   # Cap calm 1v1 overhead height
 BOT_2V2_MAX_HEIGHT_Y = 2450.0  # Cap calm Bot 2v2 overhead height (never zooms to orbit)
-HUD_CENTER_Z_FACTOR = 0.760    # 56-deg pitch + 224px bottom dock -> centers action at Y=468px
+SKIRMISH_MAX_HEIGHT_Y = 2850.0 # Cap skirmish / deadly-fight overhead height
+TEAMFIGHT_MAX_HEIGHT_Y = 3050.0 # Cap true 5v5 teamfight overhead height
+COMBAT_ENGAGED_ENEMY_RADIUS = 0.115  # Champion is actively engaged if enemy <= 0.115 (~1700u)
+COMBAT_CORE_RADIUS = 0.130           # Keep fight box tight around active combat core (~1930u)
+HUD_CENTER_Z_FACTOR = 0.720    # 56-deg pitch + 224px bottom dock -> centers Top/Mid/Bot at Y~440-480px
 SOUTH_SAFE_Z_FACTOR = 0.413    # South viewport margin so bottom support never clips behind HUD
+# Inside Riot's exact 255x255 minimap square (1654, 812, 1909, 1067), playable terrain has
+# ~7px (0.0275 norm) black padding on all 4 edges -> unpad to true [0..14870] world coords!
+MINIMAP_BORDER_PAD_NORM = 0.0275
 SEQ_ROLLOUT_DTS: Tuple[float, ...] = (
     0.0, 0.06, 0.12, 0.20, 0.30, 0.42, 0.56, 0.72, 0.90, 1.12, 1.38, 1.75
 )
@@ -96,6 +103,19 @@ def _caster_mouse_override_active() -> bool:
 
 def _dist(a: Tuple[float, float], b: Tuple[float, float]) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+def _norm_to_world(pt: Tuple[float, float]) -> Tuple[float, float]:
+    """Convert normalized minimap ``(nx, ny)`` into calibrated Summoner's Rift world ``(x, z)``.
+
+    Removes the 7px (2.75%) black inner margin inside Riot's 255x255 minimap box so Top,
+    Mid, and Bot all project onto exact world coordinates without edge bias.
+    """
+    pad = MINIMAP_BORDER_PAD_NORM
+    span = 1.0 - 2.0 * pad
+    ux = max(0.015, min(0.985, (float(pt[0]) - pad) / span))
+    uz = max(0.015, min(0.985, (float(pt[1]) - pad) / span))
+    return ux * MAP_WORLD_SIZE, uz * MAP_WORLD_SIZE
 
 
 def _is_base_pos(pos: Tuple[float, float]) -> bool:
@@ -914,8 +934,9 @@ class AutoCameraDirector:
         """
         if self.replay_api is None or not pts_norm:
             return
-        xs = [max(0.03, min(0.97, float(pt[0]))) * MAP_WORLD_SIZE for pt in pts_norm]
-        zs = [max(0.03, min(0.97, float(pt[1]))) * MAP_WORLD_SIZE for pt in pts_norm]
+        world_pts = [_norm_to_world((float(pt[0]), float(pt[1]))) for pt in pts_norm]
+        xs = [wp[0] for wp in world_pts]
+        zs = [wp[1] for wp in world_pts]
         if weights and len(weights) == len(xs):
             ws = [max(0.0, float(w)) for w in weights]
             w_sum = sum(ws)
@@ -943,9 +964,9 @@ class AutoCameraDirector:
         fov_scale = math.tan(math.radians(desired_fov * 0.5)) / math.tan(math.radians(23.0))
         req_y_x = (span_x + 700.0) / (1.365 * fov_scale)
         req_y_z = (span_z + 500.0) / (0.860 * fov_scale)
-        base_y = 2850.0 if teamfight_active else (2550.0 if in_fight else 2150.0)
+        base_y = 2800.0 if teamfight_active else (2550.0 if in_fight else 2150.0)
         calm_cap = BOT_2V2_MAX_HEIGHT_Y if is_bot_2v2 else LANING_MAX_HEIGHT_Y
-        max_y = 3050.0 if teamfight_active else (2800.0 if in_fight else calm_cap)
+        max_y = TEAMFIGHT_MAX_HEIGHT_Y if teamfight_active else (SKIRMISH_MAX_HEIGHT_Y if in_fight else calm_cap)
         raw_y = max(base_y, min(max_y, max(req_y_x, req_y_z)))
 
         # Reset height hold on cross-map broadcast cuts so a cut from a wide teamfight
@@ -1366,96 +1387,114 @@ class AutoCameraDirector:
         anchor_deadly = best_is_deadly if (anchor_player is best_player) else False
         anchor_team = _player_team(anchor_player)
 
+        # Combat Core Priority Filter: identify champions actively engaged in a clash
+        # (opposing living enemy <= 0.115 norm, OR active combat damage, OR recent kill target)
+        # so fight framing NEVER pans away or zooms to orbit for a peripheral bystander recalling in a bush!
+        engaged_sels: set[str] = set()
+        for pl in players:
+            if pl.is_dead:
+                continue
+            psel = self._selection_key(pl)
+            pp = filt_by_sel.get(psel)
+            if pp is None:
+                continue
+            pl_team = _player_team(pl)
+            pl_enemies = red_pos if pl_team == "blue" else blue_pos
+            enemy_in_clash = any(_dist(pp, ep) <= COMBAT_ENGAGED_ENEMY_RADIUS for _, ep in pl_enemies)
+            taking_dmg = tick_drops.get(psel, 0.0) >= 0.04 or burst_drops.get(psel, 0.0) >= 0.12
+            is_kill_actor = bool(
+                self._recent_kill_target
+                and t <= self._recent_kill_until_s
+                and psel.lower() == self._recent_kill_target.lower()
+            )
+            if enemy_in_clash or taking_dmg or is_kill_actor:
+                engaged_sels.add(psel)
+
+        def _build_combat_core(seed_pos: Tuple[float, float]) -> Tuple[List[Tuple[float, float]], List[float]]:
+            """Keep ONLY actively engaged combatants within <= 0.130 of the combat-core centroid."""
+            core_pts: List[Tuple[float, float]] = [seed_pos]
+            for pl in players:
+                if pl.is_dead:
+                    continue
+                psel = self._selection_key(pl)
+                if psel not in engaged_sels:
+                    continue
+                pp = filt_by_sel.get(psel)
+                if pp is None or pp == seed_pos:
+                    continue
+                if _dist(seed_pos, pp) <= COMBAT_CORE_RADIUS:
+                    core_pts.append(pp)
+            # Re-center around the engaged core centroid & prune any peripheral straggler > 0.130
+            if len(core_pts) >= 2:
+                mx = sum(p[0] for p in core_pts) / len(core_pts)
+                my = sum(p[1] for p in core_pts) / len(core_pts)
+                tight = [p for p in core_pts if _dist((mx, my), p) <= COMBAT_CORE_RADIUS]
+                if tight:
+                    core_pts = tight
+            return core_pts, [1.0] * len(core_pts)
+
         framed_pts: List[Tuple[float, float]] = []
         framed_weights: List[float] = []
         is_bot_2v2_frame = False
 
         if anchor_deadly and anchor_pos is not None:
-            framed_pts.append(anchor_pos)
-            framed_weights.append(1.0)
-            for pl in players:
-                if pl is anchor_player or pl.is_dead:
-                    continue
-                pp = filt_by_sel.get(self._selection_key(pl))
-                if pp is None:
-                    continue
-                d = _dist(anchor_pos, pp)
-                if d <= 0.18:
-                    framed_pts.append(pp)
-                    framed_weights.append(max(0.25, min(1.0, (0.18 - d) / 0.06)))
+            framed_pts, framed_weights = _build_combat_core(anchor_pos)
+        elif in_fight and anchor_pos is not None:
+            framed_pts, framed_weights = _build_combat_core(anchor_pos)
         elif in_fight and anchor_player is best_player and fight_cluster_pts:
-            # Frame center of mass of the combat cluster (ignore isolated fleeing outliers > 0.24)
-            if anchor_pos is not None:
-                framed_pts = [pt for pt in fight_cluster_pts if _dist(anchor_pos, pt) <= 0.24] or list(fight_cluster_pts)
-            else:
-                framed_pts = list(fight_cluster_pts)
-            framed_weights = [1.0] * len(framed_pts)
+            framed_pts, framed_weights = _build_combat_core(fight_cluster_pts[0])
         elif anchor_pos is not None:
             framed_pts.append(anchor_pos)
             framed_weights.append(1.0)
-            if in_fight:
-                # Active skirmish: include nearby combatants within 0.16
-                r_max = 0.16
-                for pl in players:
-                    if pl is anchor_player or pl.is_dead:
+            # Authentic Worlds Laning Framing:
+            #   - Bot 2v2: include ALL living bot laners (both ADCs + both Supports within 0.155)
+            #   - Top/Mid 1v1: include opposing laner up to 0.145
+            #   - Exclude routine farming JUNGLE unless actively ganking (<= 0.13 & closing/combat)
+            is_bot_anchor = anchor_player.role in ("BOTTOM", "UTILITY")
+            r_max = BOT_2V2_FRAME_RADIUS if is_bot_anchor else LANING_FRAME_RADIUS
+            for pl in players:
+                if pl is anchor_player or pl.is_dead:
+                    continue
+                pl_sel = self._selection_key(pl)
+                pp = filt_by_sel.get(pl_sel)
+                if pp is None:
+                    continue
+                d = _dist(anchor_pos, pp)
+                if d > r_max:
+                    continue
+                pl_team = _player_team(pl)
+                if is_bot_anchor:
+                    # Include ALL bot-lane participants (both ADCs + both Supports!)
+                    is_bot_participant = pl.role in ("BOTTOM", "UTILITY")
+                    is_ganking_jgl = (
+                        pl.role == "JUNGLE"
+                        and (pl_sel in ganking_sels or d <= 0.10 or tick_drops.get(pl_sel, 0.0) >= 0.04)
+                    )
+                    if not (is_bot_participant or is_ganking_jgl):
                         continue
-                    pp = filt_by_sel.get(self._selection_key(pl))
-                    if pp is None:
+                    is_bot_2v2_frame = True
+                    # Full weight (1.0) for all 4 bot laners inside 0.135 so none gets cropped!
+                    w = 1.0 if (is_bot_participant and d <= 0.135) else max(0.35, min(1.0, (r_max - d) / 0.035))
+                    framed_pts.append(pp)
+                    framed_weights.append(w)
+                else:
+                    is_opp_laner = pl_team != anchor_team and (
+                        pl.role != "JUNGLE" or anchor_player.role == "JUNGLE"
+                    )
+                    is_ganking_jgl = (
+                        pl.role == "JUNGLE"
+                        and (pl_sel in ganking_sels or d <= 0.10 or tick_drops.get(pl_sel, 0.0) >= 0.04)
+                    )
+                    is_roaming_ally = (
+                        pl_team == anchor_team
+                        and pl.role != "JUNGLE"
+                        and d <= 0.11
+                    )
+                    if not (is_opp_laner or is_ganking_jgl or is_roaming_ally):
                         continue
-                    d = _dist(anchor_pos, pp)
-                    if d <= r_max:
-                        framed_pts.append(pp)
-                        framed_weights.append(max(0.20, min(1.0, (r_max - d) / (0.35 * r_max))))
-            else:
-                # Authentic Worlds Laning Framing:
-                #   - Bot 2v2: include ALL living bot laners (both ADCs + both Supports within 0.155)
-                #   - Top/Mid 1v1: include opposing laner up to 0.145
-                #   - Exclude routine farming JUNGLE unless actively ganking (<= 0.13 & closing/combat)
-                is_bot_anchor = anchor_player.role in ("BOTTOM", "UTILITY")
-                r_max = BOT_2V2_FRAME_RADIUS if is_bot_anchor else LANING_FRAME_RADIUS
-                for pl in players:
-                    if pl is anchor_player or pl.is_dead:
-                        continue
-                    pl_sel = self._selection_key(pl)
-                    pp = filt_by_sel.get(pl_sel)
-                    if pp is None:
-                        continue
-                    d = _dist(anchor_pos, pp)
-                    if d > r_max:
-                        continue
-                    pl_team = _player_team(pl)
-                    if is_bot_anchor:
-                        # Include ALL bot-lane participants (both ADCs + both Supports!)
-                        is_bot_participant = pl.role in ("BOTTOM", "UTILITY")
-                        is_ganking_jgl = (
-                            pl.role == "JUNGLE"
-                            and (pl_sel in ganking_sels or d <= 0.10 or tick_drops.get(pl_sel, 0.0) >= 0.04)
-                        )
-                        if not (is_bot_participant or is_ganking_jgl):
-                            continue
-                        is_bot_2v2_frame = True
-                        # Full weight (1.0) for all 4 bot laners inside 0.135 so none gets cropped!
-                        w = 1.0 if (is_bot_participant and d <= 0.135) else max(0.35, min(1.0, (r_max - d) / 0.035))
-                        framed_pts.append(pp)
-                        framed_weights.append(w)
-                    else:
-                        is_opp_laner = pl_team != anchor_team and (
-                            pl.role != "JUNGLE" or anchor_player.role == "JUNGLE"
-                        )
-                        is_ganking_jgl = (
-                            pl.role == "JUNGLE"
-                            and (pl_sel in ganking_sels or d <= 0.10 or tick_drops.get(pl_sel, 0.0) >= 0.04)
-                        )
-                        is_roaming_ally = (
-                            pl_team == anchor_team
-                            and pl.role != "JUNGLE"
-                            and d <= 0.11
-                        )
-                        if not (is_opp_laner or is_ganking_jgl or is_roaming_ally):
-                            continue
-                        w = 1.0 if d <= 0.12 else max(0.25, min(1.0, (r_max - d) / 0.035))
-                        framed_pts.append(pp)
-                        framed_weights.append(w)
+                    w = 1.0 if d <= 0.12 else max(0.25, min(1.0, (r_max - d) / 0.035))
+                    framed_pts.append(pp)
+                    framed_weights.append(w)
 
         if should_switch:
             self._current_target = best_sel

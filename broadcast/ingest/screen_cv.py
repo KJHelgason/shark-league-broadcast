@@ -126,8 +126,8 @@ class SpectatorROIProfile:
     # Native Spectator Top-Bar Team Gold boxes
     top_gold_blue: Tuple[int, int, int, int] = (730, 8, 825, 36)
     top_gold_red: Tuple[int, int, int, int] = (1095, 8, 1190, 36)
-    # Native Spectator Minimap crop (bottom right)
-    minimap_box: Tuple[int, int, int, int] = (1636, 796, 1920, 1080)
+    # Exact pixel-calibrated Spectator Minimap square at 1920x1080 (MinimapScaleSpectator=1.0000 -> 255x255)
+    minimap_box: Tuple[int, int, int, int] = (1654, 812, 1909, 1067)
 
 
 @dataclass
@@ -380,12 +380,14 @@ class ScreenCVExtractor:
         self,
         profile: Optional[SpectatorROIProfile] = None,
         minimap_positions_enabled: bool = True,
+        sidebar_cv_enabled: bool = True,
         capturer: Optional[ScreenCapturer] = None,
         cache_dir: Optional[Path] = None,
         require_league_foreground: bool = True,
     ) -> None:
         self.profile = profile or SpectatorROIProfile()
         self.minimap_positions_enabled = bool(minimap_positions_enabled)
+        self.sidebar_cv_enabled = bool(sidebar_cv_enabled)
         self._custom_capturer = capturer is not None
         self.capturer = capturer or ScreenCapturer()
         self.cache_dir = Path(cache_dir) if cache_dir is not None else _DEFAULT_CACHE_DIR
@@ -471,6 +473,23 @@ class ScreenCVExtractor:
             }
         return players_cv
 
+    def set_sidebar_cv_enabled(self, enabled: bool) -> None:
+        """Toggle sidebar HP/Mana/Ult/Summ pixel extraction (disable when interfaceFrames=False)."""
+        self.sidebar_cv_enabled = bool(enabled)
+
+    def _empty_players_cv(self) -> Dict[int, Dict[str, Any]]:
+        return {
+            slot: {
+                "hp_pct": None,
+                "mana_pct": None,
+                "ult_ready": None,
+                "summ_ready": None,
+                "summ_cd_s": None,
+                "pos_norm": None,
+            }
+            for slot in range(10)
+        }
+
     def capture_and_extract(
         self,
         t_game_s: float,
@@ -495,22 +514,29 @@ class ScreenCVExtractor:
                 }
         self.last_skip_reason = None
 
-        # Ultra-fast zero-copy path: mss partial ROIs (12.5% of 1080p) -> Rust _cv_native
+        # Ultra-fast zero-copy path: mss partial ROIs -> Rust _cv_native
         if _cv_native is not None and self.capturer.backend == "mss":
             try:
-                left_cap = self.capturer.grab_region_bgra(p.left_strip_box, p.width, p.height)
-                right_cap = self.capturer.grab_region_bgra(p.right_strip_box, p.width, p.height)
-                if left_cap is not None and right_cap is not None:
-                    l_raw, l_w, l_h, l_c, l_ox, l_oy, sw, sh = left_cap
-                    r_raw, r_w, r_h, r_c, r_ox, r_oy, _, _ = right_cap
-                    rows_blue = _cv_native.extract_sidebar_metrics(
-                        l_raw, l_w, l_h, l_c, l_ox, l_oy, sw, sh, float(p.width), float(p.height), self._blue_slots
-                    )
-                    rows_red = _cv_native.extract_sidebar_metrics(
-                        r_raw, r_w, r_h, r_c, r_ox, r_oy, sw, sh, float(p.width), float(p.height), self._red_slots
-                    )
-                    players_cv = self._pack_native_rows(list(rows_blue) + list(rows_red), t_game_s)
+                if self.sidebar_cv_enabled:
+                    left_cap = self.capturer.grab_region_bgra(p.left_strip_box, p.width, p.height)
+                    right_cap = self.capturer.grab_region_bgra(p.right_strip_box, p.width, p.height)
+                    if left_cap is None or right_cap is None:
+                        players_cv = None
+                    else:
+                        l_raw, l_w, l_h, l_c, l_ox, l_oy, sw, sh = left_cap
+                        r_raw, r_w, r_h, r_c, r_ox, r_oy, _, _ = right_cap
+                        rows_blue = _cv_native.extract_sidebar_metrics(
+                            l_raw, l_w, l_h, l_c, l_ox, l_oy, sw, sh, float(p.width), float(p.height), self._blue_slots
+                        )
+                        rows_red = _cv_native.extract_sidebar_metrics(
+                            r_raw, r_w, r_h, r_c, r_ox, r_oy, sw, sh, float(p.width), float(p.height), self._red_slots
+                        )
+                        players_cv = self._pack_native_rows(list(rows_blue) + list(rows_red), t_game_s)
+                else:
+                    # Pure-Worlds clean screen (interfaceFrames=False): never read map edges as fake HP!
+                    players_cv = self._empty_players_cv()
 
+                if players_cv is not None:
                     minimap_ok = False
                     if self.minimap_positions_enabled and picks:
                         templates = self._build_minimap_templates(picks)
@@ -537,7 +563,7 @@ class ScreenCVExtractor:
                         "players": players_cv,
                         "team_gold": None,
                         "minimap_ok": minimap_ok,
-                        "backend": "mss+rust",
+                        "backend": "mss+rust" if self.sidebar_cv_enabled else "mss+rust_minimap_only",
                     }
             except Exception:
                 pass
@@ -562,10 +588,13 @@ class ScreenCVExtractor:
             raw_info = _arr_to_raw(frame_bgr)
             if raw_info is not None:
                 raw_buf, w, h, c = raw_info
-                rows = _cv_native.extract_sidebar_metrics(
-                    raw_buf, w, h, c, 0, 0, w, h, float(p.width), float(p.height), self._all_slots
-                )
-                players_cv = self._pack_native_rows(list(rows), t_game_s)
+                if self.sidebar_cv_enabled:
+                    rows = _cv_native.extract_sidebar_metrics(
+                        raw_buf, w, h, c, 0, 0, w, h, float(p.width), float(p.height), self._all_slots
+                    )
+                    players_cv = self._pack_native_rows(list(rows), t_game_s)
+                else:
+                    players_cv = self._empty_players_cv()
 
                 minimap_ok = False
                 if self.minimap_positions_enabled and picks:

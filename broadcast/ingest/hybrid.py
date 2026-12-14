@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import time
@@ -110,9 +111,11 @@ class HybridSpectatorIngestor:
         screen_cv: Optional[ScreenCVExtractor] = None,
         draft_waterfall: Optional[DraftWaterfall] = None,
         stale_hold_s: float = 2.0,
+        sidebar_cv_enabled: bool = True,
     ) -> None:
         self.config = config
         self.models = models or BroadcastModels()
+        self._sidebar_cv_enabled = bool(sidebar_cv_enabled)
         self.live_client = live_client or LiveClientPoller(
             base_url=config.spectator.live_client_url,
             models=self.models,
@@ -121,9 +124,15 @@ class HybridSpectatorIngestor:
             base_url=config.spectator.replay_api_url,
             live_mode=True,
         )
-        self.screen_cv = screen_cv or ScreenCVExtractor(
-            minimap_positions_enabled=bool(config.spectator.enable_screen_cv)
-        )
+        if screen_cv is not None:
+            self.screen_cv = screen_cv
+        else:
+            cv_kwargs: Dict[str, Any] = {
+                "minimap_positions_enabled": bool(config.spectator.enable_screen_cv),
+            }
+            if "sidebar_cv_enabled" in inspect.signature(ScreenCVExtractor.__init__).parameters:
+                cv_kwargs["sidebar_cv_enabled"] = self._sidebar_cv_enabled
+            self.screen_cv = ScreenCVExtractor(**cv_kwargs)
         self.draft = draft_waterfall or DraftWaterfall(config=config, models=self.models)
         self.stale_hold_s = float(stale_hold_s)
 
@@ -183,8 +192,19 @@ class HybridSpectatorIngestor:
                 cv_fresh = True
                 minimap_fresh = bool(cv_res.get("minimap_ok"))
             if cv_fresh:
-                cv_players = self._last_cv.get("players")
-                ocr_gold = self._last_cv.get("team_gold")
+                raw_cv_players = self._last_cv.get("players")
+                if isinstance(raw_cv_players, dict):
+                    if self._sidebar_cv_enabled:
+                        cv_players = raw_cv_players
+                    else:
+                        # Side frames (interfaceFrames=False) are hidden: forward ONLY minimap pos_norm
+                        # so LiveClientPoller keeps clean hp_pct=1.0 (alive) / 0.0 (dead) with zero garbage reads.
+                        cv_players = {
+                            int(slot): {"pos_norm": pdata.get("pos_norm")}
+                            for slot, pdata in raw_cv_players.items()
+                            if isinstance(pdata, dict) and pdata.get("pos_norm") is not None
+                        }
+                ocr_gold = self._last_cv.get("team_gold") if self._sidebar_cv_enabled else None
 
         # 2. Poll local Live Client Data API
         frame, events = self.live_client.poll(
@@ -198,7 +218,7 @@ class HybridSpectatorIngestor:
                 draft_state = self.draft.reconcile_from_live(frame.players)
                 self._game_started_reconciled = True
             frame.source_health["draft"] = draft_state.phase != "IDLE"
-            frame.source_health["cv_sidebar"] = cv_fresh
+            frame.source_health["cv_sidebar"] = bool(cv_fresh and self._sidebar_cv_enabled)
             frame.source_health["cv_minimap"] = minimap_fresh
             frame.source_health["ocr_gold"] = bool(ocr_gold)
             _enrich_frame_wp(frame, self.models)

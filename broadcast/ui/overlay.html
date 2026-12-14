@@ -11,27 +11,24 @@
   <div id="overlayCanvas" class="overlay-canvas">
     <!-- Optional debug minimap safe-zone guide (visible only with ?preview=1 or ?debug=backdrop) -->
     <div class="debug-minimap-guide">
-      RIOT MINIMAP<br>284 × 284<br>TRANSPARENT APERTURE
+      RIOT MINIMAP<br>253 × 253<br>(1655,813)→(1908,1066)
     </div>
 
-    <!-- Worlds Broadcast Minimap Container (284x284 100% transparent interior + metallic top bezel & left casing) -->
+    <!-- Worlds Broadcast Minimap Frame (border-only, NO labels, exact 253x253 transparent aperture, 0 snow leak) -->
     <aside class="worlds-minimap-frame" aria-hidden="true">
-      <div class="mm-top-bezel">
-        <span class="mm-bezel-left">
-          <span class="mm-live-dot"></span>
-          <span class="mm-bezel-title">SUMMONER'S RIFT</span>
-        </span>
-        <span id="mmPatchTag" class="mm-bezel-patch tabular">26.22</span>
-      </div>
-      <div class="mm-left-casing"></div>
+      <span class="mm-wall top"></span>
+      <span class="mm-wall left"></span>
+      <span class="mm-wall right"></span>
+      <span class="mm-wall bottom"></span>
       <div class="mm-aperture">
         <span class="mm-corner tl"></span>
         <span class="mm-corner tr"></span>
         <span class="mm-corner bl"></span>
+        <span class="mm-corner br"></span>
       </div>
     </aside>
 
-    <!-- ==================== 5A. BOTTOM-LEFT SELECTED CHAMPION STATS PANEL (X:12..288, Y:856..1080) ==================== -->
+    <!-- ==================== 5A. BOTTOM-LEFT SELECTED CHAMPION STATS PANEL (X:0..272, Y:856..1080) ==================== -->
     <aside id="champFocusPanel" class="champ-focus-panel blue" aria-label="Selected Champion Stats">
       <div class="cf-header">
         <div class="cf-head-left">
@@ -129,6 +126,68 @@
           <div id="cfSumm0" class="cf-summ"></div>
           <div id="cfSumm1" class="cf-summ"></div>
         </div>
+      </div>
+    </aside>
+
+    <!-- ==================== 5B. BLUE FEATURED PLAYER CAM CARD (X:272..420, 148x224) ==================== -->
+    <aside id="bluePlayerCamCard" class="player-cam-card blue" aria-label="Blue Featured Player">
+      <div class="pcam-stage">
+        <div id="pcamBlueWatermark" class="pcam-watermark"></div>
+        <svg class="pcam-silhouette" viewBox="0 0 120 156" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="pcamGradBlue" x1="60" y1="16" x2="60" y2="156" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#3b5a8c" stop-opacity="0.72"/>
+              <stop offset="52%" stop-color="#1e2d48" stop-opacity="0.88"/>
+              <stop offset="100%" stop-color="#0b101d" stop-opacity="0.98"/>
+            </linearGradient>
+          </defs>
+          <!-- Pro Esports Headset + Player Bust Silhouette -->
+          <path d="M35 54C35 34 46 24 60 24C74 24 85 34 85 54" stroke="#5ca0ff" stroke-opacity="0.45" stroke-width="3.5" stroke-linecap="round"/>
+          <rect x="30" y="48" width="7" height="19" rx="3.5" fill="#2b4570"/>
+          <rect x="83" y="48" width="7" height="19" rx="3.5" fill="#2b4570"/>
+          <ellipse cx="60" cy="56" rx="22" ry="26" fill="url(#pcamGradBlue)"/>
+          <path d="M48 79H72V92C72 95 67 98 60 98C53 98 48 95 48 92V79Z" fill="url(#pcamGradBlue)"/>
+          <path d="M12 156C14 121 29 102 48 96L60 106L72 96C91 102 106 121 108 156H12Z" fill="url(#pcamGradBlue)"/>
+          <path d="M48 96L60 108L72 96" stroke="#5ca0ff" stroke-opacity="0.32" stroke-width="2" fill="none"/>
+        </svg>
+        <div class="pcam-top-badge">
+          <span id="pcamBlueTag" class="pcam-team-tag blue">BLU</span>
+          <span id="pcamBlueRole" class="pcam-role-tag">TOP</span>
+        </div>
+      </div>
+      <div class="pcam-nameplate">
+        <span id="pcamBlueName" class="pcam-name">PLAYER</span>
+      </div>
+    </aside>
+
+    <!-- ==================== 5C. RED FEATURED PLAYER CAM CARD (X:1500..1648, 148x224) ==================== -->
+    <aside id="redPlayerCamCard" class="player-cam-card red" aria-label="Red Featured Player">
+      <div class="pcam-stage">
+        <div id="pcamRedWatermark" class="pcam-watermark"></div>
+        <svg class="pcam-silhouette" viewBox="0 0 120 156" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="pcamGradRed" x1="60" y1="16" x2="60" y2="156" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="#8c3b4c" stop-opacity="0.72"/>
+              <stop offset="52%" stop-color="#3c1b26" stop-opacity="0.88"/>
+              <stop offset="100%" stop-color="#120b12" stop-opacity="0.98"/>
+            </linearGradient>
+          </defs>
+          <!-- Pro Esports Headset + Player Bust Silhouette -->
+          <path d="M35 54C35 34 46 24 60 24C74 24 85 34 85 54" stroke="#ff6b7d" stroke-opacity="0.45" stroke-width="3.5" stroke-linecap="round"/>
+          <rect x="30" y="48" width="7" height="19" rx="3.5" fill="#6b2535"/>
+          <rect x="83" y="48" width="7" height="19" rx="3.5" fill="#6b2535"/>
+          <ellipse cx="60" cy="56" rx="22" ry="26" fill="url(#pcamGradRed)"/>
+          <path d="M48 79H72V92C72 95 67 98 60 98C53 98 48 95 48 92V79Z" fill="url(#pcamGradRed)"/>
+          <path d="M12 156C14 121 29 102 48 96L60 106L72 96C91 102 106 121 108 156H12Z" fill="url(#pcamGradRed)"/>
+          <path d="M48 96L60 108L72 96" stroke="#ff6b7d" stroke-opacity="0.32" stroke-width="2" fill="none"/>
+        </svg>
+        <div class="pcam-top-badge">
+          <span id="pcamRedRole" class="pcam-role-tag">MID</span>
+          <span id="pcamRedTag" class="pcam-team-tag red">RED</span>
+        </div>
+      </div>
+      <div class="pcam-nameplate">
+        <span id="pcamRedName" class="pcam-name">PLAYER</span>
       </div>
     </aside>
 

@@ -402,6 +402,40 @@ def test_detector_rejects_bloody_2v2_and_3v3_skirmishes_and_accepts_4v4():
     assert det.state == "TEAMFIGHT_ACTIVE"
 
 
+def test_detector_5v5_works_without_sidebar_hp_cv():
+    """When Riot sidebars are hidden (interfaceFrames=False, hp_pct=1.0 alive / 0.0 dead), 5v5 minimap + kills still trigger TEAMFIGHT_ACTIVE."""
+    det = TeamfightDetector(featured_player="Sigginn", use_fight_pull=False)
+    pit_pos = {i: (0.65 + (i % 5) * 0.01, 0.29 + (0.02 if i >= 5 else 0.0)) for i in range(10)}
+    obj = ObjectiveState(next_drake_eta_s=0.0, drake_alive=True, top_pit_eta_s=200.0)
+
+    # Grouping without kills -> stays IDLE (no false positive from standing near pit)
+    for step in range(5):
+        out0 = det.update(_make_frame(1100.0 + step * 0.2, players=_make_players(pos_map=pit_pos), objectives=obj), [])
+        assert out0.fight_state == "IDLE"
+
+    # Fight breaks out: constant hp_pct=1.0 for alive, 0.0 for dead, zero ult/flash CD CV -> 1st kill + 2nd kill triggers TEAMFIGHT_ACTIVE
+    started: List[FightEvent] = []
+    for step in range(1, 15):
+        t = 1101.0 + step * 0.1
+        dead = set()
+        evs: List[GameEvent] = []
+        if step >= 3:
+            dead.add(7)
+        if step == 3:
+            evs.append(GameEvent(t_game_s=t, event_id=401, event_name="ChampionKill",
+                                 payload={"KillerName": "Sigginn#DK", "VictimName": "Kroghsen#DK", "Assisters": ["Icelandic#DK"]}))
+        if step >= 8:
+            dead.add(8)
+        if step == 8:
+            evs.append(GameEvent(t_game_s=t, event_id=402, event_name="ChampionKill",
+                                 payload={"KillerName": "Meoki#DK", "VictimName": "Liam Cole#DK", "Assisters": ["CatManiac#DK"]}))
+        out = det.update(_make_frame(t, players=_make_players(pos_map=pit_pos, dead_slots=dead), objectives=obj), evs)
+        started.extend(e for e in out.events if e.kind == "FIGHT_STARTED")
+
+    assert len(started) == 1
+    assert det.state == "TEAMFIGHT_ACTIVE"
+
+
 # ---------------------------------------------------------------------------
 # 2. FightImpactTracker Tests (exact vs estimated vs impact)
 # ---------------------------------------------------------------------------

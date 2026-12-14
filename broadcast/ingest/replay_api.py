@@ -99,22 +99,28 @@ class ReplayAPIClient:
         self,
         hide_native_scoreboard: bool = True,
         hide_native_top_bar: bool = True,
+        hide_side_frames: bool = False,
         unlock_camera: bool = True,
         baseline_fov: float = 46.0,
     ) -> Optional[Dict[str, Any]]:
         """Apply clean Worlds-broadcast spectator defaults via official /replay/render:
-        - Hides native timeline, chat, duplicate top scorebar, and bottom scoreboard
-        - Keeps native sidebars (interfaceFrames=True) & minimap (interfaceMinimap=True)
-          so the Rust CV engine reads 10Hz HP/Mana/Ult/Summs & minimap positions cleanly.
-        - Unlocks camera from Riot Directed Camera and sets Worlds baseline wide zoom
-          directly through Riot's official API (no simulated keystrokes needed!).
+        - Hides ALL top-middle & bottom-left clutter: native timeline, replay controls,
+          target card, chat, neutral timers, quests, announcements, kill callouts,
+          top scorebar, and bottom scoreboard.
+        - Keeps native champion sidebars (``interfaceFrames=True`` by default) and
+          bottom-right minimap (``interfaceMinimap=True``) so 10Hz Rust sidebar HP/Mana/
+          Ult/Summoner CV and minimap tracking run at 100% accuracy.
         """
         payload: Dict[str, Any] = {
             "interfaceTimeline": False,
             "interfaceReplay": False,
             "interfaceTarget": False,
             "interfaceChat": False,
-            "interfaceFrames": True,
+            "interfaceNeutralTimers": False,
+            "interfaceQuests": False,
+            "interfaceAnnounce": False,
+            "interfaceKillCallouts": False,
+            "interfaceFrames": not hide_side_frames,
             "interfaceMinimap": True,
             "interfaceScore": not hide_native_top_bar,
             "interfaceScoreboard": not hide_native_scoreboard,

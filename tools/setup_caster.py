@@ -47,6 +47,10 @@ BROADCAST_GENERAL_SETTINGS = {
     "EnableReplayApi": "1",
 }
 
+BROADCAST_HUD_SETTINGS = {
+    "MinimapScaleSpectator": "1.0000",
+}
+
 BROADCAST_REPLAY_SETTINGS = {
     "ShowReplayTimeControls": "0",
     "ShowReplayScoreboard": "0",
@@ -127,8 +131,9 @@ def ensure_enable_replay_api() -> str:
     try:
         raw = cfg.read_text(encoding="utf-8", errors="ignore")
         updated, c1 = _upsert_ini_section(raw, "General", BROADCAST_GENERAL_SETTINGS)
-        updated, c2 = _upsert_ini_section(updated, "Replay", BROADCAST_REPLAY_SETTINGS)
-        total_changes = c1 + c2
+        updated, c2 = _upsert_ini_section(updated, "HUD", BROADCAST_HUD_SETTINGS)
+        updated, c3 = _upsert_ini_section(updated, "Replay", BROADCAST_REPLAY_SETTINGS)
+        total_changes = c1 + c2 + c3
         if total_changes == 0:
             return f"ALREADY_CONFIGURED ({cfg})"
         bak = cfg.with_suffix(".cfg.bak")

@@ -859,3 +859,210 @@ def test_camera_riot_directed_emergency_fallback(tmp_path: Path):
         assert r4["camera"]["enabled"] is True
 
     asyncio.run(_run())
+
+
+def test_live_client_dragon_type_neutral_then_rift_then_elder():
+    """Verify neutral 'Dragon' before Rift transform, exact element on transform, and 'Elder' after Soul."""
+    models = BroadcastModels(worktree_root=WORKTREE_ROOT)
+    poller = LiveClientPoller(models=models)
+    cfg = load_match_config()
+
+    roles = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
+    plist = []
+    for idx, role in enumerate(roles):
+        plist.append(
+            {
+                "team": "ORDER",
+                "position": role,
+                "championName": "KSante",
+                "riotId": f"Blue{idx}#DK",
+                "riotIdGameName": f"Blue{idx}",
+                "level": 9,
+                "isDead": False,
+                "scores": {"kills": 0, "deaths": 0, "assists": 0, "creepScore": 80, "wardScore": 10.0},
+                "items": [],
+                "summonerSpells": {
+                    "summonerSpellOne": {"displayName": "Flash"},
+                    "summonerSpellTwo": {"displayName": "Teleport"},
+                },
+            }
+        )
+        plist.append(
+            {
+                "team": "CHAOS",
+                "position": role,
+                "championName": "Jax",
+                "riotId": f"Red{idx}#DK",
+                "riotIdGameName": f"Red{idx}",
+                "level": 9,
+                "isDead": False,
+                "scores": {"kills": 0, "deaths": 0, "assists": 0, "creepScore": 80, "wardScore": 10.0},
+                "items": [],
+                "summonerSpells": {
+                    "summonerSpellOne": {"displayName": "Flash"},
+                    "summonerSpellTwo": {"displayName": "Teleport"},
+                },
+            }
+        )
+
+    # 1. Early game with mapTerrain="Default" -> neutral "Dragon" (NOT false "Infernal")
+    f1, _ = poller.build_frame(
+        gamestats={"gameTime": 260.0, "mapTerrain": "Default"},
+        playerlist=plist,
+        raw_events=[],
+        config=cfg,
+    )
+    assert f1.objectives.next_drake_type == "Dragon"
+
+    # 2. After 1st drake killed while terrain is still Default -> still neutral "Dragon"
+    f2, _ = poller.build_frame(
+        gamestats={"gameTime": 340.0, "mapTerrain": "Default"},
+        playerlist=plist,
+        raw_events=[
+            {"EventID": 1, "EventName": "DragonKill", "EventTime": 330.0, "DragonType": "Air", "KillerName": "Blue1#DK"}
+        ],
+        config=cfg,
+    )
+    assert f2.objectives.next_drake_type == "Dragon"
+
+    # 3. After 2nd drake kills & Rift transforms to Ocean ("Water") -> exact "Ocean"
+    f3, _ = poller.build_frame(
+        gamestats={"gameTime": 680.0, "mapTerrain": "Water"},
+        playerlist=plist,
+        raw_events=[
+            {"EventID": 2, "EventName": "DragonKill", "EventTime": 660.0, "DragonType": "Fire", "KillerName": "Blue1#DK"}
+        ],
+        config=cfg,
+    )
+    assert f3.objectives.next_drake_type == "Ocean"
+
+    # 4. After 3rd & 4th drakes (Soul claimed) -> "Elder"
+    f4, _ = poller.build_frame(
+        gamestats={"gameTime": 1400.0, "mapTerrain": "Water"},
+        playerlist=plist,
+        raw_events=[
+            {"EventID": 3, "EventName": "DragonKill", "EventTime": 1000.0, "DragonType": "Water", "KillerName": "Blue1#DK"},
+            {"EventID": 4, "EventName": "DragonKill", "EventTime": 1350.0, "DragonType": "Water", "KillerName": "Blue1#DK"},
+        ],
+        config=cfg,
+    )
+    assert f4.objectives.next_drake_type == "Elder"
+    assert f4.blue.soul_type == "Ocean"
+
+
+def test_live_mode_hud_hiding_reverify_and_watchdog(tmp_path: Path):
+    """Verify Riot HUD hiding runs on connect, re-applies at t>=3s (unlock_camera=False), and heals if flags flip back."""
+    from broadcast.schema import PlayerFrame, TeamFrame, TelemetryFrame
+
+    class _StubReplayAPI:
+        def __init__(self) -> None:
+            self.calls: List[Dict[str, Any]] = []
+            self.render_state: Dict[str, Any] = {
+                "interfaceScore": False,
+                "interfaceScoreboard": False,
+                "interfaceTarget": False,
+                "interfaceReplay": False,
+            }
+
+        def configure_broadcast_hud(self, **kwargs: Any) -> Dict[str, Any]:
+            self.calls.append(dict(kwargs))
+            self.render_state = {
+                "interfaceScore": False,
+                "interfaceScoreboard": False,
+                "interfaceTarget": False,
+                "interfaceReplay": False,
+            }
+            return self.render_state
+
+        def get_render(self) -> Dict[str, Any]:
+            return dict(self.render_state)
+
+        def get_camera_state(self) -> Dict[str, Any]:
+            return {"selectionName": ""}
+
+    class _StubIng:
+        def __init__(self, frame: TelemetryFrame) -> None:
+            self.frame = frame
+
+        def step(self):
+            return self.frame, [], None
+
+    async def _run():
+        cfg = load_match_config()
+        tmp_cfg = tmp_path / "hud_watchdog_cfg.json"
+        save_match_config(cfg, tmp_cfg)
+
+        app = BroadcastServerApp(
+            mode="live",
+            host="127.0.0.1",
+            port=0,
+            config_path=tmp_cfg,
+            enable_cv=False,
+        )
+        stub_api = _StubReplayAPI()
+        app._replay_api = stub_api
+        app._replay_sel_client = stub_api
+        if app.camera_director is not None:
+            app.camera_director.replay_api = None
+            app.camera_director.stop()
+
+        roles = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
+        players = [
+            PlayerFrame(
+                slot=i,
+                team="blue" if i < 5 else "red",
+                role=roles[i % 5],  # type: ignore[arg-type]
+                riot_id=f"P{i}#DK",
+                display_name=f"P{i}",
+                champion="Jax",
+                champion_key="Jax",
+                level=5,
+            )
+            for i in range(10)
+        ]
+        base_frame = TelemetryFrame(
+            t_game_s=0.8,
+            t_wall_ms=1000,
+            game_phase="EARLY",
+            blue=TeamFrame(side="blue", tag=cfg.blue_team.tag, name=cfg.blue_team.name),
+            red=TeamFrame(side="red", tag=cfg.red_team.tag, name=cfg.red_team.name),
+            players=players,
+            source_health={"liveclient": True, "cv_sidebar": False, "cv_minimap": False, "ocr_gold": False, "draft": True},
+        )
+        ing = _StubIng(base_frame)
+        app.ingestor = ing
+
+        # 1. Initial connect at t=0.8s -> configure_broadcast_hud(unlock_camera=True)
+        await app.step_once(dt=0.1)
+        assert len(stub_api.calls) == 1
+        assert stub_api.calls[0]["unlock_camera"] is True
+
+        # 2. At t=3.5s -> post-init re-apply with unlock_camera=False (never disturbs camera!)
+        ing.frame = base_frame.model_copy(update={"t_game_s": 3.5, "t_wall_ms": 4000})
+        await app.step_once(dt=0.1)
+        assert len(stub_api.calls) == 2
+        assert stub_api.calls[1]["unlock_camera"] is False
+
+        # 3. 8s watchdog check: clean render -> no extra POST; dirty interfaceTarget=True -> heals with unlock_camera=False
+        app._last_hud_verify_wall = 0.0
+        ing.frame = base_frame.model_copy(update={"t_game_s": 12.0, "t_wall_ms": 12000})
+        await app.step_once(dt=0.1)
+        assert len(stub_api.calls) == 2
+
+        stub_api.render_state["interfaceScore"] = True
+        stub_api.render_state["interfaceTarget"] = True
+        app._last_hud_verify_wall = 0.0
+        ing.frame = base_frame.model_copy(update={"t_game_s": 20.5, "t_wall_ms": 20500})
+        await app.step_once(dt=0.1)
+        assert len(stub_api.calls) == 3
+        assert stub_api.calls[2]["unlock_camera"] is False
+
+        # 4. Side frames (interfaceFrames=True) stay visible for live HP/Mana/Ult CV (must NOT trigger heal)
+        stub_api.render_state["interfaceFrames"] = True
+        app._last_hud_verify_wall = 0.0
+        ing.frame = base_frame.model_copy(update={"t_game_s": 29.0, "t_wall_ms": 29000})
+        await app.step_once(dt=0.1)
+        assert len(stub_api.calls) == 3
+        assert stub_api.calls[0].get("hide_side_frames", False) is False
+
+    asyncio.run(_run())
