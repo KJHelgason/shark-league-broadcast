@@ -555,9 +555,6 @@ function renderStandardScoreboard(frame, config) {
   ensureStandardScoreboardDom();
   const blues = sortTeamPlayers(frame.players, 'blue');
   const reds = sortTeamPlayers(frame.players, 'red');
-  const featBlueLow = String(config.featured_player_blue || '').trim().toLowerCase();
-  const featRedLow = String(config.featured_player_red || '').trim().toLowerCase();
-  const featLegacyLow = String(config.featured_player || '').trim().toLowerCase();
 
   const patchSide = (p, side, i) => {
     const key = `${side}-${i}`;
@@ -569,10 +566,8 @@ function renderStandardScoreboard(frame, config) {
     }
     sideEl.style.visibility = 'visible';
 
-    const sideFeat = side === 'blue' ? featBlueLow || featLegacyLow : featRedLow || featLegacyLow;
-    const isFeat = Boolean(sideFeat && String(p.display_name || '').toLowerCase().includes(sideFeat));
     sideEl.classList.toggle('dead', Boolean(p.is_dead));
-    sideEl.classList.toggle('featured', isFeat);
+    sideEl.classList.remove('featured');
 
     // Portrait (patch only when champion changes)
     const portEl = document.querySelector(`[data-sb-port="${key}"]`);
@@ -919,7 +914,7 @@ function renderPostFight(fight, frame, justEntered = false, config = {}) {
         portEl.innerHTML = safeImgHtml(champIconUrl(r.champion, r.champion_key), r.champion);
       }
 
-      document.querySelector(`[data-pf-name="${key}"]`).textContent = `${r.mvp ? '★ ' : ''}${r.display_name || ''}`;
+      document.querySelector(`[data-pf-name="${key}"]`).textContent = r.display_name || '';
       document.querySelector(`[data-pf-kda="${key}"]`).textContent = `${r.kills}/${r.deaths}/${r.assists}${r.ult_used ? ' · R' : ''}`;
 
       const val = mode === 'impact' ? (r.damage_value || r.hp_lost || 0) : (r.damage_value || 0);

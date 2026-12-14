@@ -758,6 +758,73 @@ def test_instant_replay_capture_lull_launch_veto_force_and_hard_abort():
     asyncio.run(_run())
 
 
+def test_instant_replay_no_reentrancy_loop_and_cursor_error_recovery():
+    """Verify 10 Hz tick() never re-enters _launch_replay(), survives SetMediaInputCursor errors, and finishes via wall-clock fallback."""
+
+    class _SlowFailingCursorOBS(MockOBSClient):
+        def __init__(self, cfg: OBSConfig) -> None:
+            super().__init__(cfg)
+            self.cursor_attempts = 0
+
+        async def set_input_settings(self, input_name: str, input_settings: dict, *, overlay: bool = True) -> None:
+            await asyncio.sleep(0.05)
+            await super().set_input_settings(input_name, input_settings, overlay=overlay)
+
+        async def set_media_input_cursor(self, input_name: str, media_cursor_ms: int) -> None:
+            self.cursor_attempts += 1
+            raise RuntimeError("OBS SetMediaInputCursor failed: media source still initializing")
+
+    async def _run():
+        obs = _SlowFailingCursorOBS(OBSConfig(replay_buffer_s=45, replay_speed_pct=85))
+        rc = InstantReplayController(obs=obs, config=obs.config)
+        fev = FightEvent(
+            kind="FIGHT_ENDED",
+            fight_id="fight_reenter",
+            t_start_s=500.0,
+            t_end_s=508.0,
+            peak_intensity=0.90,
+            highlight_score=0.88,
+            kills_blue=3,
+            kills_red=1,
+        )
+        rc.on_fight_event(fev)
+        await rc.tick(_make_frame(511.2), [], combat_intensity=0.05, p_lull=0.85)
+        await rc.tick(_make_frame(514.2), [], combat_intensity=0.05, p_lull=0.85)
+        assert rc.state.status == "countdown"
+
+        # Shorten play_window_ms so wall-clock finish test runs fast
+        assert rc._queued is not None
+        rc._queued.play_window_ms = 250
+
+        # Launch concurrently with overlapping 10 Hz ticks at countdown expiry (t=517.2)
+        t_launch = asyncio.create_task(rc.tick(_make_frame(517.2), [], combat_intensity=0.05, p_lull=0.85))
+        await asyncio.sleep(0.01)
+        for k in range(5):
+            st_mid = await rc.tick(_make_frame(517.2 + k * 0.02), [], combat_intensity=0.05, p_lull=0.85)
+            assert st_mid.status == "playing"
+        st_done_launch = await t_launch
+
+        # Even though SetMediaInputCursor raised twice (initial + 1 retry), status is cleanly "playing"
+        assert st_done_launch.status == "playing"
+        assert obs.cursor_attempts == 2
+        assert obs.current_scene == obs.config.scene_replay
+        set_input_calls = [c for c in obs.calls if c["request"] == "SetInputSettings"]
+        replay_scene_calls = [
+            c for c in obs.calls
+            if c["request"] == "SetCurrentProgramScene" and c["data"].get("sceneName") == obs.config.scene_replay
+        ]
+        assert len(set_input_calls) == 1, f"Expected 1 SetInputSettings call, got {len(set_input_calls)}"
+        assert len(replay_scene_calls) == 1, f"Expected 1 Scene_Replay switch, got {len(replay_scene_calls)}"
+
+        # Keep t_game_s completely PAUSED at 517.2 -> wall-clock fallback must finish back to Scene_Live!
+        await asyncio.sleep(0.32)
+        st_fin = await rc.tick(_make_frame(517.2), [], combat_intensity=0.05, p_lull=0.85)
+        assert st_fin.status == "idle"
+        assert obs.current_scene == obs.config.scene_live
+
+    asyncio.run(_run())
+
+
 # ---------------------------------------------------------------------------
 # 5. End-to-End Director + SimFileIngestor Replay Verification
 # ---------------------------------------------------------------------------
@@ -1048,6 +1115,85 @@ def test_auto_camera_worlds_zoom_and_instant_deadly_fight_snap():
     )
     assert "Deadly" not in st_steady.reason
     assert st_steady.target_name == first_target
+
+
+def test_auto_camera_worlds_opening_fountain_intro_and_invade_preempt():
+    cfg = MatchConfig()
+    api = _FakeReplayAPI()
+    cam = AutoCameraDirector(replay_api=api, enabled=True, mode="free_centroid", min_dwell_s=6.0)
+
+    # Phase 1 (t=5.0s, gates closed): holds tightly near Blue Fountain (y <= 1850, FOV ~ 43)
+    fountain_pos = {
+        0: (0.07, 0.08), 1: (0.08, 0.07), 2: (0.075, 0.075), 3: (0.08, 0.08), 4: (0.07, 0.07),
+        5: (0.93, 0.93), 6: (0.92, 0.92), 7: (0.93, 0.92), 8: (0.92, 0.93), 9: (0.93, 0.94),
+    }
+    st_f = cam.update(
+        _make_frame(5.0, players=_make_players(hp_map={i: 1.0 for i in range(10)}, pos_map=fountain_pos)),
+        [],
+        DirectorMetrics(fight_state="IDLE", combat_intensity=0.0),
+        cfg,
+    )
+    assert "Opening intro" in st_f.reason
+    assert len(api.pos_calls) >= 1
+    p_fountain = api.pos_calls[-1]
+    assert p_fountain["y"] <= 1850.0
+    assert p_fountain["field_of_view"] <= 43.5
+    assert p_fountain["x"] <= 1800.0
+
+    # Phase 2 (t=18.0s -> 26.0s): gates dropped, Blue team sprints out of base -> smooth zoom-out & outward glide
+    for step, (t_s, xy) in enumerate([(18.0, 0.15), (21.0, 0.21), (24.0, 0.27), (26.0, 0.32)]):
+        exit_pos = dict(fountain_pos)
+        for i in range(5):
+            exit_pos[i] = (xy + 0.01 * i, xy + 0.008 * i)
+        st_exit = cam.update(
+            _make_frame(t_s, players=_make_players(hp_map={i: 1.0 for i in range(10)}, pos_map=exit_pos)),
+            [],
+            DirectorMetrics(fight_state="IDLE", combat_intensity=0.02),
+            cfg,
+        )
+    assert "Opening intro" in st_exit.reason
+    p_exit = api.pos_calls[-1]
+    assert p_exit["y"] >= 2150.0
+    assert p_exit["x"] > p_fountain["x"] + 800.0
+
+    # Early Level-1 invade deadly fight at t=22.0s MUST immediately break out of intro onto the invade!
+    api_inv = _FakeReplayAPI()
+    cam_inv = AutoCameraDirector(replay_api=api_inv, enabled=True, mode="free_centroid", min_dwell_s=6.0)
+    cam_inv.update(
+        _make_frame(10.0, players=_make_players(hp_map={i: 1.0 for i in range(10)}, pos_map=fountain_pos)),
+        [],
+        DirectorMetrics(fight_state="IDLE", combat_intensity=0.0),
+        cfg,
+    )
+    # Walk mid laners realistically out of base to mid river across 4 ticks so outlier filter tracks them
+    for t_walk, p2_xy, p7_xy in [
+        (16.0, (0.18, 0.18), (0.82, 0.82)),
+        (18.0, (0.29, 0.29), (0.71, 0.71)),
+        (20.0, (0.40, 0.40), (0.60, 0.60)),
+        (21.5, (0.48, 0.50), (0.51, 0.52)),
+    ]:
+        walk_pos = dict(fountain_pos)
+        walk_pos[2] = p2_xy
+        walk_pos[7] = p7_xy
+        cam_inv.update(
+            _make_frame(t_walk, players=_make_players(hp_map={i: 1.0 for i in range(10)}, pos_map=walk_pos)),
+            [],
+            DirectorMetrics(fight_state="IDLE", combat_intensity=0.05),
+            cfg,
+        )
+    invade_pos = dict(fountain_pos)
+    invade_pos[2] = (0.48, 0.50)
+    invade_pos[7] = (0.51, 0.52)
+    st_inv = cam_inv.update(
+        _make_frame(22.0, players=_make_players(hp_map={2: 0.26, 7: 0.30}, pos_map=invade_pos)),
+        [],
+        DirectorMetrics(fight_state="IDLE", combat_intensity=0.35),
+        cfg,
+    )
+    assert "Opening intro" not in st_inv.reason
+    assert "Deadly" in st_inv.reason
+    assert api_inv.pos_calls[-1]["x"] == pytest.approx(0.495 * 14870.0, abs=1000.0)
+    assert api_inv.pos_calls[-1]["y"] > 2150.0
 
 
 def test_rust_screen_cv_sidebar_and_minimap_locator():

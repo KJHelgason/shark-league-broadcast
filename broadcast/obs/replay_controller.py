@@ -14,13 +14,18 @@ Lifecycle:
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import shutil
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Protocol
 
 from broadcast.director.teamfight import FightEvent
 from broadcast.schema import GameEvent, OBSConfig, OBSStatus, ReplayState, TelemetryFrame
+
+logger = logging.getLogger("broadcast.obs.replay_controller")
 
 
 class OBSClientProtocol(Protocol):
@@ -121,10 +126,13 @@ class InstantReplayController:
         self._last_saved_clip: Optional[_QueuedClip] = None
         self._countdown_end_s: float = 0.0
         self._play_started_s: float = 0.0
+        self._play_started_wall: float = 0.0
         self._last_replay_end_s: float = -999.0
         self._last_game_s: float = 0.0
         self._abort_clear_at_s: float = 0.0
         self._media_ended_flag: bool = False
+        self._launching: bool = False
+        self._finishing: bool = False
 
     async def _on_obs_event(self, ev_type: str, ev_data: dict[str, Any]) -> None:
         if ev_type == "ReplayBufferSaved":
@@ -197,20 +205,46 @@ class InstantReplayController:
 
     async def veto(self, reason: str = "Caster veto (F9)") -> None:
         """Immediately cancel queued/countdown replay OR abort active replay."""
-        if self.state.status == "playing":
+        if self.state.status == "playing" or self._launching:
             await self._abort_replay(self._last_game_s, reason=reason)
         else:
             self._queued = None
             self.state = ReplayState(status="idle", abort_reason=reason)
 
+    async def _save_and_wait_clip_path(self, fight_id: str) -> Optional[str]:
+        """Request SaveReplayBuffer and wait briefly for OBS to flush the MP4 path."""
+        prev_path = getattr(self.obs, "_last_saved_path", None)
+        try:
+            await self.obs.save_replay_buffer()
+        except Exception as exc:
+            logger.warning("SaveReplayBuffer warning: %s", exc)
+
+        is_real_obs = hasattr(self.obs, "request")
+        path: Optional[str] = None
+        attempts = 8 if is_real_obs else 1
+        for i in range(attempts):
+            if is_real_obs and i > 0:
+                await asyncio.sleep(0.15)
+            try:
+                fetched = await self.obs.get_last_replay_buffer_replay()
+            except Exception:
+                fetched = None
+            if fetched and (not is_real_obs or fetched != prev_path or i >= attempts - 1):
+                path = fetched
+                break
+        if not path and prev_path:
+            path = str(prev_path)
+        return self._archive_clip(fight_id, path) if path else None
+
     async def force_now(self, t_game_s: Optional[float] = None) -> bool:
         """Immediately launch queued clip (or replay last saved clip) on F10."""
+        if self._launching or self.state.status == "playing":
+            return True
         t = self._last_game_s if t_game_s is None else t_game_s
         clip = self._queued or self._last_saved_clip
         if clip is None:
             # Save current rolling buffer on-demand and play last 12s!
-            await self.obs.save_replay_buffer()
-            path = await self.obs.get_last_replay_buffer_replay()
+            path = await self._save_and_wait_clip_path("manual_replay")
             seek_ms, win_ms = self.compute_trim(8.0)
             clip = _QueuedClip(
                 fight_id="manual_replay",
@@ -229,10 +263,10 @@ class InstantReplayController:
             )
             self._queued = clip
         elif not clip.save_requested:
-            await self.obs.save_replay_buffer()
             clip.save_requested = True
-            if not clip.clip_path:
-                clip.clip_path = await self.obs.get_last_replay_buffer_replay()
+            saved_path = await self._save_and_wait_clip_path(clip.fight_id)
+            if saved_path:
+                clip.clip_path = saved_path
         await self._launch_replay(clip, t)
         return True
 
@@ -250,6 +284,11 @@ class InstantReplayController:
         multi_champ_hp_drop: int = 0,
     ) -> ReplayState:
         t = float(frame.t_game_s)
+        # Re-entrancy guard: never overlap OBS launch/finish awaits across 10 Hz ticks
+        if self._launching or self._finishing:
+            self._last_game_s = t
+            return self.state
+
         # Backward seek reset (sim chapter jump)
         if t + 1.0 < self._last_game_s:
             if self.state.status == "playing":
@@ -280,7 +319,13 @@ class InstantReplayController:
                 await self._abort_replay(t, reason=why)
                 return self.state
 
-            elapsed_ms = int(max(0.0, (t - self._play_started_s) * 1000.0))
+            game_elapsed_ms = max(0.0, (t - self._play_started_s) * 1000.0)
+            wall_elapsed_ms = (
+                max(0.0, (time.monotonic() - self._play_started_wall) * 1000.0)
+                if self._play_started_wall > 0.0
+                else 0.0
+            )
+            elapsed_ms = int(max(game_elapsed_ms, wall_elapsed_ms))
             self.state.elapsed_ms = elapsed_ms
             if self.state.play_window_ms > 0:
                 self.state.progress_pct = round(
@@ -303,10 +348,16 @@ class InstantReplayController:
         # Step A: SaveReplayBuffer after 3.0s tail pad
         if not clip.save_requested and t >= clip.save_at_s:
             clip.save_requested = True
-            await self.obs.save_replay_buffer()
+            try:
+                await self.obs.save_replay_buffer()
+            except Exception as exc:
+                logger.warning("SaveReplayBuffer tick warning: %s", exc)
             if not clip.clip_path:
-                fetched = await self.obs.get_last_replay_buffer_replay()
-                clip.clip_path = self._archive_clip(clip.fight_id, fetched)
+                try:
+                    fetched = await self.obs.get_last_replay_buffer_replay()
+                    clip.clip_path = self._archive_clip(clip.fight_id, fetched)
+                except Exception:
+                    pass
             self.state.clip_path = clip.clip_path
             self._last_saved_clip = clip
 
@@ -314,7 +365,11 @@ class InstantReplayController:
             return self.state
 
         if not clip.clip_path and t >= clip.save_at_s + 2.5:
-            clip.clip_path = await self.obs.get_last_replay_buffer_replay()
+            try:
+                fetched = await self.obs.get_last_replay_buffer_replay()
+                clip.clip_path = self._archive_clip(clip.fight_id, fetched)
+            except Exception:
+                pass
             self.state.clip_path = clip.clip_path
 
         # Step B: Lull-gated countdown
@@ -351,25 +406,14 @@ class InstantReplayController:
     # ------------------------------------------------------------------
 
     async def _launch_replay(self, clip: _QueuedClip, t_game_s: float) -> None:
-        self._media_ended_flag = False
-        if clip.clip_path:
-            await self.obs.set_input_settings(
-                self.config.replay_media_input,
-                {
-                    "local_file": clip.clip_path,
-                    "speed_percent": self.config.replay_speed_pct,
-                    "restart_on_activate": False,
-                    "clear_on_media_end": False,
-                    "hw_decode": True,
-                },
-            )
-        await self.obs.set_current_scene_transition(self.config.stinger_transition)
-        if self.on_stinger:
-            self.on_stinger("INSTANT REPLAY")
-        await self.obs.set_current_program_scene(self.config.scene_replay)
-        await self.obs.set_media_input_cursor(self.config.replay_media_input, clip.seek_start_ms)
+        if self._launching or self.state.status == "playing":
+            return
 
+        # Lock state BEFORE first await so 10 Hz tick() can NEVER re-enter or spam OBS!
+        self._launching = True
+        self._media_ended_flag = False
         self._play_started_s = t_game_s
+        self._play_started_wall = time.monotonic()
         self._last_saved_clip = clip
         self._queued = None
         self.state = ReplayState(
@@ -387,27 +431,149 @@ class InstantReplayController:
             title=clip.title,
         )
 
+        try:
+            if clip.clip_path:
+                norm_path = str(clip.clip_path).replace("\\", "/")
+                try:
+                    await self.obs.set_input_settings(
+                        self.config.replay_media_input,
+                        {
+                            "local_file": norm_path,
+                            "is_local_file": True,
+                            "speed_percent": self.config.replay_speed_pct,
+                            "restart_on_activate": True,
+                            "looping": False,
+                            "close_when_inactive": True,
+                            "clear_on_media_end": False,
+                            "hw_decode": True,
+                        },
+                    )
+                except Exception as exc:
+                    logger.warning("OBS SetInputSettings warning: %s", exc)
+
+            try:
+                await self.obs.set_current_scene_transition(self.config.stinger_transition)
+            except Exception as exc:
+                logger.debug("OBS SetCurrentSceneTransition warning: %s", exc)
+
+            if self.on_stinger:
+                try:
+                    self.on_stinger("INSTANT REPLAY")
+                except Exception:
+                    pass
+
+            try:
+                await self.obs.set_current_program_scene(self.config.scene_replay)
+            except Exception as exc:
+                logger.warning("OBS SetCurrentProgramScene(Scene_Replay) warning: %s", exc)
+
+            # Wait briefly for OBS ffmpeg_source to open the MP4 (usually ~100-180ms)
+            # and clamp seek_ms against actual mediaDuration so short buffers never seek past EOF.
+            seek_ms = max(0, int(clip.seek_start_ms))
+            if hasattr(self.obs, "request"):
+                media_dur_ms: Optional[int] = None
+                for _ in range(6):
+                    try:
+                        ms = await self.obs.request(
+                            "GetMediaInputStatus",
+                            {"inputName": self.config.replay_media_input},
+                            timeout=1.5,
+                        )
+                        if isinstance(ms, dict):
+                            dur = ms.get("mediaDuration")
+                            mstate = str(ms.get("mediaState") or "")
+                            if dur and int(dur) > 0:
+                                media_dur_ms = int(dur)
+                            if mstate == "OBS_MEDIA_STATE_PLAYING" and media_dur_ms:
+                                break
+                    except Exception:
+                        break
+                    await asyncio.sleep(0.08)
+                if media_dur_ms is not None and media_dur_ms > 0:
+                    max_seek = max(0, media_dur_ms - max(3000, int(clip.play_window_ms)))
+                    if seek_ms > max_seek:
+                        seek_ms = max_seek
+                        self.state.seek_start_ms = seek_ms
+
+            # Seek cleanly with 1 automatic 250ms retry; NEVER abort or leave status stuck on error!
+            try:
+                await self.obs.set_media_input_cursor(self.config.replay_media_input, seek_ms)
+            except Exception as first_exc:
+                logger.debug("SetMediaInputCursor initial attempt failed (%s); retrying in 250ms", first_exc)
+                await asyncio.sleep(0.25)
+                try:
+                    await self.obs.set_media_input_cursor(self.config.replay_media_input, seek_ms)
+                except Exception as retry_exc:
+                    logger.warning("SetMediaInputCursor retry warning (continuing playback): %s", retry_exc)
+
+            # Anchor wall-clock playback timer right after seek settles
+            self._play_started_wall = time.monotonic()
+        finally:
+            self._launching = False
+
     async def _abort_replay(self, t_game_s: float, *, reason: str) -> None:
-        await self.obs.set_current_scene_transition(self.config.default_transition)
-        if self.on_stinger:
-            self.on_stinger("LIVE ACTION")
-        await self.obs.set_current_program_scene(self.config.scene_live)
-        await self.obs.trigger_media_input_action(
-            self.config.replay_media_input, "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_STOP"
-        )
+        if self._finishing:
+            return
+        self._finishing = True
+        self._launching = False
+        self._queued = None
         self._last_replay_end_s = t_game_s
         self._abort_clear_at_s = t_game_s + 4.0
         self.state.status = "aborted"
         self.state.abort_reason = reason
+        try:
+            try:
+                await self.obs.set_current_scene_transition(self.config.default_transition)
+            except Exception:
+                pass
+            if self.on_stinger:
+                try:
+                    self.on_stinger("LIVE ACTION")
+                except Exception:
+                    pass
+            try:
+                await self.obs.set_current_program_scene(self.config.scene_live)
+            except Exception as exc:
+                logger.warning("OBS SetCurrentProgramScene(Scene_Live) abort warning: %s", exc)
+            try:
+                await self.obs.trigger_media_input_action(
+                    self.config.replay_media_input, "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_STOP"
+                )
+            except Exception:
+                pass
+        finally:
+            self._finishing = False
 
     async def _finish_replay(self, t_game_s: float) -> None:
-        await self.obs.set_current_scene_transition(self.config.stinger_transition)
-        if self.on_stinger:
-            self.on_stinger("BACK TO LIVE")
-        await self.obs.set_current_program_scene(self.config.scene_live)
-        await self.obs.trigger_media_input_action(
-            self.config.replay_media_input, "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_STOP"
-        )
-        await self.obs.set_current_scene_transition(self.config.default_transition)
+        if self._finishing:
+            return
+        self._finishing = True
+        self._launching = False
         self._last_replay_end_s = t_game_s
         self.state = ReplayState(status="idle")
+        try:
+            try:
+                await self.obs.set_current_scene_transition(self.config.stinger_transition)
+            except Exception:
+                pass
+            if self.on_stinger:
+                try:
+                    self.on_stinger("BACK TO LIVE")
+                except Exception:
+                    pass
+            try:
+                await self.obs.set_current_program_scene(self.config.scene_live)
+            except Exception as exc:
+                logger.warning("OBS SetCurrentProgramScene(Scene_Live) finish warning: %s", exc)
+            try:
+                await self.obs.trigger_media_input_action(
+                    self.config.replay_media_input, "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_STOP"
+                )
+            except Exception:
+                pass
+            try:
+                await self.obs.set_current_scene_transition(self.config.default_transition)
+            except Exception:
+                pass
+        finally:
+            self._finishing = False

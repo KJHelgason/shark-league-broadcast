@@ -59,6 +59,13 @@ SOUTH_SAFE_Z_FACTOR = 0.413    # South viewport margin so bottom support never c
 # Inside Riot's exact 255x255 minimap square (1654, 812, 1909, 1067), playable terrain has
 # ~7px (0.0275 norm) black padding on all 4 edges -> unpad to true [0..14870] world coords!
 MINIMAP_BORDER_PAD_NORM = 0.0275
+# Worlds Opening Intro Choreography (0:00 - 0:32, standard 56-deg overhead camera)
+INTRO_FOUNTAIN_HOLD_END_S = 14.5   # Hold tight on Blue Homeguard gate before 0:15 drop
+INTRO_GATE_PULLOUT_END_S = 16.0    # Anticipatory pull-out as barrier drops (0:14.5 - 0:16.0)
+INTRO_EXIT_GLIDE_END_S = 32.0      # Follow advancing Blue pack out of base into Lvl-1 setup
+INTRO_FOUNTAIN_WORLD = (1100.0, 1100.0)
+INTRO_FOUNTAIN_NORM = (0.074, 0.074)
+INTRO_INVADE_PREEMPT_RADIUS = 0.14 # Break out immediately if opposing teams clash early
 SEQ_ROLLOUT_DTS: Tuple[float, ...] = (
     0.0, 0.06, 0.12, 0.20, 0.30, 0.42, 0.56, 0.72, 0.90, 1.12, 1.38, 1.75
 )
@@ -911,6 +918,65 @@ class AutoCameraDirector:
         step = max(-max_step, min(max_step, diff))
         return round(self._last_sent_fov + step, 1)
 
+    def _send_world_pose(
+        self,
+        gx: float,
+        gy: float,
+        gz: float,
+        desired_fov: float,
+        t_game_s: float,
+        *,
+        force: bool = False,
+    ) -> None:
+        """Steer ``free_centroid`` camera directly to a world ground target ``(gx, gz)`` at height ``gy``.
+
+        Used by the Worlds 0:00-0:32 Opening Intro Choreography so fountain zoom-in and
+        base-exit glide use the exact same C++ ``/replay/sequence`` spring pipeline.
+        """
+        if self.replay_api is None:
+            return
+        cam_z = max(-800.0, gz - gy * HUD_CENTER_Z_FACTOR)
+        if self._glide_thread is not None:
+            with self._glide_lock:
+                self._goal_x = gx
+                self._goal_y = gy
+                self._goal_z = cam_z
+                self._goal_fov = desired_fov
+                self._goal_in_fight = False
+                self._goal_version += 1
+                if force:
+                    self._snap_pending = True
+            self._last_post_s = t_game_s
+            return
+
+        # Synchronous path (unit tests / mock ReplayAPI)
+        if not force and (t_game_s - self._last_post_s) < self.min_post_interval_s:
+            return
+        if force or self._smooth_cam_x is None or self._smooth_cam_z is None:
+            self._smooth_cam_x, self._smooth_cam_z, self._smooth_cam_y = gx, cam_z, gy
+        else:
+            dx = gx - self._smooth_cam_x
+            dz = cam_z - self._smooth_cam_z
+            dist = math.hypot(dx, dz)
+            if dist > 1e-3:
+                step = min(dist * 0.45, self.max_pan_step_u * 2.0)
+                self._smooth_cam_x += dx * (step / dist)
+                self._smooth_cam_z += dz * (step / dist)
+            self._smooth_cam_y += 0.55 * (gy - self._smooth_cam_y)
+        try:
+            res = self.replay_api.set_camera_position(
+                self._smooth_cam_x,
+                self._smooth_cam_z,
+                y=self._smooth_cam_y,
+                field_of_view=round(desired_fov, 1),
+            )
+            self._replay_connected = res is not None
+            if res is not None:
+                self._last_sent_fov = float(desired_fov)
+                self._last_post_s = t_game_s
+        except Exception:
+            self._replay_connected = False
+
     def _send_framed_group(
         self,
         pts_norm: Sequence[Tuple[float, float]],
@@ -1332,6 +1398,87 @@ class AutoCameraDirector:
         best_score, best_player, best_reason, best_is_deadly = scored[0]
         best_sel = self._selection_key(best_player)
 
+        # Worlds Opening Intro Choreography (0:00 - 0:32, standard 56-deg overhead angle):
+        #   - 0:00-0:14.5: hold tight on Blue Homeguard barrier (y=1750u, FOV=43 deg)
+        #   - 0:14.5-0:16.0: anticipatory pull-out as gates drop (y: 1750->2150u, FOV: 43->45)
+        #   - 0:16.0-0:32.0: smooth base-exit glide following advancing Blue forward pack (y: 2150->2300u, FOV: 45->46)
+        #   - Immediately preempted if an early Level-1 invade / deadly burst breaks out!
+        if self.mode == "free_centroid" and 0.0 <= t <= INTRO_EXIT_GLIDE_END_S:
+            recent_kill_live = bool(self._recent_kill_target and t <= self._recent_kill_until_s)
+            early_invade_clash = any(
+                _dist(bp, rp) <= INTRO_INVADE_PREEMPT_RADIUS
+                for _, bp in blue_pos
+                for _, rp in red_pos
+            )
+            if not best_is_deadly and not in_fight and not recent_kill_live and not early_invade_clash:
+                # Keep a stable Blue anchor for #champFocusPanel metadata during intro
+                blue_living = [pl for pl in players if not pl.is_dead and _player_team(pl) == "blue"]
+                intro_anchor = next((pl for pl in blue_living if pl.role == "MIDDLE"), None) or (
+                    blue_living[0] if blue_living else best_player
+                )
+                intro_sel = self._selection_key(intro_anchor)
+                if self._current_target is None:
+                    self._target_since_s = t
+                self._current_target = intro_sel
+                self._current_champ = intro_anchor.champion
+                self._current_role = intro_anchor.role
+                self._current_team = _player_team(intro_anchor)
+
+                fx0, fz0 = INTRO_FOUNTAIN_WORLD
+                is_first_intro_frame = self._smooth_cam_x is None or self._smooth_cam_z is None
+                if t < INTRO_FOUNTAIN_HOLD_END_S:
+                    # Phase 1: Tight Blue Homeguard gate staging (no jitter from stacked icons)
+                    gx, gz = fx0, fz0
+                    near_base = [
+                        _norm_to_world(bp)
+                        for _, bp in blue_pos
+                        if _dist(bp, INTRO_FOUNTAIN_NORM) <= 0.16
+                    ]
+                    if near_base:
+                        mx = sum(p[0] for p in near_base) / len(near_base)
+                        mz = sum(p[1] for p in near_base) / len(near_base)
+                        gx = 0.70 * fx0 + 0.30 * mx
+                        gz = 0.70 * fz0 + 0.30 * mz
+                    gy, gfov = 1750.0, 43.0
+                    self._last_reason = "Opening intro · Blue Fountain"
+                elif t < INTRO_GATE_PULLOUT_END_S:
+                    # Phase 2a: Anticipatory pull-out 0.5s before 0:15 barrier drops
+                    u = max(0.0, min(1.0, (t - INTRO_FOUNTAIN_HOLD_END_S) / (INTRO_GATE_PULLOUT_END_S - INTRO_FOUNTAIN_HOLD_END_S)))
+                    gx = fx0 + 250.0 * u
+                    gz = fz0 + 250.0 * u
+                    gy = 1750.0 + 400.0 * u
+                    gfov = 43.0 + 2.0 * u
+                    self._last_reason = "Opening intro · Gates dropping"
+                else:
+                    # Phase 2b: Smooth base-exit glide following advancing Blue forward pack
+                    u = max(0.0, min(1.0, (t - INTRO_GATE_PULLOUT_END_S) / (INTRO_EXIT_GLIDE_END_S - INTRO_GATE_PULLOUT_END_S)))
+                    gy = 2150.0 + 150.0 * u
+                    gfov = 45.0 + 1.0 * u
+                    advancing = [
+                        (_dist(bp, INTRO_FOUNTAIN_NORM), _norm_to_world(bp))
+                        for _, bp in blue_pos
+                        if _dist(bp, INTRO_FOUNTAIN_NORM) >= 0.05
+                    ]
+                    if advancing:
+                        advancing.sort(key=lambda item: item[0], reverse=True)
+                        pack = [pt for _, pt in advancing[:4]]
+                        gx = sum(pt[0] for pt in pack) / len(pack)
+                        gz = sum(pt[1] for pt in pack) / len(pack)
+                        # Gentle forward lead along exit vector from fountain
+                        vx_e, vz_e = gx - fx0, gz - fz0
+                        elen = math.hypot(vx_e, vz_e)
+                        if elen > 100.0:
+                            gx += 180.0 * (vx_e / elen)
+                            gz += 180.0 * (vz_e / elen)
+                    else:
+                        # Fallback diagonal exit glide while stacked base icons separate
+                        gx = 1350.0 + (3400.0 - 1350.0) * u
+                        gz = 1350.0 + (3400.0 - 1350.0) * u
+                    self._last_reason = "Opening intro · Base exit glide"
+
+                self._send_world_pose(gx, gy, gz, gfov, t, force=is_first_intro_frame)
+                return self.state(t)
+
         dwell = max(0.0, t - self._target_since_s)
         cur_score = 0.0
         cur_player: Optional[PlayerFrame] = None
@@ -1522,7 +1669,7 @@ class AutoCameraDirector:
                 self._send_focus(best_sel, t, force=instant_snap, field_of_view=lock_fov)
         elif self._current_target:
             self._last_shown_at[self._current_target] = t
-            if best_is_deadly and best_sel == self._current_target:
+            if (best_is_deadly and best_sel == self._current_target) or self._last_reason.startswith("Opening intro"):
                 self._last_reason = best_reason
             if self.mode == "free_centroid":
                 if framed_pts:

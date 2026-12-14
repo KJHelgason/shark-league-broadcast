@@ -1648,7 +1648,6 @@ body.debug-backdrop .debug-minimap-guide {
   text-overflow: ellipsis;
 }
 .sb10-side.red .sb10-name { text-align: right; }
-.sb10-side.featured .sb10-name { color: var(--gold-bright); }
 
 .sb10-cs {
   font-size: 14px;
