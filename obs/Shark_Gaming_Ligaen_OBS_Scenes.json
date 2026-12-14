@@ -52,18 +52,18 @@
       "id": "browser_source",
       "versioned_id": "browser_source",
       "settings": {
-        "url": "https://vdo.ninja/?view=whisky-dk-cast_caster2&solo&cleanoutput",
+        "url": "https://vdo.ninja/?room=whisky-dk-cast&view=caster2&cleanoutput&transparent&autostart&bitrate=4000&codec=h264",
         "width": 1280,
         "height": 720,
         "fps": 60,
         "fps_custom": true,
-        "reroute_audio": false,
+        "reroute_audio": true,
         "shutdown": false,
         "restart_when_active": false
       },
       "mixers": 255,
       "volume": 1.0,
-      "muted": false,
+      "muted": true,
       "enabled": true
     },
     {
@@ -221,7 +221,7 @@
           {
             "name": "VDO_CoCaster_Cam",
             "id": 1,
-            "visible": false,
+            "visible": true,
             "pos": { "x": 984.0, "y": 261.0 },
             "scale": { "x": 1.0, "y": 1.0 },
             "bounds_type": 2,
@@ -261,7 +261,7 @@
           {
             "name": "VDO_CoCaster_Cam",
             "id": 1,
-            "visible": false,
+            "visible": true,
             "pos": { "x": 976.0, "y": 212.0 },
             "scale": { "x": 1.0, "y": 1.0 },
             "bounds_type": 2,
@@ -401,7 +401,7 @@
           {
             "name": "VDO_CoCaster_Cam",
             "id": 1,
-            "visible": false,
+            "visible": true,
             "pos": { "x": 1352.0, "y": 546.0 },
             "scale": { "x": 1.0, "y": 1.0 },
             "bounds_type": 2,
