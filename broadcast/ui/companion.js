@@ -781,7 +781,12 @@ function render(state) {
     btn.classList.toggle('btn-primary', active && spotMode === 'desk');
   });
 
-  // Sim Transport
+  // Sim Transport (auto-open Practice Simulation drawer only when in SIM mode)
+  const simDrawer = el('drawerSim');
+  if (simDrawer && simDrawer.dataset.autoInit !== '1') {
+    simDrawer.dataset.autoInit = '1';
+    if (sim.active) simDrawer.open = true;
+  }
   el('simStatusTxt').textContent = sim.active
     ? `${sim.playing ? 'PLAYING' : 'PAUSED'} · ${Number(sim.speed || 1).toFixed(1)}× · ${sim.current_chapter || ''}`
     : 'LIVE MODE';

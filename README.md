@@ -11,7 +11,7 @@ Zero-stress, 100% Vanguard-safe Worlds-level League of Legends spectator overlay
 2. Double-click **`1_SETUP.bat`**.
    - Installs Python packages automatically (~5 seconds, `<1%` CPU in live mode).
    - Enables `EnableReplayApi=1` in your League of Legends `game.cfg` automatically (with a `.bak` backup) so **Auto-Camera** and live telemetry work.
-   - Pre-downloads all official Riot champion icons, spells, and HD splash art locally so game day is **100% offline-resilient**.
+   - Syncs Riot Data Dragon metadata (~1 second); all champion icons, items, and HD splash art load live on-demand and auto-cache locally for zero-lag broadcasts.
 
 ### Step 2 — Import the OBS Scene Collection (10 Seconds!)
 1. Open **OBS Studio** (set Base & Output Resolution to **`1920×1080`**, 60 fps).

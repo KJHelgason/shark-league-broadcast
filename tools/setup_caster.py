@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from broadcast.server.ddragon_cache import get_live_ddragon_version, prefetch_all_ddragon_assets
+from broadcast.server.ddragon_cache import ensure_ddragon_metadata, get_live_ddragon_version
 
 
 def find_riot_game_cfg() -> Optional[Path]:
@@ -88,22 +88,10 @@ def main() -> int:
 
     cache_dir = ROOT / "data" / "ddragon_cache"
     live_ver = get_live_ddragon_version(cache_dir)
-    print(f"[2/3] Pre-caching official Riot League icons & splash art (Patch {live_ver})...")
-    print("      (Takes ~10-20 seconds once; makes match day 100% offline-safe!)")
-    counts = prefetch_all_ddragon_assets(
-        cache_dir=cache_dir,
-        virtual_ver="16.22.1",
-        splash_champs=collect_priority_splash_champs(),
-        max_workers=14,
-    )
-    print(
-        f"      -> Cached {counts['champions']} champion icons, "
-        f"{counts['spells']} summoner spells, "
-        f"{counts['splashes']} HD splash arts, "
-        f"{counts['jsons']} data tables."
-    )
-    if counts["failed"]:
-        print(f"      -> Note: {counts['failed']} optional assets skipped (will auto-retry on demand).")
+    print(f"[2/3] Syncing Riot Data Dragon metadata (Patch {live_ver})...")
+    print("      (Champion icons, items & HD splashes load live on-demand and auto-cache!)")
+    counts = ensure_ddragon_metadata(cache_dir=cache_dir, virtual_ver="16.22.1")
+    print(f"      -> Synced {counts['jsons']}/3 Riot data tables (champions, items, summoner spells).")
     print()
 
     print("[3/3] Checking optional tools...")

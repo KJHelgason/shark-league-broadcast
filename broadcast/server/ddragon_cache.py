@@ -127,6 +127,28 @@ def fetch_and_cache_icon(
     return _download_to(url, dest, timeout=5.0)
 
 
+def ensure_ddragon_metadata(cache_dir: Path, virtual_ver: str = "16.22.1") -> Dict[str, int]:
+    """Fetch only the 3 tiny Riot Data Dragon JSON tables (~1 MB, <1s).
+
+    All champion icons, item icons, summoner spells, and HD splash arts are
+    fetched live on demand and cached automatically on first view.
+    """
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    live_ver = get_live_ddragon_version(cache_dir)
+    ver_dir = cache_dir / virtual_ver
+    ver_dir.mkdir(parents=True, exist_ok=True)
+
+    counts = {"jsons": 0, "failed": 0}
+    for fname in ("champion.json", "item.json", "summoner.json"):
+        url = f"{DDRAGON_CDN}/{live_ver}/data/en_US/{fname}"
+        p = _download_to(url, ver_dir / fname, timeout=8.0)
+        if p is not None:
+            counts["jsons"] += 1
+        else:
+            counts["failed"] += 1
+    return counts
+
+
 def prefetch_all_ddragon_assets(
     cache_dir: Path,
     virtual_ver: str = "16.22.1",

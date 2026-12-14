@@ -119,8 +119,14 @@ class BroadcastModels:
 
     # ------------------------------------------------------------------ init / status
     def _load_static_tables(self) -> None:
-        # 1. Data Dragon champion / item / summoner tables from local vision_assets or ddragon_cache
+        # 1. Data Dragon champion / item / summoner tables from local vision_assets or on-demand ddragon_cache
         cache_ver_dir = self.root / "data" / "ddragon_cache" / self.ddragon_version
+        if not (self.assets_dir / "item.json").exists() and not (cache_ver_dir / "item.json").exists():
+            try:
+                from broadcast.server.ddragon_cache import ensure_ddragon_metadata
+                ensure_ddragon_metadata(self.root / "data" / "ddragon_cache", self.ddragon_version)
+            except Exception:
+                pass
         champ_json = self.assets_dir / "champion.json"
         if not champ_json.exists() and (cache_ver_dir / "champion.json").exists():
             champ_json = cache_ver_dir / "champion.json"
