@@ -121,7 +121,9 @@ class HybridSpectatorIngestor:
             base_url=config.spectator.replay_api_url,
             live_mode=True,
         )
-        self.screen_cv = screen_cv or ScreenCVExtractor(minimap_positions_enabled=False)
+        self.screen_cv = screen_cv or ScreenCVExtractor(
+            minimap_positions_enabled=bool(config.spectator.enable_screen_cv)
+        )
         self.draft = draft_waterfall or DraftWaterfall(config=config, models=self.models)
         self.stale_hold_s = float(stale_hold_s)
 
@@ -247,6 +249,7 @@ class HybridSpectatorIngestor:
             "liveclient_connected": self.live_client.connected,
             "liveclient_error": self.live_client.last_error,
             "cv_backend": self.screen_cv.capturer.backend,
+            "cv_engine": "rust_native" if getattr(self.screen_cv, "native_available", False) else "python",
             "draft_tier": self.draft.active_tier,
             "models": self.models.health(),
         }

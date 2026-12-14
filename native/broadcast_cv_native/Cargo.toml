@@ -1,0 +1,19 @@
+[package]
+name = "broadcast_cv_native"
+version = "1.0.0"
+edition = "2021"
+description = "Zero-copy Rust/PyO3 Screen CV accelerator for Shark Gaming-Ligaen Broadcast (sidebar HP/Mana/Ult/Summs + minimap champion tracker)"
+
+[lib]
+name = "_cv_native"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py310"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -9,7 +9,7 @@ Zero-stress, 100% Vanguard-safe Worlds-level League of Legends spectator overlay
 ### Step 1 — Download & Run `1_SETUP.bat`
 1. Download or clone this repository to your PC (e.g. `Desktop\Shark_Broadcast`).
 2. Double-click **`1_SETUP.bat`**.
-   - Installs Python packages automatically (~5 seconds, `<1%` CPU in live mode).
+   - Installs lightweight Python packages automatically (~5 seconds). Ships with a prebuilt native **Rust CV accelerator** (`_cv_native.pyd`, Python 3.10–3.14 Windows x64, `<1%` total CPU) for live sidebar HP bars, ultimate/summoner cooldowns, minimap champion tracking, and instant deadly-fight Auto-Camera snaps — zero Rust compiler needed.
    - Enables `EnableReplayApi=1` in your League of Legends `game.cfg` automatically (with a `.bak` backup) so **Auto-Camera** and live telemetry work.
    - Syncs Riot Data Dragon metadata (~1 second); all champion icons, items, and HD splash art load live on-demand and auto-cache locally for zero-lag broadcasts.
 
@@ -45,7 +45,8 @@ Double-click **`3_TEST_SIMULATION.bat`**.
 4. **Draft (`Scene_Draft`):**
    - Paste the **`drafter.lol`** room link into **drafter.lol Room URL → Apply** — all picks, bans, hovers, Fearless pool, and post-draft role swaps update automatically in real time.
 5. **Loading (`Scene_Loading`) → Live (`Scene_Live`):**
-   - Enter League Spectator at **`1920×1080` Borderless** and press **`H` / `O`** in League to hide Riot's default scoreboard (keep the bottom-right minimap visible — our overlay clears it cleanly).
+   - Enter League Spectator at **`1920×1080` Borderless** and press **`O`** in League to hide Riot's bottom scoreboard *(keep the left/right sidebars and bottom-right minimap visible so the Rust CV engine reads live HP bars & minimap positions for Auto-Camera — our overlay cleanly sits over Riot's sidebars/scoreboard while leaving the minimap clear)*.
+   - *(Recommended for Worlds wide zoom)* Press **`Ctrl+Shift+Z`** once in League Spectator to unlock extended camera zoom out.
    - The Loading Screen runs the centered 3-minute countdown and cuts to `Scene_Live` automatically when the game feed starts.
 6. **During the Game:**
    - Everything runs hands-free (Worlds Top Scorebar, 10-player scoreboard, Teamfight strip, Post-Fight damage breakdown, Gold Graph, Win Probability, Instant Replays, and Auto-Camera).
@@ -61,5 +62,6 @@ Double-click **`3_TEST_SIMULATION.bat`**.
 
 ## Troubleshooting
 - **Need to change your OBS WebSocket password?** Delete `obs_local.json` (or run `2_START_LIVE.bat --reset-obs`).
+- **Want to run without Screen CV (API-only mode)?** Launch `2_START_LIVE.bat --no-cv`.
 - **Want to verify Auto-Camera?** Look for `REPLAY API CONNECTED` in the Companion Deck once inside League Spectator. If it shows standby, confirm `EnableReplayApi=1` is in `League of Legends\Config\game.cfg` and restart the League client.
 - **No game capture showing in OBS?** Open `League_Spectator_Capture` in OBS → switch Mode to `Capture specific window` and select `League of Legends (TM) Client` while spectating.

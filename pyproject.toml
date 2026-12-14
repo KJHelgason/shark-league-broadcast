@@ -11,6 +11,8 @@ dependencies = [
     "urllib3>=2.0",
     "websocket-client>=1.7",
     "numpy>=1.26",
+    "mss>=9.0",
+    "Pillow>=10.0",
 ]
 
 [project.optional-dependencies]

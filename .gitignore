@@ -3,7 +3,9 @@
 venv/
 __pycache__/
 *.py[cod]
+!broadcast/ingest/_cv_native.pyd
 .pytest_cache/
+native/*/target/
 
 # Local caster runtime & cached Riot Data Dragon artwork (auto-downloaded by 1_SETUP.bat)
 data/ddragon_cache/

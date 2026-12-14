@@ -80,7 +80,7 @@ def main() -> int:
     parser.add_argument("--mode", choices=("live", "sim"), default="live")
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--reset-obs", action="store_true")
-    parser.add_argument("--with-cv", action="store_true")
+    parser.add_argument("--no-cv", action="store_true", help="Disable Rust live Screen CV (sidebar HP + minimap)")
     args = parser.parse_args()
 
     cmd = [
@@ -95,7 +95,7 @@ def main() -> int:
 
     if args.mode == "live":
         obs = _prompt_obs_config(reset=args.reset_obs)
-        if not args.with_cv:
+        if args.no_cv:
             cmd.append("--no-cv")
         if obs.get("enabled"):
             cmd.extend([

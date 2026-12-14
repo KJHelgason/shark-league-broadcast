@@ -891,3 +891,81 @@ def test_auto_camera_worlds_zoom_and_instant_deadly_fight_snap():
     assert "Deadly" not in st_steady.reason
     assert st_steady.target_name == first_target
 
+
+def test_rust_screen_cv_sidebar_and_minimap_locator():
+    import numpy as np
+
+    from broadcast.ingest import _cv_native
+    from broadcast.ingest.screen_cv import ScreenCVExtractor, SpectatorROIProfile
+
+    assert _cv_native is not None
+    profile = SpectatorROIProfile()
+    extractor = ScreenCVExtractor(profile=profile, minimap_positions_enabled=False)
+    assert extractor.native_available is True
+
+    # 1) Build a synthetic 1920x1080 dark frame with known sidebar HP/Mana/Ult/Summs
+    frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    # Blue slot 0: 50% green HP bar, 75% blue mana bar, glowing green ult orb, bright summ0, dark summ1
+    x0, x1 = profile.blue_sidebar_x
+    w = x1 - x0
+    ry = profile.sidebar_y0
+    frame[ry + 52 : ry + 60, x0 : x0 + int(w * 0.50)] = (40, 220, 40)  # Green BGR
+    frame[ry + 62 : ry + 68, x0 : x0 + int(w * 0.75)] = (230, 120, 20)  # Blue mana BGR
+    frame[ry + 4 : ry + 18, x0 + 58 : x0 + 72] = (30, 235, 30)  # Green ult orb
+    frame[ry + 20 : ry + 36, x0 + 56 : x0 + 72] = (30, 220, 240)  # Bright Flash ready
+    frame[ry + 38 : ry + 54, x0 + 56 : x0 + 72] = (30, 30, 30)  # Darkened Teleport on CD
+
+    res = extractor.extract_from_frame(frame, t_game_s=120.0)
+    assert res["ok"] is True
+    assert "rust" in str(res["backend"])
+    p0 = res["players"][0]
+    assert p0["hp_pct"] == pytest.approx(0.50, abs=0.04)
+    assert p0["mana_pct"] == pytest.approx(0.75, abs=0.04)
+    assert p0["ult_ready"] is True
+    assert p0["summs"][0]["ready"] is True
+    assert p0["summs"][1]["ready"] is False
+
+    # 2) Verify standalone Rust minimap champion locator on a 284x284 minimap
+    mm = np.full((284, 284, 3), 25, dtype=np.uint8)
+    # Create two distinctive 16x16 RGB templates (blue top slot=0, red mid slot=7)
+    tmpl_blue = np.zeros((16, 16, 3), dtype=np.uint8)
+    tmpl_blue[:, :8] = (230, 180, 40)
+    tmpl_blue[:, 8:] = (50, 90, 210)
+    tmpl_red = np.zeros((16, 16, 3), dtype=np.uint8)
+    tmpl_red[:8, :] = (240, 70, 190)
+    tmpl_red[8:, :] = (40, 210, 140)
+
+    def _stamp_champ(img, cx, cy, tmpl_rgb, ring_bgr):
+        for dy in range(-10, 11):
+            for dx in range(-10, 11):
+                d2 = dx * dx + dy * dy
+                if 7.0 * 7.0 <= d2 <= 9.6 * 9.6:
+                    img[cy + dy, cx + dx] = ring_bgr
+        for ty in range(16):
+            for tx in range(16):
+                dx, dy = tx - 8, ty - 8
+                if dx * dx + dy * dy <= 6.5 * 6.5:
+                    r, g, b = tmpl_rgb[ty, tx]
+                    img[cy + dy, cx + dx] = (b, g, r)
+
+    _stamp_champ(mm, 60, 50, tmpl_blue, (235, 130, 30))   # Top-left -> nx~0.21, ny~0.82
+    _stamp_champ(mm, 142, 142, tmpl_red, (35, 45, 235))   # Mid -> nx~0.50, ny~0.50
+
+    found = _cv_native.locate_minimap_champions(
+        mm.tobytes(),
+        284,
+        284,
+        3,
+        [(0, 0, tmpl_blue.tobytes()), (7, 1, tmpl_red.tobytes())],
+        [],
+        0.50,
+    )
+    by_slot = {slot: (nx, ny, sc) for slot, nx, ny, sc in found}
+    assert 0 in by_slot and 7 in by_slot
+    assert by_slot[0][0] == pytest.approx(60 / 284.0, abs=0.02)
+    assert by_slot[0][1] == pytest.approx(1.0 - 50 / 284.0, abs=0.02)
+    assert by_slot[7][0] == pytest.approx(0.50, abs=0.02)
+    assert by_slot[7][1] == pytest.approx(0.50, abs=0.02)
+    assert by_slot[0][2] >= 0.85 and by_slot[7][2] >= 0.85
+
+
