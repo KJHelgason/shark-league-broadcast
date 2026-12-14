@@ -899,6 +899,55 @@ def test_instant_replay_absolute_path_early_eof_guard_and_missing_clip(tmp_path:
     asyncio.run(_run())
 
 
+def test_instant_replay_ignores_stale_preexisting_obs_clip_on_boot(tmp_path: Path):
+    """After a fresh server boot (_last_saved_path=None), SaveReplayBuffer MUST wait for the NEW MP4 instead of playing an older clip."""
+    stale_clip = tmp_path / "Replay_old_black.mp4"
+    stale_clip.write_bytes(b"OLD_BLACK_CLIP" * 200)
+    fresh_clip = tmp_path / "Replay_fresh_live.mp4"
+
+    class _RealLikeOBS(MockOBSClient):
+        def __init__(self, cfg: OBSConfig) -> None:
+            super().__init__(cfg)
+            self._last_saved_path = None  # Fresh server boot: local cache unknown!
+            self._obs_last_replay = str(stale_clip)
+            self._replay_buffer_active = True
+
+        async def request(self, request_type: str, request_data=None, *, timeout: float = 4.0):
+            if request_type == "GetMediaInputStatus":
+                return {"mediaState": "OBS_MEDIA_STATE_PLAYING", "mediaDuration": 45000, "mediaCursor": 120}
+            return {}
+
+        async def get_last_replay_buffer_replay(self) -> Optional[str]:
+            self._log("GetLastReplayBufferReplay")
+            return self._obs_last_replay
+
+        async def save_replay_buffer(self) -> None:
+            self._log("SaveReplayBuffer")
+
+            async def _flush() -> None:
+                await asyncio.sleep(0.25)
+                fresh_clip.write_bytes(b"FRESH_LIVE_GAMEPLAY" * 300)
+                self._obs_last_replay = str(fresh_clip)
+                self._last_saved_path = str(fresh_clip)
+                await self._emit("ReplayBufferSaved", {"savedReplayPath": str(fresh_clip)})
+
+            asyncio.create_task(_flush())
+
+    async def _run():
+        archive_dir = tmp_path / "archive"
+        obs = _RealLikeOBS(OBSConfig(highlight_archive_dir=str(archive_dir)))
+        rc = InstantReplayController(obs=obs, config=obs.config)
+        ok = await rc.force_now(t_game_s=720.0)
+        assert ok is True
+        assert rc.state.status == "playing"
+        assert rc.state.clip_path is not None
+        # Archived clip MUST contain the fresh gameplay bytes, NEVER the stale black clip!
+        played_bytes = Path(rc.state.clip_path).read_bytes()
+        assert played_bytes.startswith(b"FRESH_LIVE_GAMEPLAY"), f"Played stale clip instead of fresh! ({rc.state.clip_path})"
+
+    asyncio.run(_run())
+
+
 # ---------------------------------------------------------------------------
 # 5. End-to-End Director + SimFileIngestor Replay Verification
 # ---------------------------------------------------------------------------

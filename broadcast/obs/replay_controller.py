@@ -56,6 +56,8 @@ class _QueuedClip:
     earliest_play_s: float
     expires_at_s: float
     save_requested: bool = False
+    save_requested_wall: float = 0.0
+    prev_saved_path: Optional[str] = None
     clip_path: Optional[str] = None
     seek_start_ms: int = 0
     play_window_ms: int = 12000
@@ -159,6 +161,9 @@ class InstantReplayController:
         self._media_ended_flag: bool = False
         self._launching: bool = False
         self._finishing: bool = False
+        self._last_obs_saved_path: Optional[str] = None
+        self._last_obs_saved_wall: float = 0.0
+        self._obs_saved_evt: Optional[asyncio.Event] = None
         self._play_hp_hist: Deque[Tuple[float, Dict[int, float]]] = collections.deque()
 
     def _count_sides_taking_damage(self, t: float, players: List[PlayerFrame]) -> Tuple[int, int]:
@@ -191,13 +196,49 @@ class InstantReplayController:
                     red_dmg += 1
         return blue_dmg, red_dmg
 
+    @staticmethod
+    def _norm_path(p: Optional[str]) -> Optional[str]:
+        if not p or not str(p).strip():
+            return None
+        raw = str(p).strip()
+        try:
+            return str(Path(raw).resolve()).lower()
+        except Exception:
+            return raw.replace("\\", "/").lower()
+
+    @staticmethod
+    async def _wait_file_stable(path_str: str, max_wait_s: float = 2.0) -> bool:
+        """Wait until a flushed OBS MP4 exists, is non-empty (>1 KB), and stops growing."""
+        p = Path(str(path_str))
+        deadline = time.monotonic() + max(0.2, float(max_wait_s))
+        prev_size = -1
+        while time.monotonic() <= deadline:
+            try:
+                if p.is_file():
+                    sz = p.stat().st_size
+                    if sz > 1024 and sz == prev_size:
+                        return True
+                    prev_size = sz
+            except OSError:
+                pass
+            await asyncio.sleep(0.12)
+        try:
+            return p.is_file() and p.stat().st_size > 1024
+        except OSError:
+            return False
+
     async def _on_obs_event(self, ev_type: str, ev_data: dict[str, Any]) -> None:
         if ev_type == "ReplayBufferSaved":
             path = ev_data.get("savedReplayPath")
-            if path and self._queued is not None:
-                archived = self._archive_clip(self._queued.fight_id, str(path))
-                self._queued.clip_path = archived or str(path)
-                self.state.clip_path = self._queued.clip_path
+            if path:
+                self._last_obs_saved_path = str(path)
+                self._last_obs_saved_wall = time.monotonic()
+                if self._obs_saved_evt is not None:
+                    self._obs_saved_evt.set()
+                elif self._queued is not None:
+                    archived = self._archive_clip(self._queued.fight_id, str(path))
+                    self._queued.clip_path = archived or str(path)
+                    self.state.clip_path = self._queued.clip_path
         elif ev_type == "MediaInputPlaybackEnded":
             if ev_data.get("inputName") == self.config.replay_media_input:
                 # Ignore stale MediaInputPlaybackEnded fired by OBS during file swap / first 1.5s!
@@ -283,54 +324,99 @@ class InstantReplayController:
             self.state = ReplayState(status="idle", abort_reason=reason)
 
     async def _save_and_wait_clip_path(self, fight_id: str) -> Optional[str]:
-        """Request SaveReplayBuffer and wait briefly for OBS to flush a valid MP4 path."""
+        """Request SaveReplayBuffer and wait cleanly for OBS to finish flushing the NEW MP4."""
         is_real_obs = hasattr(self.obs, "request")
         prev_path = getattr(self.obs, "_last_saved_path", None)
-        if is_real_obs and not getattr(self.obs, "_replay_buffer_active", True):
+        if is_real_obs:
+            # Query OBS's current last replay path BEFORE saving so we NEVER confuse a stale
+            # older clip (e.g. from before server boot) with the new SaveReplayBuffer output!
             try:
-                await self.obs.start_replay_buffer()
-            except Exception as exc:
-                logger.warning("Auto StartReplayBuffer warning: %s", exc)
-        try:
-            await self.obs.save_replay_buffer()
-        except Exception as exc:
-            logger.warning("SaveReplayBuffer warning: %s", exc)
-            if is_real_obs:
+                queried_prev = await self.obs.get_last_replay_buffer_replay()
+                if queried_prev:
+                    prev_path = queried_prev
+            except Exception:
+                pass
+            if not getattr(self.obs, "_replay_buffer_active", True):
                 try:
                     await self.obs.start_replay_buffer()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning("Auto StartReplayBuffer warning: %s", exc)
 
-        path: Optional[str] = None
-        attempts = 10 if is_real_obs else 1
-        for i in range(attempts):
-            if is_real_obs and i > 0:
-                await asyncio.sleep(0.15)
+        prev_norm = self._norm_path(prev_path)
+        save_req_wall = time.monotonic()
+        evt = asyncio.Event() if is_real_obs else None
+        if evt is not None:
+            self._obs_saved_evt = evt
+
+        try:
             try:
-                fetched = await self.obs.get_last_replay_buffer_replay()
-            except Exception:
-                fetched = None
-            if fetched:
-                if not is_real_obs:
-                    path = fetched
-                    break
-                p_f = Path(str(fetched))
-                if p_f.is_file() and p_f.stat().st_size > 1024 and (
-                    fetched != prev_path or i >= attempts - 1
-                ):
-                    path = fetched
-                    break
-        if not path and prev_path:
-            if not is_real_obs or (Path(str(prev_path)).is_file() and Path(str(prev_path)).stat().st_size > 1024):
-                path = str(prev_path)
-        return self._archive_clip(fight_id, path) if path else None
+                await self.obs.save_replay_buffer()
+            except Exception as exc:
+                logger.warning("SaveReplayBuffer warning: %s", exc)
+                if is_real_obs:
+                    try:
+                        await self.obs.start_replay_buffer()
+                    except Exception:
+                        pass
+
+            if not is_real_obs:
+                try:
+                    fetched = await self.obs.get_last_replay_buffer_replay()
+                except Exception:
+                    fetched = None
+                path = fetched or prev_path
+                return self._archive_clip(fight_id, path) if path else None
+
+            # Real OBS: wait up to 6.0s for ReplayBufferSaved event OR a brand-new path from
+            # GetLastReplayBufferReplay, then verify the MP4 has finished flushing to disk.
+            deadline = save_req_wall + 6.0
+            fresh_path: Optional[str] = None
+            while time.monotonic() < deadline:
+                if self._last_obs_saved_wall >= save_req_wall and self._last_obs_saved_path:
+                    cand = self._last_obs_saved_path
+                    if await self._wait_file_stable(cand, max_wait_s=2.0):
+                        fresh_path = cand
+                        break
+                try:
+                    fetched = await self.obs.get_last_replay_buffer_replay()
+                except Exception:
+                    fetched = None
+                if fetched and self._norm_path(fetched) != prev_norm:
+                    if await self._wait_file_stable(str(fetched), max_wait_s=2.0):
+                        fresh_path = str(fetched)
+                        break
+                if evt is not None:
+                    evt.clear()
+                    try:
+                        await asyncio.wait_for(evt.wait(), timeout=0.20)
+                    except asyncio.TimeoutError:
+                        pass
+                else:
+                    await asyncio.sleep(0.20)
+
+            if not fresh_path:
+                logger.warning(
+                    "SaveReplayBuffer timed out waiting for a new MP4 (prev=%r)", prev_path
+                )
+                return None
+            return self._archive_clip(fight_id, fresh_path)
+        finally:
+            if self._obs_saved_evt is evt:
+                self._obs_saved_evt = None
 
     async def force_now(self, t_game_s: Optional[float] = None) -> bool:
-        """Immediately launch queued clip (or replay last saved clip) on F10."""
+        """Immediately launch queued clip (or save a fresh rolling clip on-demand) on F10."""
         if self._launching or self.state.status == "playing":
             return True
         t = self._last_game_s if t_game_s is None else t_game_s
-        clip = self._queued or self._last_saved_clip
+        clip = self._queued
+        if (
+            clip is None
+            and self._last_saved_clip is not None
+            and self._last_saved_clip.fight_id != "manual_replay"
+            and abs(t - self._last_saved_clip.t_end_s) <= 45.0
+        ):
+            clip = self._last_saved_clip
         if clip is None:
             # Save current rolling buffer on-demand and play last 12s!
             path = await self._save_and_wait_clip_path("manual_replay")
@@ -427,13 +513,20 @@ class InstantReplayController:
             return self.state
 
         # Step A: SaveReplayBuffer after 3.0s tail pad
+        is_real_obs = hasattr(self.obs, "request")
         if not clip.save_requested and t >= clip.save_at_s:
             clip.save_requested = True
+            clip.save_requested_wall = time.monotonic()
+            if is_real_obs:
+                try:
+                    clip.prev_saved_path = await self.obs.get_last_replay_buffer_replay()
+                except Exception:
+                    clip.prev_saved_path = getattr(self.obs, "_last_saved_path", None)
             try:
                 await self.obs.save_replay_buffer()
             except Exception as exc:
                 logger.warning("SaveReplayBuffer tick warning: %s", exc)
-            if not clip.clip_path:
+            if not is_real_obs and not clip.clip_path:
                 try:
                     fetched = await self.obs.get_last_replay_buffer_replay()
                     clip.clip_path = self._archive_clip(clip.fight_id, fetched)
@@ -448,7 +541,15 @@ class InstantReplayController:
         if not clip.clip_path and t >= clip.save_at_s + 2.5:
             try:
                 fetched = await self.obs.get_last_replay_buffer_replay()
-                clip.clip_path = self._archive_clip(clip.fight_id, fetched)
+                if fetched and (
+                    not is_real_obs
+                    or (
+                        self._norm_path(fetched) != self._norm_path(clip.prev_saved_path)
+                        and Path(str(fetched)).is_file()
+                        and Path(str(fetched)).stat().st_size > 1024
+                    )
+                ):
+                    clip.clip_path = self._archive_clip(clip.fight_id, fetched)
             except Exception:
                 pass
             self.state.clip_path = clip.clip_path
