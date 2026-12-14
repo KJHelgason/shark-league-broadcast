@@ -48,22 +48,23 @@ class SpectatorROIProfile:
 
     width: int = 1920
     height: int = 1080
-    # Left (blue) and Right (red) sidebar 5-champion stacks
-    blue_sidebar_x: Tuple[int, int] = (20, 74)
-    red_sidebar_x: Tuple[int, int] = (1846, 1900)
-    sidebar_y0: int = 186
-    sidebar_row_pitch: int = 104
-    hp_bar_dy: Tuple[int, int] = (52, 60)
-    mana_bar_dy: Tuple[int, int] = (62, 68)
-    ult_orb_offset_blue: Tuple[int, int, int, int] = (58, 4, 72, 18)
-    ult_orb_offset_red: Tuple[int, int, int, int] = (-18, 4, -4, 18)
+    # Left (blue) and Right (red) sidebar 5-champion stacks (calibrated live on 1920x1080 Patch 16.24)
+    # Row HP bars sit at y = 206..212, 309..315, 412..418, 515..521, 618..624 (pitch = 103 px)
+    blue_sidebar_x: Tuple[int, int] = (31, 60)
+    red_sidebar_x: Tuple[int, int] = (1847, 1888)
+    sidebar_y0: int = 154
+    sidebar_row_pitch: int = 103
+    hp_bar_dy: Tuple[int, int] = (52, 58)
+    mana_bar_dy: Tuple[int, int] = (61, 67)
+    ult_orb_offset_blue: Tuple[int, int, int, int] = (-26, 4, -12, 18)
+    ult_orb_offset_red: Tuple[int, int, int, int] = (12, 4, 26, 18)
     summ_offsets_blue: Tuple[Tuple[int, int, int, int], Tuple[int, int, int, int]] = (
-        (56, 20, 72, 36),
-        (56, 38, 72, 54),
+        (-28, 20, -12, 36),
+        (-28, 38, -12, 54),
     )
     summ_offsets_red: Tuple[Tuple[int, int, int, int], Tuple[int, int, int, int]] = (
-        (-18, 20, -2, 36),
-        (-18, 38, -2, 54),
+        (12, 20, 28, 36),
+        (12, 38, 28, 54),
     )
     # Lightweight partial capture strips (12.5% of 1080p pixels -> ~8x less bandwidth)
     left_strip_box: Tuple[int, int, int, int] = (0, 160, 160, 720)

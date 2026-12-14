@@ -93,6 +93,8 @@ class ReplayAPIClient:
         """
         payload: Dict[str, Any] = {
             "interfaceTimeline": False,
+            "interfaceReplay": False,
+            "interfaceTarget": False,
             "interfaceChat": False,
             "interfaceFrames": True,
             "interfaceMinimap": True,

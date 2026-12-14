@@ -520,7 +520,10 @@ function ensureStandardScoreboardDom() {
             <span class="sb10-cs tabular" data-sb-cs="${key}">0</span>
           </div>
           <div class="sb10-meta-bot">
-            <div class="sb10-hp-bar"><div class="sb10-hp-fill ${side}" data-sb-hp="${key}" style="width:100%;"></div></div>
+            <div class="sb10-bars">
+              <div class="sb10-hp-bar"><div class="sb10-hp-fill ${side}" data-sb-hp="${key}" style="width:100%;"></div></div>
+              <div class="sb10-mana-bar" data-sb-mana-wrap="${key}"><div class="sb10-mana-fill ${side} mana" data-sb-mana="${key}" style="width:100%;"></div></div>
+            </div>
             <span class="sb10-kda tabular" data-sb-kda="${key}">0/0/0</span>
           </div>
         </div>
@@ -631,7 +634,18 @@ function renderStandardScoreboard(frame, config) {
     if (hpEl) {
       const hpPct = p.is_dead ? 0 : Math.max(0, Math.min(100, Math.round((p.hp_pct ?? 1) * 100)));
       hpEl.style.width = `${hpPct}%`;
-      hpEl.classList.toggle('low', hpPct > 0 && hpPct <= 30);
+      hpEl.classList.toggle('low', hpPct > 18 && hpPct <= 35);
+      hpEl.classList.toggle('crit', hpPct > 0 && hpPct <= 18);
+    }
+    const manaEl = document.querySelector(`[data-sb-mana="${key}"]`);
+    const manaWrap = document.querySelector(`[data-sb-mana-wrap="${key}"]`);
+    if (manaEl) {
+      const rType = String(p.resource_type || 'mana').toLowerCase();
+      const noRes = rType === 'none';
+      const mpPct = p.is_dead || noRes ? 0 : Math.max(0, Math.min(100, Math.round((p.mana_pct ?? 1) * 100)));
+      manaEl.style.width = `${mpPct}%`;
+      manaEl.className = `sb10-mana-fill ${side} ${rType}`;
+      if (manaWrap) manaWrap.classList.toggle('empty-res', noRes);
     }
   };
 

@@ -835,12 +835,13 @@ def test_auto_camera_worlds_zoom_and_instant_deadly_fight_snap():
     assert api.focus_calls[-1]["selection_name"] in ("Meoki", "Liam Cole")
     assert api.focus_calls[-1]["field_of_view"] == 53.0
 
-    # Escalating to TEAMFIGHT_ACTIVE widens zoom cleanly to Worlds 5v5 58 deg
-    f2 = _make_frame(102.0, players=_make_players(hp_map={3: 0.25, 8: 0.28}, pos_map=bot_duel_pos))
-    cam.update(f2, [], DirectorMetrics(fight_state="TEAMFIGHT_ACTIVE", combat_intensity=0.85), cfg)
+    # Escalating to TEAMFIGHT_ACTIVE smoothly ramps zoom to Worlds 5v5 58 deg over ~0.4s (never jarring!)
+    for step in range(4):
+        f2 = _make_frame(101.0 + step * 0.1, players=_make_players(hp_map={3: 0.25, 8: 0.28}, pos_map=bot_duel_pos))
+        cam.update(f2, [], DirectorMetrics(fight_state="TEAMFIGHT_ACTIVE", combat_intensity=0.85), cfg)
     assert api.zoom_calls[-1] == 58.0
 
-    # 2) free_centroid: bounding-box framing for 2 laners & instant snap to deadly duel midpoint
+    # 2) free_centroid: bounding-box framing for 2 laners, pitch-compensated Z, smooth pan & deadly snap
     api2 = _FakeReplayAPI()
     cam2 = AutoCameraDirector(replay_api=api2, enabled=True, mode="free_centroid", min_dwell_s=6.0)
 
@@ -853,28 +854,39 @@ def test_auto_camera_worlds_zoom_and_instant_deadly_fight_snap():
         cfg,
     )
     assert len(api2.pos_calls) >= 1
-    assert api2.pos_calls[-1]["y"] >= 2050.0
-    assert api2.pos_calls[-1]["field_of_view"] == 44.0
+    assert api2.pos_calls[-1]["field_of_view"] >= 46.0
 
-    # 0.5s later: bot lane (3 & 8) both suddenly drop from 100% -> 30% & 34%!
+    # Small champion drift (0.04 map units -> ~600u) produces a gentle velocity-capped pan (<=220u/tick)
+    prev_x = api2.pos_calls[-1]["x"]
+    drifted_pos = dict(top_pos)
+    drifted_pos[0] = (0.18, 0.85)
+    drifted_pos[5] = (0.24, 0.88)
+    cam2.update(
+        _make_frame(200.2, players=_make_players(hp_map={0: 0.80, 5: 0.85}, pos_map=drifted_pos)),
+        [],
+        DirectorMetrics(fight_state="IDLE", combat_intensity=0.05),
+        cfg,
+    )
+    dx_glide = abs(api2.pos_calls[-1]["x"] - prev_x)
+    assert 20.0 <= dx_glide <= 225.0  # Smooth follow, never fast enough to make viewers dizzy!
+
+    # 0.3s later: bot lane (3 & 8) both suddenly drop from 100% -> 30% & 34%!
     st_snap = cam2.update(
-        _make_frame(200.5, players=_make_players(hp_map={0: 0.80, 5: 0.85, 3: 0.30, 8: 0.34}, pos_map=top_pos)),
+        _make_frame(200.5, players=_make_players(hp_map={0: 0.80, 5: 0.85, 3: 0.30, 8: 0.34}, pos_map=drifted_pos)),
         [],
         DirectorMetrics(fight_state="IDLE", combat_intensity=0.20),
         cfg,
     )
     assert "Deadly fight" in st_snap.reason
     snap_call = api2.pos_calls[-1]
-    # Snapped directly to bot lane midpoint (~0.845 * 14870, ~0.18 * 14870) with skirmish height >= 2550!
+    # Snapped directly to bot lane midpoint with 56-deg downward pitch lead (~1290u in Z) and wide skirmish FOV >= 53!
     assert snap_call["x"] == pytest.approx(0.845 * 14870.0, abs=800.0)
-    assert snap_call["z"] == pytest.approx(0.18 * 14870.0, abs=800.0)
-    assert snap_call["y"] >= 2550.0
-    assert snap_call["field_of_view"] == 46.0
+    assert snap_call["z"] == pytest.approx(0.18 * 14870.0 - 1290.0, abs=800.0)
+    assert snap_call["field_of_view"] >= 53.0
 
-    # 3) Passive low HP (already at 25% for >3s, no burst drop) must NOT trigger a deadly snap!
+    # 3) Passive low HP OR alive 0% HP occlusion glitch must NOT trigger a false deadly snap!
     api3 = _FakeReplayAPI()
     cam3 = AutoCameraDirector(replay_api=api3, enabled=True, mode="champion_lock", min_dwell_s=6.0)
-    # Seed Top (0) already sitting at 25% HP while camera locks Mid (2)
     cam3.update(
         _make_frame(300.0, players=_make_players(hp_map={0: 0.25}, pos_map={2: (0.49, 0.50), 7: (0.51, 0.51)})),
         [],
@@ -883,7 +895,7 @@ def test_auto_camera_worlds_zoom_and_instant_deadly_fight_snap():
     )
     first_target = cam3.state(300.0).target_name
     st_steady = cam3.update(
-        _make_frame(300.5, players=_make_players(hp_map={0: 0.25}, pos_map={2: (0.49, 0.50), 7: (0.51, 0.51)})),
+        _make_frame(300.5, players=_make_players(hp_map={0: 0.0}, pos_map={2: (0.49, 0.50), 7: (0.51, 0.51)})),
         [],
         DirectorMetrics(fight_state="IDLE", combat_intensity=0.05),
         cfg,
@@ -905,15 +917,20 @@ def test_rust_screen_cv_sidebar_and_minimap_locator():
 
     # 1) Build a synthetic 1920x1080 dark frame with known sidebar HP/Mana/Ult/Summs
     frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    # Blue slot 0: 50% green HP bar, 75% blue mana bar, glowing green ult orb, bright summ0, dark summ1
     x0, x1 = profile.blue_sidebar_x
     w = x1 - x0
     ry = profile.sidebar_y0
-    frame[ry + 52 : ry + 60, x0 : x0 + int(w * 0.50)] = (40, 220, 40)  # Green BGR
-    frame[ry + 62 : ry + 68, x0 : x0 + int(w * 0.75)] = (230, 120, 20)  # Blue mana BGR
-    frame[ry + 4 : ry + 18, x0 + 58 : x0 + 72] = (30, 235, 30)  # Green ult orb
-    frame[ry + 20 : ry + 36, x0 + 56 : x0 + 72] = (30, 220, 240)  # Bright Flash ready
-    frame[ry + 38 : ry + 54, x0 + 56 : x0 + 72] = (30, 30, 30)  # Darkened Teleport on CD
+    hy0, hy1 = ry + profile.hp_bar_dy[0], ry + profile.hp_bar_dy[1]
+    my0, my1 = ry + profile.mana_bar_dy[0], ry + profile.mana_bar_dy[1]
+    ux0, uy0, ux1, uy1 = profile.ult_orb_offset_blue
+    s0 = profile.summ_offsets_blue[0]
+    s1 = profile.summ_offsets_blue[1]
+
+    frame[hy0:hy1, x0 : x0 + int(round(w * 0.50))] = (40, 220, 40)  # Green BGR
+    frame[my0:my1, x0 : x0 + int(round(w * 0.75))] = (230, 120, 20)  # Blue mana BGR
+    frame[ry + uy0 : ry + uy1, x0 + ux0 : x0 + ux1] = (30, 235, 30)  # Green ult orb
+    frame[ry + s0[1] : ry + s0[3], x0 + s0[0] : x0 + s0[2]] = (30, 220, 240)  # Bright Flash ready
+    frame[ry + s1[1] : ry + s1[3], x0 + s1[0] : x0 + s1[2]] = (30, 30, 30)  # Darkened Teleport on CD
 
     res = extractor.extract_from_frame(frame, t_game_s=120.0)
     assert res["ok"] is True

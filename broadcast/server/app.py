@@ -666,6 +666,7 @@ class BroadcastServerApp:
         self._last_next_draft_poll_wall: float = 0.0
         self._last_external_draft_poll_wall: float = 0.0
         self._last_lcu_gameflow_poll_wall: float = 0.0
+        self._last_obs_reconnect_wall: float = 0.0
         self._manual_phase_lock: Optional[str] = None
         self._external_draft_wf: Any = None
         self._loading_state: LoadingScreenState = LoadingScreenState(
@@ -1224,6 +1225,26 @@ class BroadcastServerApp:
             and self.show_flow.state.phase
             in ("postgame_debrief", "postgame_montage", "postgame_breakdown", "awaiting_next_draft")
         )
+
+        # 0. Auto-reconnect OBS WebSocket every 5s if OBS was opened after 2_START_LIVE.bat
+        if (
+            self.config.obs.enabled
+            and self.obs_client is not None
+            and not getattr(self.obs_client, "connected", False)
+            and hasattr(self.obs_client, "connect")
+        ):
+            now_obs = time.monotonic()
+            if now_obs - self._last_obs_reconnect_wall >= 5.0:
+                self._last_obs_reconnect_wall = now_obs
+                try:
+                    res = self.obs_client.connect()
+                    if inspect.isawaitable(res):
+                        await asyncio.wait_for(res, timeout=1.5)
+                    if getattr(self.obs_client, "connected", False) and self.show_flow is not None:
+                        logger.info("OBS WebSocket reconnected — syncing scene for phase=%s", self.show_flow.state.phase)
+                        await self._sync_obs_scene_for_phase(self.show_flow.state.phase)
+                except Exception:
+                    pass
 
         # 1. Poll ingestor (pause advancing sim ticks while in post-game phases or manual loading lock)
         in_manual_loading = (

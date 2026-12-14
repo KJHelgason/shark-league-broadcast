@@ -1199,11 +1199,17 @@ body.debug-backdrop .debug-minimap-guide {
   flex-shrink: 0;
 }
 
-.sb10-hp-bar {
+.sb10-bars {
   flex: 1;
-  max-width: 124px;
+  max-width: 128px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sb10-hp-bar {
+  width: 100%;
   height: 4px;
-  background: rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.12);
   border-radius: 1px;
   overflow: hidden;
   position: relative;
@@ -1223,6 +1229,86 @@ body.debug-backdrop .debug-minimap-guide {
 }
 .sb10-hp-fill.low {
   background: #f59e0b;
+}
+.sb10-hp-fill.crit {
+  background: #ef4444;
+}
+.sb10-mana-bar {
+  width: 100%;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.09);
+  border-radius: 1px;
+  overflow: hidden;
+  position: relative;
+}
+.sb10-mana-bar.empty-res {
+  opacity: 0.28;
+}
+.sb10-mana-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: #2e8cff;
+  transition: width 220ms linear;
+}
+.sb10-mana-fill.red {
+  left: auto;
+  right: 0;
+}
+.sb10-mana-fill.energy {
+  background: #eab308;
+}
+.sb10-mana-fill.fury {
+  background: #f97316;
+}
+.sb10-mana-fill.none {
+  background: rgba(148, 163, 184, 0.35);
+}
+
+/* Sleek Worlds Broadcast Frame around the bottom-right 284x284 Riot Minimap */
+.worlds-minimap-frame {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 288px;
+  height: 288px;
+  pointer-events: none;
+  z-index: 26;
+  border-top: 2px solid rgba(200, 170, 110, 0.78);
+  border-left: 2px solid rgba(200, 170, 110, 0.78);
+  box-shadow:
+    inset 2px 2px 0 rgba(7, 10, 18, 0.92),
+    -6px -6px 22px rgba(3, 6, 14, 0.72);
+  background: transparent;
+}
+.worlds-minimap-frame::before {
+  content: '';
+  position: absolute;
+  top: -2px;
+  left: -2px;
+  width: 34px;
+  height: 2px;
+  background: linear-gradient(90deg, #f3d794, rgba(200, 170, 110, 0.2));
+}
+.worlds-minimap-frame::after {
+  content: '';
+  position: absolute;
+  top: -2px;
+  left: -2px;
+  width: 2px;
+  height: 34px;
+  background: linear-gradient(180deg, #f3d794, rgba(200, 170, 110, 0.2));
+}
+.mm-corner-accent {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 8px;
+  height: 8px;
+  border-top: 2px solid #f3d794;
+  border-left: 2px solid #f3d794;
+  box-shadow: 0 0 8px rgba(243, 215, 148, 0.45);
 }
 
 /* Pure Worlds Center Spine: Uncluttered Lane Gold Diff + Side Lead Bar (No Role Icons) */
