@@ -1231,8 +1231,12 @@ function renderChampionFocusPanel(frame, config, camera) {
 }
 
 /* ==========================================================================
-   5B & 5C. WORLDS FEATURED PLAYER CAM PLACEHOLDER CARDS (Blue Left + Red Right)
+   5B & 5C. WORLDS FEATURED PLAYER CAM PLACEHOLDER CARDS (30s Role Rotation)
+   Rotates TOP vs TOP -> JGL vs JGL -> MID vs MID -> BOT vs BOT -> SUP vs SUP
+   every 30 seconds with a clean 260ms fade/slide micro-animation.
    ========================================================================== */
+let lastPlayerCamRoleIdx = -1;
+
 function renderPlayerCamCards(frame, config) {
   const b = frame.blue || {};
   const r = frame.red || {};
@@ -1245,40 +1249,30 @@ function renderPlayerCamCards(frame, config) {
 
   const blues = sortTeamPlayers(frame.players, 'blue');
   const reds = sortTeamPlayers(frame.players, 'red');
-  const roleShortMap = { TOP: 'TOP', JUNGLE: 'JGL', MIDDLE: 'MID', BOTTOM: 'BOT', UTILITY: 'SUP' };
+  const roleShortArr = ['TOP', 'JGL', 'MID', 'BOT', 'SUP'];
 
-  const resolveFeatured = (sidePlayers, explicitName, fallbackRoster) => {
-    const targetLow = String(explicitName || '').trim().toLowerCase();
-    let matched =
-      (targetLow &&
-        sidePlayers.find((p) => String(p.display_name || '').toLowerCase().includes(targetLow))) ||
-      sidePlayers.find((p) => String(p.role || '').toUpperCase() === 'MIDDLE') ||
-      sidePlayers[0] ||
-      null;
-    if (matched) {
-      const roleKey = String(matched.role || 'TOP').toUpperCase();
-      return {
-        name: matched.display_name || explicitName || 'PLAYER',
-        role: roleShortMap[roleKey] || roleKey.slice(0, 3),
-      };
-    }
-    const roster = Array.isArray(fallbackRoster) ? fallbackRoster : [];
-    const fallbackName = explicitName || roster[2] || roster[0] || 'PLAYER';
-    const rIdx = roster.findIndex((x) => String(x || '').toLowerCase() === String(fallbackName).toLowerCase());
-    const roleByIdx = ['TOP', 'JGL', 'MID', 'BOT', 'SUP'][rIdx >= 0 ? rIdx : 0] || 'TOP';
-    return { name: fallbackName, role: roleByIdx };
-  };
+  const tGame = Number(frame.t_game_s || 0);
+  const roleIdx = tGame > 0 ? Math.floor(Math.max(0, tGame) / 30) % 5 : Math.floor(Date.now() / 30000) % 5;
+  const roleLabel = roleShortArr[roleIdx] || 'TOP';
 
-  const featBlue = resolveFeatured(blues, config.featured_player_blue || '', cfgB.roster);
-  const featRed = resolveFeatured(reds, config.featured_player_red || config.featured_player || '', cfgR.roster);
+  const blueRoster = Array.isArray(cfgB.roster) ? cfgB.roster : [];
+  const redRoster = Array.isArray(cfgR.roster) ? cfgR.roster : [];
+  const blueName = blues[roleIdx]?.display_name || blueRoster[roleIdx] || 'PLAYER';
+  const redName = reds[roleIdx]?.display_name || redRoster[roleIdx] || 'PLAYER';
+
+  if (lastPlayerCamRoleIdx !== -1 && roleIdx !== lastPlayerCamRoleIdx) {
+    triggerClassPulse(el('bluePlayerCamCard'), 'swapping', 280);
+    triggerClassPulse(el('redPlayerCamCard'), 'swapping', 280);
+  }
+  lastPlayerCamRoleIdx = roleIdx;
 
   if (el('pcamBlueTag')) el('pcamBlueTag').textContent = bTag;
-  if (el('pcamBlueRole')) el('pcamBlueRole').textContent = featBlue.role;
-  if (el('pcamBlueName')) el('pcamBlueName').textContent = String(featBlue.name).toUpperCase();
+  if (el('pcamBlueRole')) el('pcamBlueRole').textContent = roleLabel;
+  if (el('pcamBlueName')) el('pcamBlueName').textContent = String(blueName).toUpperCase();
 
   if (el('pcamRedTag')) el('pcamRedTag').textContent = rTag;
-  if (el('pcamRedRole')) el('pcamRedRole').textContent = featRed.role;
-  if (el('pcamRedName')) el('pcamRedName').textContent = String(featRed.name).toUpperCase();
+  if (el('pcamRedRole')) el('pcamRedRole').textContent = roleLabel;
+  if (el('pcamRedName')) el('pcamRedName').textContent = String(redName).toUpperCase();
 
   const bWm = el('pcamBlueWatermark');
   if (bWm && bWm.dataset.sig !== `${bTag}|${bLogo}`) {
