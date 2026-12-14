@@ -860,7 +860,8 @@ def test_auto_camera_worlds_zoom_and_instant_deadly_fight_snap():
         cfg,
     )
     assert len(api2.pos_calls) >= 1
-    assert api2.pos_calls[-1]["field_of_view"] >= 46.0
+    assert api2.pos_calls[-1]["y"] >= 2150.0
+    assert api2.pos_calls[-1]["field_of_view"] == 46.0
 
     # Small champion drift (0.04 map units -> ~600u) produces a gentle velocity-capped pan (<=220u/tick)
     prev_x = api2.pos_calls[-1]["x"]
@@ -888,10 +889,11 @@ def test_auto_camera_worlds_zoom_and_instant_deadly_fight_snap():
     )
     assert "Deadly fight" in st_snap.reason
     snap_call = api2.pos_calls[-1]
-    # Snapped directly to bot lane midpoint with 56-deg downward pitch lead (~1290u in Z) and wide skirmish FOV >= 53!
+    # Snapped directly to bot lane midpoint with 56-deg pitch lead (0.6745 * y) & skirmish height >= 2550!
     assert snap_call["x"] == pytest.approx(0.845 * 14870.0, abs=800.0)
-    assert snap_call["z"] == pytest.approx(0.18 * 14870.0 - 1290.0, abs=800.0)
-    assert snap_call["field_of_view"] >= 53.0
+    assert snap_call["y"] >= 2550.0
+    assert snap_call["z"] == pytest.approx(0.18 * 14870.0 - snap_call["y"] * 0.6745, abs=800.0)
+    assert snap_call["field_of_view"] in (46.0, 47.0)
 
     # 3) Passive low HP OR alive 0% HP occlusion glitch must NOT trigger a false deadly snap!
     api3 = _FakeReplayAPI()

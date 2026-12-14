@@ -313,13 +313,13 @@ fn locate_minimap_champions(
         }
     }
 
-    // 24 evenly-spaced ring sample points at radius 8.5 and 9.5 (handles 18-22px minimap circles)
-    let mut ring_offsets: Vec<(i32, i32)> = Vec::with_capacity(32);
+    // Sample circular team ring at both r=8.8 and r=11.0 (matches both 20px and 24px minimap portraits)
+    let mut ring_inner: Vec<(i32, i32)> = Vec::with_capacity(24);
+    let mut ring_outer: Vec<(i32, i32)> = Vec::with_capacity(24);
     for k in 0..24 {
         let ang = (k as f32) * (std::f32::consts::TAU / 24.0);
-        let rx = (ang.cos() * 8.6).round() as i32;
-        let ry = (ang.sin() * 8.6).round() as i32;
-        ring_offsets.push((rx, ry));
+        ring_inner.push(((ang.cos() * 8.8).round() as i32, (ang.sin() * 8.8).round() as i32));
+        ring_outer.push(((ang.cos() * 11.0).round() as i32, (ang.sin() * 11.0).round() as i32));
     }
 
     // Pre-normalize champion portrait templates (zero-mean unit-norm RGB over circular interior)
@@ -369,37 +369,47 @@ fn locate_minimap_champions(
     }
 
     let stride = width * channels;
-    let margin = 10usize;
+    let margin = 12usize;
     if width <= margin * 2 || height <= margin * 2 {
         return Vec::new();
     }
 
-    // Stage 1: Coarse stride-2 ring scan to locate blue & red champion circles
+    // Stage 1: Coarse stride-2 dual-radius ring scan to locate blue & red champion circles
     let mut raw_cands: [Vec<(f32, i32, i32)>; 2] = [Vec::new(), Vec::new()];
     let mut cy = margin;
     while cy < height - margin {
         let mut cx = margin;
         while cx < width - margin {
-            let mut blue_hits = 0u32;
-            let mut red_hits = 0u32;
-            for &(rx, ry) in &ring_offsets {
-                let px = (cx as i32 + rx) as usize;
-                let py = (cy as i32 + ry) as usize;
-                let idx = py * stride + px * channels;
-                let b = buf[idx] as i32;
-                let g = buf[idx + 1] as i32;
-                let r = buf[idx + 2] as i32;
-                if b >= 115 && b - r >= 35 {
-                    blue_hits += 1;
-                } else if r >= 125 && r - b >= 45 && r - g >= 20 {
-                    red_hits += 1;
+            let mut best_blue = 0u32;
+            let mut best_red = 0u32;
+            for ring in [&ring_inner, &ring_outer] {
+                let mut b_hits = 0u32;
+                let mut r_hits = 0u32;
+                for &(rx, ry) in ring {
+                    let px = (cx as i32 + rx) as usize;
+                    let py = (cy as i32 + ry) as usize;
+                    let idx = py * stride + px * channels;
+                    let b = buf[idx] as i32;
+                    let g = buf[idx + 1] as i32;
+                    let r = buf[idx + 2] as i32;
+                    if b >= 110 && b - r >= 30 {
+                        b_hits += 1;
+                    } else if r >= 120 && r - b >= 40 && r - g >= 18 {
+                        r_hits += 1;
+                    }
+                }
+                if b_hits > best_blue {
+                    best_blue = b_hits;
+                }
+                if r_hits > best_red {
+                    best_red = r_hits;
                 }
             }
-            if blue_hits >= 5 {
-                raw_cands[0].push((blue_hits as f32 / 24.0, cx as i32, cy as i32));
+            if best_blue >= 5 {
+                raw_cands[0].push((best_blue as f32 / 24.0, cx as i32, cy as i32));
             }
-            if red_hits >= 5 {
-                raw_cands[1].push((red_hits as f32 / 24.0, cx as i32, cy as i32));
+            if best_red >= 5 {
+                raw_cands[1].push((best_red as f32 / 24.0, cx as i32, cy as i32));
             }
             cx += 2;
         }

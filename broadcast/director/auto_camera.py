@@ -15,6 +15,8 @@ Uses ONLY official Riot local loopback APIs + out-of-process CV telemetry:
 from __future__ import annotations
 
 import math
+import threading
+import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from broadcast.schema import (
@@ -93,11 +95,92 @@ class AutoCameraDirector:
         self._zoom_hold_until_s: float = -1.0
         self._smooth_cam_x: Optional[float] = None
         self._smooth_cam_z: Optional[float] = None
-        self._smooth_cam_y: float = 1912.0
+        self._smooth_cam_y: float = 2150.0
+        self._goal_x: Optional[float] = None
+        self._goal_z: Optional[float] = None
+        self._goal_y: float = 2150.0
+        self._goal_fov: float = 45.0
+        self._snap_pending: bool = False
+        self._glide_lock = threading.Lock()
+        self._glide_stop = threading.Event()
+        self._glide_thread: Optional[threading.Thread] = None
         self._last_render_poll_s: float = -999.0
         self._replay_connected: bool = False
         self._last_reason: str = "Auto-Camera armed"
         self._last_scores: Dict[str, float] = {}
+
+        # Launch silky 30Hz camera glide loop for real Riot ReplayAPIClient (skip for unit-test mocks)
+        if self.replay_api is not None and hasattr(self.replay_api, "session"):
+            self._glide_thread = threading.Thread(
+                target=self._glide_loop,
+                name="auto-camera-30hz",
+                daemon=True,
+            )
+            self._glide_thread.start()
+
+    def stop(self) -> None:
+        self._glide_stop.set()
+
+    def _glide_loop(self) -> None:
+        """Dedicated 30Hz critically-damped Worlds camera glide loop (FPS overhead mode)."""
+        period = 1.0 / 30.0
+        while not self._glide_stop.is_set():
+            t0 = time.monotonic()
+            try:
+                if self.enabled and self.mode == "free_centroid" and self.replay_api is not None:
+                    with self._glide_lock:
+                        gx, gy, gz, gfov = self._goal_x, self._goal_y, self._goal_z, self._goal_fov
+                        snap = self._snap_pending
+                        self._snap_pending = False
+                        cx, cy, cz = self._smooth_cam_x, self._smooth_cam_y, self._smooth_cam_z
+                        cfov = self._last_sent_fov
+
+                    if gx is not None and gz is not None:
+                        moved = False
+                        if snap or cx is None or cz is None:
+                            cx, cy, cz, cfov = gx, gy, gz, gfov
+                            moved = True
+                        else:
+                            dx = gx - cx
+                            dz = gz - cz
+                            dist = math.hypot(dx, dz)
+                            dy = gy - cy
+                            df = gfov - cfov
+                            if dist > 3800.0:
+                                # Clean broadcast cut to another lane / objective
+                                cx, cy, cz, cfov = gx, gy, gz, gfov
+                                moved = True
+                            elif dist >= 75.0 or abs(dy) >= 12.0 or abs(df) >= 0.35:
+                                if dist > 1e-3:
+                                    # Gentle, velocity-capped drift (<=55u per 33ms = 1650u/s max)
+                                    step = min(dist * 0.065, 55.0)
+                                    cx += dx * (step / dist)
+                                    cz += dz * (step / dist)
+                                # Smooth height zoom (zoom out ~540u/s, ease back in ~240u/s)
+                                max_dy = 18.0 if dy > 0.0 else 8.0
+                                cy += max(-max_dy, min(max_dy, dy * 0.08))
+                                cfov += max(-0.4, min(0.6, df * 0.12))
+                                moved = True
+
+                        if moved and cx is not None and cz is not None:
+                            res = self.replay_api.set_camera_position(
+                                cx,
+                                cz,
+                                y=cy,
+                                field_of_view=round(cfov, 2),
+                            )
+                            if res is not None:
+                                with self._glide_lock:
+                                    self._smooth_cam_x = cx
+                                    self._smooth_cam_y = cy
+                                    self._smooth_cam_z = cz
+                                    self._last_sent_fov = cfov
+                                    self._replay_connected = True
+            except Exception:
+                pass
+            dt = time.monotonic() - t0
+            if dt < period:
+                self._glide_stop.wait(period - dt)
 
     def set_enabled(self, enabled: bool) -> None:
         self.enabled = bool(enabled)
@@ -159,7 +242,13 @@ class AutoCameraDirector:
         self._zoom_hold_until_s = -1.0
         self._smooth_cam_x = None
         self._smooth_cam_z = None
-        self._smooth_cam_y = 1912.0
+        self._smooth_cam_y = 2150.0
+        with self._glide_lock:
+            self._goal_x = None
+            self._goal_z = None
+            self._goal_y = 2150.0
+            self._goal_fov = 45.0
+            self._snap_pending = False
         self._last_scores.clear()
         self._last_reason = "Auto-Camera armed"
 
@@ -170,7 +259,7 @@ class AutoCameraDirector:
 
     def _check_manual_caster_takeover(self, t_game_s: float) -> None:
         """Detect if the caster manually clicked another champ or dragged the camera."""
-        if self.replay_api is None or (t_game_s - self._last_render_poll_s) < 2.0:
+        if self.replay_api is None or (t_game_s - self._last_render_poll_s) < 2.5:
             return
         self._last_render_poll_s = t_game_s
         try:
@@ -181,6 +270,23 @@ class AutoCameraDirector:
             self._replay_connected = False
             return
         self._replay_connected = True
+        if self.mode == "free_centroid":
+            pos = cam.get("cameraPosition")
+            if (
+                isinstance(pos, dict)
+                and self._smooth_cam_x is not None
+                and self._smooth_cam_z is not None
+                and (t_game_s - self._last_post_s) > 0.6
+            ):
+                lx = float(pos.get("x") or 0.0)
+                lz = float(pos.get("z") or 0.0)
+                if math.hypot(lx - self._smooth_cam_x, lz - self._smooth_cam_z) > 1400.0:
+                    self._yield_until_s = t_game_s + self.manual_yield_s
+                    self._last_reason = "Yielded to caster mouse"
+                    with self._glide_lock:
+                        self._goal_x = None
+                        self._goal_z = None
+            return
         live_sel = str(cam.get("selectionName") or "").strip()
         if (
             self._last_sent_selection
@@ -188,7 +294,6 @@ class AutoCameraDirector:
             and live_sel.lower() != self._last_sent_selection.lower()
             and (t_game_s - self._last_post_s) > 1.2
         ):
-            # Caster selected someone else -> yield cleanly so we never fight them!
             self._yield_until_s = t_game_s + self.manual_yield_s
             self._last_sent_selection = live_sel
             self._last_reason = f"Yielded to caster ({live_sel})"
@@ -247,18 +352,17 @@ class AutoCameraDirector:
         teamfight_active: bool = False,
         force: bool = False,
     ) -> None:
-        """Frame a group of 2+ champions with continuous, velocity-capped Worlds camera gliding.
+        """Frame 1+ champions with true Worlds overhead height (y=2150..3100, pitch=56 deg) & 30Hz glide.
 
-        Live calibration on Riot /replay/render (`cameraMode='top'`, pitch 56 deg):
-          - Riot locks top-down height at y ~ 1912u and looks forward by ~1290u in Z,
-            so centering ground point (cx, cz) places camera at (cx, 1912, cz - 1290).
-          - Smooth 10 Hz glide (`alpha=0.16`, velocity-capped `<= 220u/tick`) gently drifts to
-            keep subjects centered without ever whipping fast enough to cause dizziness.
-          - Clean broadcast cut when switching lanes/fights (`> 3800u`) or on a deadly snap.
+        Uses Riot's ``cameraMode="fps"`` with fixed overhead broadcast pitch (56 deg):
+          - Height ``y`` controls clean distortion-free Worlds zoom:
+              2150u laning (1.30x) -> 2550u skirmish (1.60x) -> 2950-3150u 5v5 (1.95x).
+          - Ground lead at 56 deg pitch is ``y / tan(56 deg) = 0.6745 * y``, so centering
+            ground point ``(cx, cz)`` places the camera at ``(cx, y, cz - 0.6745 * y)``.
+          - Live runs feed the dedicated 30Hz glide thread for buttery continuous motion;
+            offline/unit-test stubs execute synchronously.
         """
         if self.replay_api is None or not pts_norm:
-            return
-        if not force and (t_game_s - self._last_post_s) < self.min_post_interval_s:
             return
         xs = [max(0.03, min(0.97, float(pt[0]))) * MAP_WORLD_SIZE for pt in pts_norm]
         zs = [max(0.03, min(0.97, float(pt[1]))) * MAP_WORLD_SIZE for pt in pts_norm]
@@ -267,17 +371,41 @@ class AutoCameraDirector:
         span_x = (max(xs) - min(xs)) * 1.42 + 1200.0
         span_z = (max(zs) - min(zs)) * 1.55 + 900.0
 
-        # Compute required FOV at Riot's top-down height (y ~ 1912u, base width ~3300u at 40 deg)
-        base_fov = 58.0 if teamfight_active else (53.0 if in_fight else 46.0)
-        tan20 = math.tan(math.radians(20.0))
-        req_scale = max(span_x / 3300.0, span_z / 1912.0)
-        req_fov = math.degrees(2.0 * math.atan(max(0.1, req_scale * tan20)))
-        desired_fov = max(base_fov, min(60.0, req_fov))
+        # True Worlds height zoom (gentle 46-48 deg FOV -> zero fisheye!)
+        desired_fov = 48.0 if teamfight_active else (47.0 if in_fight else 46.0)
+        fov_scale = math.tan(math.radians(desired_fov * 0.5)) / math.tan(math.radians(20.0))
+        req_y_x = span_x / (1.727 * fov_scale)
+        req_y_z = span_z / (1.000 * fov_scale)
+        base_y = 2950.0 if teamfight_active else (2550.0 if in_fight else 2150.0)
+        raw_y = max(base_y, min(3250.0, max(req_y_x, req_y_z)))
 
-        # Compute camera-space Z accounting for 56-degree downward pitch (~1290u ground lead)
-        cam_z = max(-800.0, cz - 1290.0)
-        target_y = 2950.0 if teamfight_active else (2550.0 if in_fight else 2050.0)
+        # Zoom-out immediately for action, hold height 4s before gently easing back in
+        if raw_y >= self._goal_y + 120.0:
+            self._zoom_hold_until_s = t_game_s + 4.0
+            target_y = raw_y
+        elif raw_y < self._goal_y - 120.0 and t_game_s < self._zoom_hold_until_s:
+            target_y = self._goal_y
+        else:
+            target_y = raw_y
 
+        # Pitch-compensated camera Z: ground center sits 0.6745 * y north of camera at 56 deg pitch
+        cam_z = max(-800.0, cz - target_y * 0.6745)
+
+        # Live path: hand off to the 30Hz silky glide thread!
+        if self._glide_thread is not None:
+            with self._glide_lock:
+                self._goal_x = cx
+                self._goal_y = target_y
+                self._goal_z = cam_z
+                self._goal_fov = desired_fov
+                if force:
+                    self._snap_pending = True
+            self._last_post_s = t_game_s
+            return
+
+        # Synchronous path (unit tests / mock ReplayAPI)
+        if not force and (t_game_s - self._last_post_s) < self.min_post_interval_s:
+            return
         is_cut = False
         if force or self._smooth_cam_x is None or self._smooth_cam_z is None:
             self._smooth_cam_x, self._smooth_cam_z, self._smooth_cam_y = cx, cam_z, target_y
@@ -287,21 +415,17 @@ class AutoCameraDirector:
             dz = cam_z - self._smooth_cam_z
             dist = math.hypot(dx, dz)
             if dist > 3800.0:
-                # Cross-map cut to another lane/objective
                 self._smooth_cam_x, self._smooth_cam_z, self._smooth_cam_y = cx, cam_z, target_y
                 is_cut = True
             elif dist < self.pan_deadzone_u and abs(desired_fov - self._last_sent_fov) < 0.8:
-                # Subjects already centered -> stay still, avoid micro-jitter
                 return
             elif dist > 1e-3:
-                # Silky, velocity-capped Worlds drift (keeps moving subjects centered smoothly)
                 step = min(dist * 0.16, self.max_pan_step_u)
                 self._smooth_cam_x += dx * (step / dist)
                 self._smooth_cam_z += dz * (step / dist)
                 self._smooth_cam_y += 0.16 * (target_y - self._smooth_cam_y)
 
         target_fov = self._apply_fov_hysteresis(desired_fov, t_game_s, instant=is_cut)
-
         try:
             res = self.replay_api.set_camera_position(
                 self._smooth_cam_x,
@@ -578,7 +702,11 @@ class AutoCameraDirector:
         teamfight_active = metrics.fight_state == "TEAMFIGHT_ACTIVE"
         fight_framing = in_fight or best_is_deadly
         raw_lock_fov = 58.0 if teamfight_active else (53.0 if fight_framing else 46.0)
-        lock_fov = self._apply_fov_hysteresis(raw_lock_fov, t, instant=should_switch)
+        lock_fov = (
+            self._apply_fov_hysteresis(raw_lock_fov, t, instant=should_switch)
+            if self.mode == "champion_lock"
+            else raw_lock_fov
+        )
 
         # Build nearby active cluster around the active anchor champion (best_player on switch, cur_player while holding)
         anchor_player = best_player if (should_switch or cur_player is None) else cur_player
@@ -612,7 +740,7 @@ class AutoCameraDirector:
             self._target_since_s = t
             self._last_shown_at[best_sel] = t
             self._last_reason = best_reason
-            if self.mode == "free_centroid" and len(framed_pts) >= 2:
+            if self.mode == "free_centroid" and len(framed_pts) >= 1:
                 self._send_framed_group(
                     framed_pts,
                     t,
@@ -626,7 +754,7 @@ class AutoCameraDirector:
             self._last_shown_at[self._current_target] = t
             if best_is_deadly and best_sel == self._current_target:
                 self._last_reason = best_reason
-            if self.mode == "free_centroid" and len(framed_pts) >= 2:
+            if self.mode == "free_centroid" and len(framed_pts) >= 1:
                 self._send_framed_group(
                     framed_pts,
                     t,

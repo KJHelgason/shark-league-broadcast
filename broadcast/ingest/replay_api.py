@@ -154,14 +154,22 @@ class ReplayAPIClient:
         x: float,
         z: float,
         *,
-        y: float = 1650.0,
+        y: float = 2150.0,
         field_of_view: Optional[float] = None,
+        pitch_deg: float = 56.0,
     ) -> Optional[Dict[str, Any]]:
-        """Move the Spectator camera smoothly to a Summoner's Rift world coordinate (x, z in 0..14870)."""
+        """Move the Spectator camera smoothly to a Summoner's Rift world coordinate (x, y, z).
+
+        Uses Riot's ``cameraMode="fps"`` with fixed overhead broadcast pitch (56 deg)
+        because ``cameraMode="top"`` clamps height ``y`` at 1912u and ignores programmatic
+        repositioning on attached targets. ``fps`` mode unlocks full Worlds zoom height
+        (``y=2100..3100``) and 30Hz smooth gliding with zero fisheye.
+        """
         payload: Dict[str, Any] = {
+            "cameraMode": "fps",
             "cameraAttached": False,
-            "cameraMode": "top",
             "cameraPosition": {"x": float(x), "y": float(y), "z": float(z)},
+            "cameraRotation": {"x": 0.0, "y": float(pitch_deg), "z": 0.0},
         }
         if field_of_view is not None:
             payload["fieldOfView"] = float(field_of_view)
