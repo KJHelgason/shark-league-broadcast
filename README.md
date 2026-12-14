@@ -1,84 +1,96 @@
 # Shark Gaming-Ligaen — Worlds-Style Broadcast Overlay & Auto-Director
 
-Zero-stress, 100% Vanguard-safe Worlds-level League of Legends spectator overlay, draft screen, loading countdown, instant replay controller, Auto-Camera, and post-game desk built for **2. Division | Shark Gaming-Ligaen**.
+Zero-stress, 100% Vanguard-safe Worlds-level League of Legends broadcast suite for **2. Division | Shark Gaming-Ligaen** — complete with Pre-Game Desk & Team Spotlights, automatic `drafter.lol` Hard-Fearless Draft, 3-minute Loading countdown, Worlds Live HUD + Selected Champion Stats, 60–240 FPS Auto-Camera, Instant Replays, and Post-Game Debrief/Breakdown.
 
 ---
 
-## 5-Minute Caster Setup (One Time)
+## 1. Download (No Git Required)
 
-### Step 1 — Download & Run `1_SETUP.bat`
-1. Download or clone this repository to your PC (e.g. `Desktop\Shark_Broadcast`).
-2. Double-click **`1_SETUP.bat`**.
-   - Installs lightweight Python packages automatically (~5 seconds). Ships with a prebuilt native **Rust CV accelerator** (`_cv_native.pyd`, Python 3.10–3.14 Windows x64, `<1%` total CPU) for live sidebar HP bars, ultimate/summoner cooldowns, minimap champion tracking, and instant deadly-fight Auto-Camera snaps — zero Rust compiler needed.
-   - Enables `EnableReplayApi=1` in your League of Legends `game.cfg` automatically (with a `.bak` backup) so **Auto-Camera** and live telemetry work.
-   - Syncs Riot Data Dragon metadata (~1 second); all champion icons, items, and HD splash art load live on-demand and auto-cache locally for zero-lag broadcasts.
-
-### Step 2 — Import the OBS Scene Collection (10 Seconds!)
-1. Open **OBS Studio** (set Base & Output Resolution to **`1920×1080`**, 60 fps).
-2. Click **`Scene Collection → Import`** → browse to **`obs\Shark_Gaming_Ligaen_OBS_Scenes.json`** → click **Import**, then select **`Shark Gaming-Ligaen Broadcast`** in the Scene Collection menu.
-3. All **7 scenes** are already created and sized to `1920×1080`:
-   - `Scene_PreGame` · `Scene_Draft` · `Scene_Loading` · `Scene_Live` · `Scene_Replay` · `Scene_PostGame` · `Scene_Montage`
-4. Add your webcam source **under** the `Overlay_*` Browser Source in `Scene_PreGame`, `Scene_Draft`, and `Scene_PostGame` (drag it below the overlay layer in the Sources list so it shines through the gold cutout frame).
-   - For a **co-caster webcam**, `VDO_CoCaster_Cam` is already placed in those scenes — just toggle its eye icon on and send your co-caster the **VDO.Ninja Push Link** shown in the Companion Deck!
-
-### Step 3 — Enable OBS WebSocket & Replay Buffer
-1. In OBS: **`Tools → WebSocket Server Settings`** → check **Enable WebSocket Server** (Port **`4455`**) → click **Show Connect Info** and copy the **Server Password**.
-2. *(For Instant Replays)* In OBS: **`Settings → Output → Replay Buffer`** → check **Enable Replay Buffer** → set **Maximum Replay Time** to **`45` seconds**. Click **Start Replay Buffer** in OBS before going live.
+1. At the top right of this GitHub page, click the green **`<> Code`** button → **`Download ZIP`**.
+2. Right-click the downloaded ZIP → **Extract All…** into a simple folder like `Desktop\Shark_Broadcast`.
 
 ---
 
-## Practice Before Match Day
-Double-click **`3_TEST_SIMULATION.bat`**.
-- Opens the **Caster Companion Deck** (`http://127.0.0.1:8787/companion`) and a live preview overlay so you can test every view (Pre-Game Team Spotlights, 20-step Fearless Draft, Loading countdown, Teamfight strip, Post-Fight damage, Gold Graph, Instant Replays, and Post-Game Desk) before going live!
+## 2. One-Time Setup (~5 Minutes — Host Caster Only)
+
+*(If you have a remote Co-Caster, they install **nothing** — skip down to Section 5 for them!)*
+
+### Step A — Run `1_SETUP.bat`
+Double-click **`1_SETUP.bat`** inside the extracted folder. It automatically:
+- Installs lightweight Python packages (~5 seconds; auto-installs Python 3.12 via `winget` if missing).
+- Includes a prebuilt native **Rust CV accelerator** (`_cv_native.pyd`, Windows x64, Python 3.10–3.14, `<1%` CPU — zero Rust compiler needed) for live HP/Mana bars, Ult/Summoner cooldowns, and 10-champion minimap tracking.
+- Configures your League of Legends `Config\game.cfg` automatically (creating a `.cfg.bak` backup first):
+  - Enables `EnableReplayApi=1`
+  - Sets clean `[Replay]` defaults (`ShowReplayTimeControls=0`, `ShowReplayScoreboard=0`, `EnableDirectedCamera=0`, `EnableHelpTip=0`, borderless opaque minimap)
+  - Locks `MinimapScaleSpectator=1.0000` so Riot's minimap fits our overlay frame to the exact pixel.
+- Syncs Riot Data Dragon metadata (~1 second); champion icons, items, and HD splashes auto-cache on demand.
+
+### Step B — Import the OBS Scene Collection (10 Seconds)
+1. Open **OBS Studio** → **`Settings → Video`** → confirm Base & Output Resolution are **`1920×1080`**, **`60 fps`**.
+2. Top menu: **`Scene Collection → Import`** → browse to **`obs\Shark_Gaming_Ligaen_OBS_Scenes.json`** → click **Import**.
+3. Click **`Scene Collection`** again and select **`Shark Gaming-Ligaen Broadcast`**.
+   - All **7 scenes** (`Scene_PreGame`, `Scene_Draft`, `Scene_Loading`, `Scene_Live`, `Scene_Replay`, `Scene_PostGame`, `Scene_Montage`) are pre-built and pre-wired to `http://127.0.0.1:8787/...`.
+4. Add your webcam source **under** the `Overlay_*` Browser Source in `Scene_PreGame`, `Scene_Draft`, and `Scene_PostGame` (drag it below the overlay in the Sources list so it shines through the gold cutout).
+
+### Step C — Enable OBS WebSocket & Replay Buffer
+1. In OBS: **`Tools → WebSocket Server Settings`** → check **Enable WebSocket Server** (Port **`4455`**) → click **Apply → OK** → click **Show Connect Info** and copy the **Server Password**.
+2. *(For automatic Instant Replays)* In OBS: **`Settings → Output → Replay Buffer`** → check **Enable Replay Buffer** → set **Maximum Replay Time** to **`45` seconds** → OK.
+
+*(Optional practice before match day: double-click **`3_TEST_SIMULATION.bat`** to preview every overlay and button without opening League!)*
 
 ---
 
-## Match-Day Workflow
+## 3. Go Live on Match Day
 
-1. **Start OBS Studio** (click **Start Replay Buffer** if using instant replays).
+1. Open **OBS Studio** and click **Start Replay Buffer** *(if using Instant Replays)*, then **Start Streaming** when ready.
 2. Double-click **`2_START_LIVE.bat`**.
-   - On the very first run, paste your **OBS WebSocket Password** (saved locally in `obs_local.json` so future launches are 1 click; press Enter to skip OBS auto-switching).
-   - Your **Caster Companion Deck** (`http://127.0.0.1:8787/companion`) opens automatically — put it on your 2nd monitor!
-3. **Pre-Game (`Scene_PreGame`):**
-   - Pick **`0 / 1 / 2 Cams`** and set **Players to Watch** (Blue & Red).
-   - Click **`Blue Roster`** / **`Red Roster`** / **`Desk Cameras`** to showcase each team's full 5-player roster & stats while talking before draft.
-4. **Draft (`Scene_Draft`):**
-   - Paste the **`drafter.lol`** room link into **drafter.lol Room URL → Apply** — all picks, bans, hovers, Fearless pool, and post-draft role swaps update automatically in real time.
-5. **Loading (`Scene_Loading`) → Live (`Scene_Live`):**
-   - Enter League Spectator at **`1920×1080` Borderless**.
-   - **Zero hotkeys required:** `1_SETUP.bat` + Riot's official `/replay/render` API automatically hides Riot's duplicate top scorebar, bottom scoreboard, timeline, chat, and minimap frame, disables Riot's Directed Camera, unlocks the camera, and sets Worlds wide zoom automatically! *(Sidebars and minimap stay visible for our Rust CV engine.)*
-   - The Loading Screen runs the centered 3-minute countdown and cuts to `Scene_Live` automatically when the game feed starts.
-6. **During the Game:**
-   - Everything runs hands-free (Worlds Top Scorebar, 10-player scoreboard, Teamfight strip, Post-Fight damage breakdown, Gold Graph, Win Probability, Instant Replays, and Auto-Camera).
-   - **Helpful Hotkeys (in Companion Deck):**
-     - **`F7`** — Toggle Auto-Camera ON/OFF *(moving your mouse manually in League also pauses Auto-Camera automatically for 10 seconds!)*.
-     - **`F9`** — Veto / Abort Instant Replay immediately.
-     - **`F10`** — Force Instant Replay now.
-7. **Between Games:**
-   - Post-Game Debrief and Breakdown run automatically (`+30s` / `-30s` / `Skip Phase` anytime).
-   - Click **Swap Sides**, update the series score if needed, and paste Game 2's `drafter.lol` link!
+   - **First run only:** paste your **OBS WebSocket Password** when prompted *(saved locally in `obs_local.json` so every future launch is 1 click; type `nopass` if OBS WebSocket authentication is off)*.
+   - The **Caster Companion Deck** (`http://127.0.0.1:8787/companion`) opens automatically — move it to Monitor 2!
+   - Confirm the top-right status bar shows green **`WS LIVE`** and **`OBS LIVE`**.
 
 ---
 
-## 2-Caster Setup (1 Host Livestreaming + 1 Remote Co-Caster)
+## 4. Minimal Caster Cheat Sheet (The Only Clicks You Need!)
+
+Almost the entire Bo3 series runs **hands-free**. Here are the **only** manual clicks the caster ever needs:
+
+| When | What You Click (Companion Deck) | What Happens Automatically |
+|---|---|---|
+| **Before Game 1 (Pre-Game Desk)** | 1. Pick **`0 / 1 / 2 Cams`**<br>2. Confirm **Blue / Red Teams** & **Players to Watch** dropdowns → **Save Match Info**<br>3. *(Optional)* Click **`Blue Roster`** / **`Red Roster`** / **`Desk Cameras`** while introducing teams | OBS sits on `Scene_PreGame` with live team stats, records, and player pools. |
+| **Start of Draft** | 1. Paste the **`drafter.lol`** room URL → click **Sync Draft**<br>2. Click **`2. DRAFT`** at the top of Companion when ready to leave the Pre-Game desk | OBS switches to `Scene_Draft`; all picks, bans, hovers, Fearless pool, and post-draft role swaps animate automatically in real time. |
+| **Draft Ends → Game Starts** | **Nothing!** Just open League Spectator at **`1920×1080` Borderless** on Monitor 1 | All 10 picks lock → OBS auto-cuts to **`Scene_Loading`** (3:00 countdown) → the second League Spectator connects, OBS auto-cuts to **`Scene_Live`**, hides Riot's duplicate top/bottom HUD automatically, and starts the Worlds Auto-Camera. |
+| **During Live Game** | **Nothing!** (100% hands-free) | Top scorebar, bottom scoreboard (HP/Mana/items/gold), Selected Champion Stats, 30s rotating player-cam cards, Teamfight strip, Post-Fight damage chart, Gold Graph, Win Probability, Instant Replays, and 60–240 FPS Auto-Camera all run automatically. |
+| **Game Ends (Post-Game)** | **Nothing!** *(Optional: `+30s` / `-30s` / `Skip Phase` to adjust talk time)* | Nexus explodes → OBS auto-cuts to **`Scene_PostGame`** (Debrief → Highlight Montage if clips saved → Stats Breakdown), **automatically updates the series score** and **Hard-Fearless burned pool**. |
+| **Between Games (Game 2 / Game 3)** | 1. Click **`Swap Sides`** if teams swapped Blue/Red<br>2. Paste Game 2's **`drafter.lol`** URL (if it's a new room) → **Sync Draft** *(or click **`Start Next Draft`**)* | OBS switches to **`Scene_Draft`** with Game 2's updated series score and Hard-Fearless burned champions already loaded! |
+
+### Emergency & Live Hotkeys (Companion Deck)
+- **`F7`** — Toggle Auto-Camera ON/OFF *(moving/clicking your mouse in League also pauses Auto-Camera automatically for 10 seconds!)*.
+- **`⚠ Riot Directed (Emergency)`** — 1-click emergency button in the Auto-Camera card: immediately stops our camera and hands clean control back to the League Replay client *(press **`D`** once in League if you want Riot's built-in Directed Camera toggled on)*. Click **`Resume Worlds Cam (F7)`** anytime to take back over.
+- **`F9`** — Veto / Abort an Instant Replay immediately.
+- **`F10`** — Force an Instant Replay right now.
+
+---
+
+## 5. 2-Caster Setup (1 Host Livestreaming + 1 Remote Co-Caster)
 
 Only **Caster 1 (Host)** needs to run this app, League Spectator, and OBS. **Caster 2 (Co-Caster)** installs **nothing**.
 
 ### Caster 1 (Host)
-1. **Monitor 1 (`1920×1080`):** Leave **League of Legends Spectator (Borderless)** clean and unobstructed so OBS Game Capture and the Rust CV engine read sidebars & minimap cleanly.
-2. **Monitor 2:** Right-click the OBS Preview → **`Fullscreen Projector (Preview)`** → **Monitor 2** (or **Windowed Projector (Preview)** beside the Companion Deck) so you watch the exact Worlds broadcast — overlays, post-fight damage graphs, instant replays, and scene cuts — at 60 fps with ~1 frame latency.
-3. **Share the feed with Caster 2:** In your Discord voice channel, click **Share Screen** → select the **OBS Projector** window at **1080p 60 fps**.
-   - *No-echo tip:* In OBS, capture League sound with **Application Audio Capture** (instead of full Desktop Audio) or share **OBS Virtual Camera** so Caster 2 never hears their own Discord voice echoed back.
-4. **Add Caster 2's webcam:** Copy the **VDO.Ninja Push Link** from the Companion Deck, send it to Caster 2, switch the Companion Deck to **`2 Cams`**, and make sure `VDO_CoCaster_Cam` is visible (eye icon ON) in `Scene_PreGame`, `Scene_Draft`, and `Scene_PostGame`.
+1. **Monitor 1 (`1920×1080`):** Leave **League of Legends Spectator (Borderless)** clean and unobstructed so OBS Game Capture and the Rust CV engine read sidebars & minimap cleanly. *(Note: if you Alt-Tab out, CV & Auto-Camera automatically pause safely until League is visible again.)*
+2. **Monitor 2:** Right-click the OBS Preview → **`Fullscreen Projector (Preview)`** → **Monitor 2** *(or `Windowed Projector` beside the Companion Deck)* — you watch the exact live broadcast (overlays, post-fight damage graphs, instant replays, scene cuts) at 60 fps with ~1 frame latency.
+3. **Screenshare to Caster 2:** In Discord Voice → **Share Screen** → pick the **OBS Projector** window at **1080p 60 fps**.
+   - *No-echo tip:* Capture League audio in OBS via **Application Audio Capture** (instead of full Desktop Audio) so Caster 2 never hears their own Discord voice echoed back.
+4. **Bring Caster 2's webcam into OBS:** Copy the **VDO.Ninja Push Link** from the Companion Deck, send it to Caster 2, click **`2 Cams`**, and toggle `VDO_CoCaster_Cam` visible (eye icon ON) in `Scene_PreGame`, `Scene_Draft`, and `Scene_PostGame`.
 
-### Caster 2 (Co-Caster — Zero Install!)
-1. Join the Discord call and watch Caster 1's **OBS Projector** screenshare (~150 ms latency — you see the exact Worlds HUD, draft, damage charts, and instant replays in sync).
-2. Open the **VDO.Ninja link** from Caster 1 in Chrome/Edge and allow camera access (keep microphone muted in VDO.Ninja since voice goes through Discord).
+### Caster 2 (Co-Caster — Zero Setup!)
+1. Join Discord and watch Caster 1's **OBS Projector** screenshare (~150 ms latency, seeing the exact Worlds overlay & replays in sync).
+2. Open the **VDO.Ninja link** from Caster 1 in Chrome/Edge and allow webcam *(keep microphone muted in VDO.Ninja since voice goes through Discord)*.
 
 ---
 
-## Troubleshooting
-- **Need to change your OBS WebSocket password?** Delete `obs_local.json` (or run `2_START_LIVE.bat --reset-obs`).
-- **Want to run without Screen CV (API-only mode)?** Launch `2_START_LIVE.bat --no-cv`.
-- **Want to verify Auto-Camera?** Look for `REPLAY API CONNECTED` in the Companion Deck once inside League Spectator. If it shows standby, confirm `EnableReplayApi=1` is in `League of Legends\Config\game.cfg` and restart the League client.
-- **No game capture showing in OBS?** Open `League_Spectator_Capture` in OBS → switch Mode to `Capture specific window` and select `League of Legends (TM) Client` while spectating.
+## 6. Troubleshooting
+- **Companion shows `OBS OFFLINE`?** In OBS go to **`Tools → WebSocket Server Settings`** → confirm **Enable WebSocket Server** is checked on Port **`4455`** → click **Apply → OK**. Companion reconnects automatically within 5 seconds!
+- **Need to change your OBS WebSocket password?** Run `2_START_LIVE.bat --reset-obs` (or delete `obs_local.json`).
+- **Auto-Camera shows `REPLAY API STANDBY` while in League?** Confirm `EnableReplayApi=1` is in `League of Legends\Config\game.cfg` (run `1_SETUP.bat` again) and restart the League client.
+- **No game capture showing in OBS?** Open `League_Spectator_Capture` in `Scene_Live` → Properties → confirm Mode is **Capture specific window** and select **`League of Legends (TM) Client`** while spectating.
+- **Want API-only mode without Screen CV?** Launch `2_START_LIVE.bat --no-cv`.
