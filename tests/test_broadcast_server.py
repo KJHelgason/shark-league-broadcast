@@ -1081,7 +1081,11 @@ def test_break_scene_route_timer_hold_and_selective_mic_mute_restore(tmp_path: P
     assert "Overlay_Break" in sources_by_name
     assert sources_by_name["Overlay_Break"]["settings"]["url"].endswith("/break")
     break_items = [it["name"] for it in sources_by_name["Scene_Break"]["settings"]["items"]]
-    assert break_items == ["Overlay_Break"]
+    assert "Overlay_Break" in break_items
+    assert all(
+        bad not in break_items
+        for bad in ("VDO_CoCaster_Cam", "League_Spectator_Capture", "Replay_Media")
+    )
 
     async def _run():
         cfg = load_match_config()
@@ -1171,6 +1175,165 @@ def test_break_scene_route_timer_hold_and_selective_mic_mute_restore(tmp_path: P
                 saved_raw = json.loads(tmp_cfg.read_text(encoding="utf-8"))
                 assert saved_raw["obs"]["password"] == ""
                 assert app.config.obs.password == "super_secret_should_never_persist"
+        finally:
+            await app.stop()
+
+    asyncio.run(_run())
+
+
+def test_broadcast_music_engine_folders_routes_bo5_silver_scrapes_and_controls(tmp_path: Path):
+    """Verify drop-in music/ scanning, /music & /music-files/ Range serving, phase buckets, Bo5 Game 5 Silver Scrapes, OBS Audio_Music & music_control."""
+    # 1. Verify OBS scene collection wires Audio_Music ONLY to non-live/non-replay/non-montage scenes
+    obs_json_path = WORKTREE_ROOT / "obs" / "Shark_Gaming_Ligaen_OBS_Scenes.json"
+    obs_data = json.loads(obs_json_path.read_text(encoding="utf-8"))
+    sources_by_name = {s["name"]: s for s in obs_data["sources"]}
+    assert "Audio_Music" in sources_by_name
+    am = sources_by_name["Audio_Music"]
+    assert am["settings"]["url"].endswith("/music")
+    assert am["settings"]["reroute_audio"] is True
+    for s_with in ("Scene_PreGame", "Scene_Draft", "Scene_Loading", "Scene_PostGame", "Scene_Break"):
+        names = [it["name"] for it in sources_by_name[s_with]["settings"]["items"]]
+        assert "Audio_Music" in names, f"Audio_Music missing from {s_with}"
+    for s_without in ("Scene_Live", "Scene_Replay", "Scene_Montage"):
+        names = [it["name"] for it in sources_by_name[s_without]["settings"]["items"]]
+        assert "Audio_Music" not in names, f"Audio_Music must NOT be in {s_without}"
+
+    # 2. Verify all 4 tracked music/*/README.txt files exist
+    for bucket in ("break", "draft", "postgame", "silver_scrapes"):
+        assert (WORKTREE_ROOT / "music" / bucket / "README.txt").is_file()
+
+    # 3. Create temp drop-in music directory under tmp_path
+    fake_root = tmp_path / "music_root"
+    for bucket, fname, payload_bytes in (
+        ("break", "Sessions Vi 01.mp3", b"ID3BREAK_MP3_PAYLOAD_0123456789" * 4),
+        ("draft", "Champ Select Theme.ogg", b"OggS_DRAFT_OGG_PAYLOAD_0123456789" * 4),
+        ("postgame", "Victory Chill.wav", b"RIFF_POSTGAME_WAV_PAYLOAD_0123456789" * 4),
+        ("silver_scrapes", "silver_scrapes.mp3", b"ID3SILVER_SCRAPES_HYPE_0123456789" * 4),
+    ):
+        bdir = fake_root / "music" / bucket
+        bdir.mkdir(parents=True, exist_ok=True)
+        (bdir / fname).write_bytes(payload_bytes)
+        (bdir / "README.txt").write_text("ignored non-audio", encoding="utf-8")
+
+    async def _run():
+        cfg = load_match_config()
+        cfg.obs.enabled = False
+        cfg.series_format = "BO3"
+        cfg.game_number = 1
+        cfg.blue_team.series_score = 0
+        cfg.red_team.series_score = 0
+        tmp_cfg = tmp_path / "music_cfg.json"
+        save_match_config(cfg, tmp_cfg)
+
+        app = BroadcastServerApp(
+            mode="sim",
+            host="127.0.0.1",
+            port=0,
+            config_path=tmp_cfg,
+            sim_file=SIM_MATCH_PATH,
+            speed=1.0,
+            enable_cv=False,
+        )
+        app.worktree_root = fake_root
+        app._scan_music_folders(force=True)
+        app._update_music_state(app._state)
+
+        await app.start()
+        base = f"http://127.0.0.1:{app.bound_port}"
+        try:
+            async with httpx.AsyncClient(base_url=base, timeout=5.0) as client:
+                # GET /music serves music.html
+                r_page = await client.get("/music")
+                assert r_page.status_code == 200
+                assert "text/html" in r_page.headers["content-type"]
+
+                # Folder scan found all 4 buckets URL-encoded (ignoring README.txt)
+                st0 = (await client.get("/api/state")).json()
+                tracks = st0["music"]["tracks"]
+                assert tracks["break"] == ["/music-files/break/Sessions%20Vi%2001.mp3"]
+                assert tracks["draft"] == ["/music-files/draft/Champ%20Select%20Theme.ogg"]
+                assert tracks["postgame"] == ["/music-files/postgame/Victory%20Chill.wav"]
+                assert tracks["silver_scrapes"] == ["/music-files/silver_scrapes/silver_scrapes.mp3"]
+
+                # GET /music-files/<bucket>/<file> serves full + 206 Partial Content & blocks traversal / non-audio
+                r_mp3 = await client.get(tracks["break"][0])
+                assert r_mp3.status_code == 200
+                assert r_mp3.headers["content-type"] == "audio/mpeg"
+                assert r_mp3.headers.get("accept-ranges") == "bytes"
+                assert r_mp3.content.startswith(b"ID3BREAK_MP3")
+
+                r_rng = await client.get(tracks["break"][0], headers={"Range": "bytes=0-15"})
+                assert r_rng.status_code == 206
+                assert len(r_rng.content) == 16
+                assert r_rng.headers.get("content-range", "").startswith("bytes 0-15/")
+
+                assert (await client.get("/music-files/break/README.txt")).status_code == 403
+                assert (await client.get("/music-files/invalid/test.mp3")).status_code == 403
+                assert (await client.get("/music-files/break/%2e%2e/secret.mp3")).status_code in (403, 404)
+
+                # Phase -> Bucket transitions
+                await client.post("/api/command", json={"action": "set_show_phase", "payload": {"phase": "pregame"}})
+                st_pre = (await client.get("/api/state")).json()["music"]
+                assert st_pre["active_bucket"] == "break" and st_pre["silver_scrapes_active"] is False
+
+                await client.post("/api/command", json={"action": "set_show_phase", "payload": {"phase": "draft"}})
+                st_dr = (await client.get("/api/state")).json()["music"]
+                assert st_dr["active_bucket"] == "draft" and st_dr["silver_scrapes_active"] is False
+
+                await client.post("/api/command", json={"action": "set_show_phase", "payload": {"phase": "live"}})
+                st_lv = (await client.get("/api/state")).json()["music"]
+                assert st_lv["active_bucket"] == "none" and st_lv["silver_scrapes_active"] is False
+
+                # Automatic Bo5 2-2 Game 5 Silver Scrapes trigger!
+                await client.post("/api/command", json={"action": "set_show_phase", "payload": {"phase": "break"}})
+                await client.post(
+                    "/api/command",
+                    json={
+                        "action": "update_config",
+                        "payload": {"series_format": "BO5", "game_number": 5, "series_score": {"blue": 2, "red": 2}},
+                    },
+                )
+                st_g5 = (await client.get("/api/state")).json()["music"]
+                assert st_g5["silver_scrapes_active"] is True
+                assert st_g5["active_bucket"] == "silver_scrapes"
+
+                # Going live during Bo5 Game 5 still auto-fades out to "none"
+                await client.post("/api/command", json={"action": "set_show_phase", "payload": {"phase": "live"}})
+                st_g5_live = (await client.get("/api/state")).json()["music"]
+                assert st_g5_live["active_bucket"] == "none"
+                assert st_g5_live["silver_scrapes_active"] is False
+
+                # music_control commands: volume, mute, skip, force_silver_scrapes, fallback_urls, report_track, rescan
+                await client.post(
+                    "/api/command",
+                    json={"action": "update_config", "payload": {"series_format": "BO3", "game_number": 1, "series_score": {"blue": 0, "red": 0}}},
+                )
+                await client.post("/api/command", json={"action": "set_show_phase", "payload": {"phase": "break"}})
+                r_mc = await client.post(
+                    "/api/command",
+                    json={
+                        "action": "music_control",
+                        "payload": {
+                            "volume": 0.62,
+                            "muted": True,
+                            "skip": True,
+                            "force_silver_scrapes": "toggle",
+                            "fallback_urls": {"break": "https://example.com/sessions.mp3"},
+                            "report_track": "Silver Scrapes (Live)",
+                            "rescan": True,
+                        },
+                    },
+                )
+                assert r_mc.status_code == 200 and r_mc.json()["ok"] is True
+                m_out = r_mc.json()["music"]
+                assert m_out["volume"] == pytest.approx(0.62, abs=0.001)
+                assert m_out["muted"] is True
+                assert m_out["skip_seq"] == 1
+                assert m_out["silver_scrapes_forced"] is True
+                assert m_out["silver_scrapes_active"] is True
+                assert m_out["active_bucket"] == "silver_scrapes"
+                assert m_out["fallback_urls"]["break"] == "https://example.com/sessions.mp3"
+                assert m_out["current_track"] == "Silver Scrapes (Live)"
         finally:
             await app.stop()
 

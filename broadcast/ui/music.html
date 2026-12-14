@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=320, initial-scale=1">
+  <title>Shark Gaming-Ligaen — Broadcast Music Audio</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 320px;
+      height: 80px;
+      overflow: hidden;
+      background: transparent;
+      font-family: Inter, system-ui, sans-serif;
+    }
+    #ytHost {
+      position: fixed;
+      left: -9999px;
+      top: -9999px;
+      width: 200px;
+      height: 120px;
+      opacity: 0;
+      pointer-events: none;
+    }
+    .debug-pill {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      margin: 8px;
+      padding: 8px 12px;
+      background: rgba(11, 15, 25, 0.92);
+      border: 1px solid rgba(232, 194, 102, 0.65);
+      border-left: 3px solid #e8c266;
+      color: #f8fafc;
+      font-size: 11px;
+      font-weight: 700;
+      border-radius: 3px;
+    }
+    body.debug-mode .debug-pill {
+      display: flex;
+    }
+    .dp-bucket {
+      color: #e8c266;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      flex-shrink: 0;
+    }
+    .dp-track {
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: #cbd5e1;
+    }
+  </style>
+</head>
+<body>
+  <audio id="deckA" preload="auto" playsinline></audio>
+  <audio id="deckB" preload="auto" playsinline></audio>
+  <div id="ytHost"></div>
+
+  <div id="musicDebugPill" class="debug-pill">
+    <span id="dpBucket" class="dp-bucket">STANDBY</span>
+    <span id="dpTrack" class="dp-track">Waiting for music state...</span>
+  </div>
+
+  <script type="module" src="/ui/music.js"></script>
+</body>
+</html>

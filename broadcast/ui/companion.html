@@ -64,6 +64,28 @@
       </div>
     </section>
 
+    <!-- ==================== 2B. BROADCAST MUSIC STRIP ==================== -->
+    <section id="musicBar" class="music-bar">
+      <div class="music-bar-left">
+        <span id="musicBucketPill" class="music-bucket-pill idle">FADE OUT · LIVE</span>
+        <div class="music-now-wrap">
+          <span class="music-now-lbl">NOW PLAYING</span>
+          <span id="musicNowPlaying" class="music-now-track">Drop MP3s into music/ or set fallback URL</span>
+        </div>
+      </div>
+
+      <div class="music-bar-controls">
+        <button id="btnMusicMute" class="btn btn-compact" type="button" title="Mute / Unmute Broadcast Music">🔊 Mute</button>
+        <button id="btnMusicSkip" class="btn btn-compact" type="button" title="Skip to Next Track">⏭ Next</button>
+        <label class="music-vol-wrap" for="musicVolSlider">
+          <span class="eyebrow" style="font-size:10px;">VOL</span>
+          <input id="musicVolSlider" class="music-vol-slider" type="range" min="0" max="100" value="35">
+          <span id="musicVolVal" class="music-vol-val tabular">35%</span>
+        </label>
+        <button id="btnSilverScrapes" class="btn btn-compact btn-silver-scrapes" type="button" title="Play Silver Scrapes (auto-triggers in Bo5 Game 5 / 2-2!)">🔥 Silver Scrapes</button>
+      </div>
+    </section>
+
     <!-- ==================== 3. INSTANT REPLAY ALERT BAR (F9 / F10) ==================== -->
     <section id="replayBanner" class="replay-banner">
       <div class="replay-info">
@@ -337,6 +359,41 @@
               <button id="btnSaveTimings" class="btn btn-primary" type="button" style="align-self:flex-start;">Save Timer Defaults</button>
             </div>
           </div>
+        </div>
+      </details>
+
+      <!-- Drawer B2: Broadcast Music Folders & Optional Fallback URLs -->
+      <details id="drawerMusic" class="deck-drawer">
+        <summary class="drawer-summary">
+          <span class="drawer-title">BROADCAST MUSIC · DROP-IN FOLDERS &amp; FALLBACK URLS</span>
+          <span id="musicTracksSummary" class="eyebrow tabular">0 LOCAL TRACKS</span>
+        </summary>
+        <div class="drawer-body">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
+            <span style="font-size:12px;color:var(--text-secondary);">
+              Drop Riot Creator-Safe MP3/WAV/OGG files into <code>music/break</code>, <code>music/draft</code>, <code>music/postgame</code>, or <code>music/silver_scrapes</code> — or paste optional direct MP3 / YouTube fallback URLs below.
+            </span>
+            <button id="btnMusicRescan" class="btn" type="button">🔄 Rescan music/ Folder</button>
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label for="fbUrlBreak">Break / Pre-Game / Loading Fallback URL</label>
+              <input id="fbUrlBreak" type="text" placeholder="Optional MP3 or YouTube URL">
+            </div>
+            <div class="field">
+              <label for="fbUrlDraft">Draft Fallback URL</label>
+              <input id="fbUrlDraft" type="text" placeholder="Optional MP3 or YouTube URL">
+            </div>
+            <div class="field">
+              <label for="fbUrlPostgame">Post-Game Fallback URL</label>
+              <input id="fbUrlPostgame" type="text" placeholder="Optional MP3 or YouTube URL">
+            </div>
+            <div class="field">
+              <label for="fbUrlSilver">Bo5 Game 5 Silver Scrapes Fallback URL</label>
+              <input id="fbUrlSilver" type="text" placeholder="Optional MP3 or YouTube URL">
+            </div>
+          </div>
+          <button id="btnSaveMusicUrls" class="btn btn-primary" type="button" style="margin-top:10px;">Save Fallback URLs</button>
         </div>
       </details>
 

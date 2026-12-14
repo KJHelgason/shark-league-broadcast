@@ -19,7 +19,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from websockets.asyncio.server import ServerConnection
 from websockets.extensions.permessage_deflate import enable_server_permessage_deflate
@@ -39,6 +39,7 @@ from broadcast.schema import (
     LoadingPlayerStat,
     LoadingScreenState,
     MatchConfig,
+    MusicState,
     OBSConfig,
     OBSStatus,
     PostGameSummary,
@@ -84,7 +85,12 @@ MIME_OVERRIDES: Dict[str, str] = {
     ".wav": "audio/wav",
     ".ogg": "audio/ogg",
     ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".flac": "audio/flac",
 }
+
+MUSIC_BUCKETS: Tuple[str, ...] = ("break", "draft", "postgame", "silver_scrapes")
+MUSIC_EXTENSIONS: Tuple[str, ...] = (".mp3", ".wav", ".ogg", ".m4a", ".flac")
 
 ASSET_FOLDER_ALIASES: Dict[str, str] = {
     "champions": "champion",
@@ -586,6 +592,7 @@ class BroadcastServerApp:
         "/replay-hud": "replay-hud.html",
         "/postgame": "postgame.html",
         "/break": "break.html",
+        "/music": "music.html",
         "/companion": "companion.html",
     }
 
@@ -616,6 +623,7 @@ class BroadcastServerApp:
         self.enable_cv = bool(enable_cv)
         self.tick_hz = max(1.0, float(tick_hz))
         self.ui_dir = Path(ui_dir) if ui_dir else UI_DIR
+        self.worktree_root = WORKTREE_ROOT
         self.assets_base_dir = Path(assets_dir) if assets_dir else ASSETS_BASE_DIR
         self.montage_runtime_dir = (
             Path(montage_runtime_dir) if montage_runtime_dir else MONTAGE_RUNTIME_DIR
@@ -676,6 +684,8 @@ class BroadcastServerApp:
         self._last_replay_sel_poll_wall: float = 0.0
         self._camera_riot_directed: bool = False
         self._in_break_audio_muted: bool = False
+        self._music_state: MusicState = MusicState()
+        self._last_music_scan_wall: float = 0.0
         self._was_liveclient_active: bool = False
         self._manual_phase_lock: Optional[str] = None
         self._external_draft_wf: Any = None
@@ -697,6 +707,8 @@ class BroadcastServerApp:
         self._asset_index_cache: Dict[Path, Dict[str, Path]] = {}
 
         self._init_subsystems()
+        self._scan_music_folders(force=True)
+        self._update_music_state(self._state)
 
     @property
     def bound_port(self) -> int:
@@ -2891,7 +2903,89 @@ class BroadcastServerApp:
         state.obs_status = self._get_obs_status()
         state.sim_status = self._get_sim_status()
         self._sync_state_with_show_flow(state)
+        self._update_music_state(state)
         state.health = self._build_health_dict()
+
+    def _scan_music_folders(self, *, force: bool = False) -> Dict[str, List[str]]:
+        """Scan drop-in music/<bucket>/ folders for creator-safe audio tracks."""
+        now_w = time.monotonic()
+        if not force and (now_w - self._last_music_scan_wall) < 10.0:
+            return self._music_state.tracks
+        self._last_music_scan_wall = now_w
+
+        music_root = self.worktree_root / "music"
+        scanned: Dict[str, List[str]] = {b: [] for b in MUSIC_BUCKETS}
+        for bucket in MUSIC_BUCKETS:
+            bdir = music_root / bucket
+            if not bdir.is_dir():
+                continue
+            try:
+                files = sorted(
+                    (
+                        p
+                        for p in bdir.iterdir()
+                        if p.is_file() and p.suffix.lower() in MUSIC_EXTENSIONS
+                    ),
+                    key=lambda p: p.name.lower(),
+                )
+                scanned[bucket] = [
+                    f"/music-files/{bucket}/{quote(p.name, safe='')}" for p in files
+                ]
+            except Exception as exc:
+                logger.debug("Music folder scan warning (%s): %s", bucket, exc)
+        self._music_state.tracks = scanned
+        return scanned
+
+    def _bucket_has_audio(self, bucket: str) -> bool:
+        return bool(self._music_state.tracks.get(bucket)) or bool(
+            (self._music_state.fallback_urls.get(bucket) or "").strip()
+        )
+
+    def _update_music_state(self, state: BroadcastState) -> MusicState:
+        """Auto-select active music bucket + Bo5 Game 5 Silver Scrapes state."""
+        self._scan_music_folders(force=False)
+        ms = self._music_state
+        phase = (
+            self.show_flow.state.phase
+            if self.show_flow is not None
+            else ("draft" if state.slots.scene == "draft" else "live")
+        )
+        is_bo5_game5 = (self.config.series_format == "BO5") and (
+            int(self.config.game_number) >= 5
+            or (
+                int(self.config.blue_team.series_score) == 2
+                and int(self.config.red_team.series_score) == 2
+            )
+        )
+
+        if (
+            not ms.enabled
+            or phase in ("live", "postgame_montage")
+            or state.replay.status == "playing"
+        ):
+            ms.active_bucket = "none"
+            ms.silver_scrapes_active = False
+        elif ms.silver_scrapes_forced or is_bo5_game5:
+            ms.silver_scrapes_active = True
+            if self._bucket_has_audio("silver_scrapes"):
+                ms.active_bucket = "silver_scrapes"
+            elif self._bucket_has_audio("break"):
+                ms.active_bucket = "break"
+            else:
+                ms.active_bucket = "silver_scrapes"
+        elif phase == "draft":
+            ms.silver_scrapes_active = False
+            ms.active_bucket = "draft" if self._bucket_has_audio("draft") else "break"
+        elif phase in ("postgame_debrief", "postgame_breakdown", "awaiting_next_draft"):
+            ms.silver_scrapes_active = False
+            ms.active_bucket = "postgame" if self._bucket_has_audio("postgame") else "break"
+        else:
+            # pregame, loading, break
+            ms.silver_scrapes_active = False
+            ms.active_bucket = "break"
+
+        state.music = ms
+        return ms
 
     def _get_replay_state(self) -> ReplayState:
         if self.replay_controller is not None and hasattr(self.replay_controller, "state"):
@@ -3535,6 +3629,47 @@ class BroadcastServerApp:
             result["camera"] = self._state.camera.model_dump()
             result["features"] = self.config.features.model_dump()
 
+        elif action == "music_control":
+            ms = self._music_state
+            if "enabled" in payload and payload["enabled"] is not None:
+                ms.enabled = bool(payload["enabled"])
+            if "muted" in payload and payload["muted"] is not None:
+                ms.muted = bool(payload["muted"])
+            if "volume" in payload and payload["volume"] is not None:
+                try:
+                    ms.volume = round(max(0.0, min(1.0, float(payload["volume"]))), 3)
+                except (TypeError, ValueError):
+                    pass
+            if payload.get("skip"):
+                ms.skip_seq += 1
+            if "force_silver_scrapes" in payload and payload["force_silver_scrapes"] is not None:
+                raw_ss = payload["force_silver_scrapes"]
+                if isinstance(raw_ss, str) and raw_ss.strip().lower() == "toggle":
+                    ms.silver_scrapes_forced = not ms.silver_scrapes_forced
+                else:
+                    ms.silver_scrapes_forced = bool(raw_ss)
+            if isinstance(payload.get("fallback_urls"), dict):
+                fb = payload["fallback_urls"]
+                if "bucket" in fb and "url" in fb:
+                    bk = str(fb["bucket"]).strip().lower()
+                    if bk in MUSIC_BUCKETS:
+                        ms.fallback_urls[bk] = str(fb["url"] or "").strip()
+                else:
+                    for bk, val in fb.items():
+                        bk_norm = str(bk).strip().lower()
+                        if bk_norm in MUSIC_BUCKETS:
+                            ms.fallback_urls[bk_norm] = str(val or "").strip()
+            elif payload.get("bucket") and "url" in payload:
+                bk_norm = str(payload["bucket"]).strip().lower()
+                if bk_norm in MUSIC_BUCKETS:
+                    ms.fallback_urls[bk_norm] = str(payload["url"] or "").strip()
+            if payload.get("rescan"):
+                self._scan_music_folders(force=True)
+            if "report_track" in payload and payload["report_track"] is not None:
+                ms.current_track = str(payload["report_track"]).strip()[:160]
+            self._update_music_state(self._state)
+            result["music"] = self._music_state.model_dump()
+
         elif action == "load_team_preset":
             from broadcast.config.match_config import apply_team_preset, save_match_config
 
@@ -3870,6 +4005,11 @@ class BroadcastServerApp:
             rel = raw_path[len("/ui/") :]
             return self._serve_ui_file(rel)
 
+        # 4b. Drop-in creator-safe music files (/music-files/<bucket>/<filename>)
+        if raw_path.startswith("/music-files/") and method in ("GET", "HEAD"):
+            rel = raw_path[len("/music-files/") :]
+            return self._serve_music_file(rel, range_header=headers.get("range"))
+
         # 5a. Champion high-res splash art (/assets/splash/<champ_file>) with graceful PNG fallback
         if raw_path.startswith("/assets/splash/") and method in ("GET", "HEAD"):
             champ_file = raw_path[len("/assets/splash/") :]
@@ -3903,6 +4043,38 @@ class BroadcastServerApp:
         if safe is None or not safe.is_file():
             return text_response(f"UI asset not found: {rel_path}\n", status=404)
         return self._file_response(safe, cache_control="no-store")
+
+    def _serve_music_file(
+        self, rel_path: str, *, range_header: Optional[str] = None
+    ) -> HttpResponse:
+        """Serve drop-in audio files from music/<bucket>/<filename> with strict traversal guard & Range support."""
+        cleaned = rel_path.replace("\\", "/").lstrip("/")
+        parts = cleaned.split("/", 1)
+        if len(parts) != 2:
+            return text_response("Forbidden music path\n", status=403)
+        bucket, fname = parts[0].strip().lower(), parts[1]
+        if (
+            bucket not in MUSIC_BUCKETS
+            or not fname
+            or "/" in fname
+            or "\\" in fname
+            or ".." in fname
+            or "\x00" in fname
+        ):
+            return text_response("Forbidden music path\n", status=403)
+        if Path(fname).suffix.lower() not in MUSIC_EXTENSIONS:
+            return text_response("Unsupported audio file type\n", status=403)
+
+        bucket_dir = self.worktree_root / "music" / bucket
+        safe = self._safe_resolve(bucket_dir, fname)
+        if safe is None or not safe.is_file():
+            return text_response(f"Music file not found: {bucket}/{fname}\n", status=404)
+        return self._file_response(
+            safe,
+            cache_control="no-store",
+            range_header=range_header,
+            fallback_content_type="audio/mpeg",
+        )
 
     def _serve_splash_asset(self, champ_file: str) -> HttpResponse:
         """Serve high-res champion splash art with strict traversal guard & champion PNG fallback."""

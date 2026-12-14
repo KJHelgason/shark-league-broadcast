@@ -71,6 +71,15 @@ Almost the entire Bo3 series runs **hands-free**. Here are the **only** manual c
 - **`F9`** — Veto / Abort an Instant Replay immediately.
 - **`F10`** — Force an Instant Replay right now.
 
+### Broadcast Music & Bo5 Game 5 Silver Scrapes
+Automatic crossfading broadcast music runs via the shared **`Audio_Music`** OBS Browser Source (`http://127.0.0.1:8787/music`, attached to Pre-Game, Draft, Loading, Post-Game, and Break — automatically fading out cleanly during Live gameplay, Instant Replays, and Highlight Montages, while keeping music playing during `Scene_Break` as caster mics mute!):
+- **Drop-in `music/` folders (DMCA-safe):** Drop Riot's official free creator-safe ***Sessions*** albums (MP3/OGG/WAV/M4A/FLAC) straight into:
+  - `music/break/` — Pre-Game Desk, Loading, and Intermission / Break
+  - `music/draft/` — Champion Select background music *(falls back to `break/` if empty)*
+  - `music/postgame/` — Post-Game Debrief & Breakdown *(falls back to `break/` if empty)*
+  - `music/silver_scrapes/` — Drop `silver_scrapes.mp3` here for **automatic Bo5 Game 5 (`2–2`) hype** or 1-click **`🔥 Silver Scrapes`** in the Companion Deck!
+- **Optional fallback URLs:** Prefer streaming instead of local files? Open the **Broadcast Music** drawer in the Companion Deck to paste optional YouTube video/playlist or direct audio URLs per bucket and click **Rescan `music/` Folder** anytime without restarting.
+
 ---
 
 ## 5. 2-Caster Setup (1 Host Livestreaming + 1 Remote Co-Caster)

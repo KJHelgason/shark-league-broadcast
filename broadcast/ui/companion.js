@@ -101,6 +101,10 @@ let lastGameTimeS = 0;
 let lastFeatures = {};
 let lastCameraEnabled = true;
 let lastCameraMode = 'free_centroid';
+let lastMusicMuted = false;
+let lastSilverForced = false;
+let lastFallbackUrlSig = '';
+let volDebounceTimer = null;
 let div2Teams = [...FALLBACK_DIV2_TEAMS];
 let toastTimer = null;
 
@@ -699,6 +703,99 @@ function hydrateConfigForm(cfg) {
 }
 
 /* ==========================================================================
+   BROADCAST MUSIC ENGINE RENDERER
+   ========================================================================== */
+function renderMusicControls(music) {
+  const m = music || {};
+  const enabled = m.enabled !== false;
+  const muted = Boolean(m.muted);
+  const bucket = String(m.active_bucket || 'none');
+  const silverActive = Boolean(m.silver_scrapes_active);
+  const silverForced = Boolean(m.silver_scrapes_forced);
+  const volPct = Math.round(Math.max(0, Math.min(1, Number(m.volume ?? 0.35))) * 100);
+  const tracks = m.tracks || {};
+  const fallbacks = m.fallback_urls || {};
+
+  lastMusicMuted = muted;
+  lastSilverForced = silverForced;
+
+  const totalLocal = ['break', 'draft', 'postgame', 'silver_scrapes'].reduce(
+    (sum, k) => sum + (Array.isArray(tracks[k]) ? tracks[k].length : 0),
+    0
+  );
+  const hasAnyFallback = Object.values(fallbacks).some((v) => Boolean(String(v || '').trim()));
+
+  const bar = el('musicBar');
+  if (bar) bar.classList.toggle('silver-scrapes', silverActive || silverForced);
+
+  const pill = el('musicBucketPill');
+  if (pill) {
+    if (!enabled || muted) {
+      pill.className = 'music-bucket-pill idle';
+      pill.textContent = muted ? '🔇 MUTED' : 'MUSIC OFF';
+    } else if (silverActive || bucket === 'silver_scrapes') {
+      pill.className = 'music-bucket-pill silver';
+      pill.textContent = '🔥 SILVER SCRAPES';
+    } else if (bucket === 'none') {
+      pill.className = 'music-bucket-pill idle';
+      pill.textContent = 'FADE OUT · LIVE';
+    } else {
+      const labelMap = { break: 'BREAK / DESK', draft: 'DRAFT', postgame: 'POST-GAME' };
+      pill.className = 'music-bucket-pill';
+      pill.textContent = labelMap[bucket] || bucket.toUpperCase();
+    }
+  }
+
+  const nowEl = el('musicNowPlaying');
+  if (nowEl) {
+    if (m.current_track) {
+      nowEl.textContent = m.current_track;
+    } else if (totalLocal === 0 && !hasAnyFallback) {
+      nowEl.textContent = 'Drop MP3s into music/ or set fallback URL';
+    } else if (bucket === 'none' || muted) {
+      nowEl.textContent = muted ? 'Muted — click Unmute to resume' : 'Auto-faded out during live gameplay';
+    } else {
+      nowEl.textContent = `Ready (${totalLocal} local tracks loaded)`;
+    }
+  }
+
+  const muteBtn = el('btnMusicMute');
+  if (muteBtn) {
+    muteBtn.textContent = muted ? '🔇 Unmute' : '🔊 Mute';
+    muteBtn.classList.toggle('btn-danger', muted);
+  }
+
+  const volSlider = el('musicVolSlider');
+  if (volSlider && document.activeElement !== volSlider) {
+    volSlider.value = String(volPct);
+  }
+  if (el('musicVolVal')) el('musicVolVal').textContent = `${volPct}%`;
+
+  const ssBtn = el('btnSilverScrapes');
+  if (ssBtn) {
+    ssBtn.classList.toggle('is-active', silverActive || silverForced);
+    ssBtn.textContent = silverForced
+      ? '🔥 Silver Scrapes: ON'
+      : silverActive
+      ? '🔥 Silver Scrapes (G5!)'
+      : '🔥 Silver Scrapes';
+  }
+
+  if (el('musicTracksSummary')) {
+    el('musicTracksSummary').textContent = `${totalLocal} LOCAL TRACKS (B:${(tracks.break || []).length} · D:${(tracks.draft || []).length} · PG:${(tracks.postgame || []).length} · G5:${(tracks.silver_scrapes || []).length})`;
+  }
+
+  const fbSig = JSON.stringify(fallbacks);
+  if (fbSig !== lastFallbackUrlSig) {
+    lastFallbackUrlSig = fbSig;
+    setInputSafe('fbUrlBreak', fallbacks.break || '');
+    setInputSafe('fbUrlDraft', fallbacks.draft || '');
+    setInputSafe('fbUrlPostgame', fallbacks.postgame || '');
+    setInputSafe('fbUrlSilver', fallbacks.silver_scrapes || '');
+  }
+}
+
+/* ==========================================================================
    MASTER RENDER
    ========================================================================== */
 function render(state) {
@@ -770,6 +867,9 @@ function render(state) {
 
   // Feature Toggles (22 switches)
   renderFeatureToggles(cfg);
+
+  // Broadcast Music Strip & Silver Scrapes status
+  renderMusicControls(state.music);
 
   // Auto-Camera Observer (F7)
   renderAutoCamera(camera, frame, cfg);
@@ -920,6 +1020,50 @@ document.querySelectorAll('[data-show-phase]').forEach((btn) => {
   btn.addEventListener('click', () => {
     cmd('set_show_phase', { phase: btn.dataset.showPhase }, `Phase → ${btn.dataset.showPhase}`);
   });
+});
+
+// Broadcast Music controls
+el('btnMusicMute')?.addEventListener('click', () => {
+  const nextMuted = !lastMusicMuted;
+  lastMusicMuted = nextMuted;
+  cmd('music_control', { muted: nextMuted }, nextMuted ? 'Broadcast Music Muted' : 'Broadcast Music Unmuted');
+});
+el('btnMusicSkip')?.addEventListener('click', () => {
+  cmd('music_control', { skip: true }, 'Skipped to Next Track');
+});
+el('musicVolSlider')?.addEventListener('input', (e) => {
+  const pct = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+  if (el('musicVolVal')) el('musicVolVal').textContent = `${pct}%`;
+  if (volDebounceTimer) window.clearTimeout(volDebounceTimer);
+  volDebounceTimer = window.setTimeout(() => {
+    cmd('music_control', { volume: pct / 100 }, `Music Volume → ${pct}%`);
+  }, 90);
+});
+el('btnSilverScrapes')?.addEventListener('click', () => {
+  const nextForced = !lastSilverForced;
+  lastSilverForced = nextForced;
+  cmd(
+    'music_control',
+    { force_silver_scrapes: nextForced },
+    nextForced ? '🔥 SILVER SCRAPES ACTIVATED!' : 'Silver Scrapes Returned to Auto'
+  );
+});
+el('btnMusicRescan')?.addEventListener('click', () => {
+  cmd('music_control', { rescan: true }, 'Rescanned music/ Folders');
+});
+el('btnSaveMusicUrls')?.addEventListener('click', () => {
+  cmd(
+    'music_control',
+    {
+      fallback_urls: {
+        break: el('fbUrlBreak')?.value.trim() || '',
+        draft: el('fbUrlDraft')?.value.trim() || '',
+        postgame: el('fbUrlPostgame')?.value.trim() || '',
+        silver_scrapes: el('fbUrlSilver')?.value.trim() || '',
+      },
+    },
+    'Saved Music Fallback URLs'
+  );
 });
 el('btnTriggerGameEnd').addEventListener('click', () => cmd('trigger_game_end', {}, 'Game Ended → Post-Game Debrief'));
 el('btnStartNextDraft').addEventListener('click', () => cmd('start_next_draft', {}, 'Started Next Game Draft'));

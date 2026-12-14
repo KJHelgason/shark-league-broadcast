@@ -707,6 +707,27 @@ class CameraDirectorState(BaseModel):
     interest_scores: Dict[str, float] = Field(default_factory=dict)
 
 
+class MusicState(BaseModel):
+    """Broadcast Music Engine state (Riot Creator-Safe drop-in folders + Bo5 Game 5 Silver Scrapes)."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    enabled: bool = True
+    muted: bool = False
+    volume: float = Field(default=0.35, ge=0.0, le=1.0)
+    active_bucket: Literal["none", "break", "draft", "postgame", "silver_scrapes"] = "none"
+    silver_scrapes_active: bool = False
+    silver_scrapes_forced: bool = False
+    skip_seq: int = 0
+    current_track: str = ""
+    tracks: Dict[str, List[str]] = Field(
+        default_factory=lambda: {"break": [], "draft": [], "postgame": [], "silver_scrapes": []}
+    )
+    fallback_urls: Dict[str, str] = Field(
+        default_factory=lambda: {"break": "", "draft": "", "postgame": "", "silver_scrapes": ""}
+    )
+
+
 class SimStatus(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -746,6 +767,7 @@ class BroadcastState(BaseModel):
     wp_history: List[Dict[str, Any]] = Field(default_factory=list)
     director_metrics: DirectorMetrics = Field(default_factory=DirectorMetrics)
     camera: CameraDirectorState = Field(default_factory=CameraDirectorState)
+    music: MusicState = Field(default_factory=MusicState)
     health: Dict[str, Any] = Field(default_factory=dict)
     obs_status: OBSStatus = Field(default_factory=OBSStatus)
     sim_status: SimStatus = Field(default_factory=SimStatus)
@@ -780,6 +802,7 @@ class CasterCommand(BaseModel):
         "camera_control",
         "camera_mode",
         "camera_riot_directed",
+        "music_control",
         "load_team_preset",
         "set_pregame_spotlight",
     ]

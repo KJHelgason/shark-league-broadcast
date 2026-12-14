@@ -193,11 +193,30 @@
       "enabled": true
     },
     {
+      "name": "Audio_Music",
+      "id": "browser_source",
+      "versioned_id": "browser_source",
+      "settings": {
+        "url": "http://127.0.0.1:8787/music",
+        "width": 320,
+        "height": 80,
+        "fps": 15,
+        "fps_custom": true,
+        "reroute_audio": true,
+        "shutdown": false,
+        "restart_when_active": false
+      },
+      "mixers": 255,
+      "volume": 1.0,
+      "muted": false,
+      "enabled": true
+    },
+    {
       "name": "Scene_PreGame",
       "id": "scene",
       "versioned_id": "scene",
       "settings": {
-        "id_counter": 3,
+        "id_counter": 4,
         "items": [
           {
             "name": "VDO_CoCaster_Cam",
@@ -218,6 +237,16 @@
             "bounds_type": 2,
             "bounds_align": 0,
             "bounds": { "x": 1920.0, "y": 1080.0 }
+          },
+          {
+            "name": "Audio_Music",
+            "id": 3,
+            "visible": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 2,
+            "bounds_align": 0,
+            "bounds": { "x": 320.0, "y": 80.0 }
           }
         ]
       }
@@ -227,7 +256,7 @@
       "id": "scene",
       "versioned_id": "scene",
       "settings": {
-        "id_counter": 3,
+        "id_counter": 4,
         "items": [
           {
             "name": "VDO_CoCaster_Cam",
@@ -248,6 +277,16 @@
             "bounds_type": 2,
             "bounds_align": 0,
             "bounds": { "x": 1920.0, "y": 1080.0 }
+          },
+          {
+            "name": "Audio_Music",
+            "id": 3,
+            "visible": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 2,
+            "bounds_align": 0,
+            "bounds": { "x": 320.0, "y": 80.0 }
           }
         ]
       }
@@ -257,7 +296,7 @@
       "id": "scene",
       "versioned_id": "scene",
       "settings": {
-        "id_counter": 2,
+        "id_counter": 3,
         "items": [
           {
             "name": "Overlay_Loading",
@@ -268,6 +307,16 @@
             "bounds_type": 2,
             "bounds_align": 0,
             "bounds": { "x": 1920.0, "y": 1080.0 }
+          },
+          {
+            "name": "Audio_Music",
+            "id": 2,
+            "visible": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 2,
+            "bounds_align": 0,
+            "bounds": { "x": 320.0, "y": 80.0 }
           }
         ]
       }
@@ -347,7 +396,7 @@
       "id": "scene",
       "versioned_id": "scene",
       "settings": {
-        "id_counter": 3,
+        "id_counter": 4,
         "items": [
           {
             "name": "VDO_CoCaster_Cam",
@@ -368,6 +417,16 @@
             "bounds_type": 2,
             "bounds_align": 0,
             "bounds": { "x": 1920.0, "y": 1080.0 }
+          },
+          {
+            "name": "Audio_Music",
+            "id": 3,
+            "visible": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 2,
+            "bounds_align": 0,
+            "bounds": { "x": 320.0, "y": 80.0 }
           }
         ]
       }
@@ -397,7 +456,7 @@
       "id": "scene",
       "versioned_id": "scene",
       "settings": {
-        "id_counter": 2,
+        "id_counter": 3,
         "items": [
           {
             "name": "Overlay_Break",
@@ -408,6 +467,16 @@
             "bounds_type": 2,
             "bounds_align": 0,
             "bounds": { "x": 1920.0, "y": 1080.0 }
+          },
+          {
+            "name": "Audio_Music",
+            "id": 2,
+            "visible": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 2,
+            "bounds_align": 0,
+            "bounds": { "x": 320.0, "y": 80.0 }
           }
         ]
       }

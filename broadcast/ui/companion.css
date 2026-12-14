@@ -419,6 +419,126 @@ html, body {
   box-shadow: 0 0 20px rgba(245, 158, 11, 0.16);
 }
 
+/* Compact Broadcast Music Control Strip (Above the Fold) */
+.music-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 9px 16px;
+  background: linear-gradient(90deg, rgba(16, 22, 38, 0.96), rgba(11, 16, 29, 0.96));
+  border: 1px solid var(--border-strong);
+  border-left: 4px solid var(--gold-bright);
+  transition: border-color 180ms, box-shadow 180ms;
+}
+.music-bar.silver-scrapes {
+  border-color: rgba(245, 194, 72, 0.85);
+  border-left-color: #fde047;
+  background: linear-gradient(90deg, rgba(46, 32, 10, 0.94), rgba(18, 22, 38, 0.96));
+  box-shadow: 0 0 24px rgba(250, 204, 21, 0.25);
+}
+.music-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+.music-bucket-pill {
+  padding: 4px 10px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: rgba(43, 127, 255, 0.18);
+  border: 1px solid rgba(92, 160, 255, 0.55);
+  color: var(--blue-bright);
+}
+.music-bucket-pill.idle {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
+}
+.music-bucket-pill.silver {
+  background: linear-gradient(90deg, #eab308, #fde047);
+  border-color: #fef08a;
+  color: #0b0f19;
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.55);
+}
+.music-now-wrap {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+.music-now-lbl {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+.music-now-track {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-cream);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.music-bar-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.btn-compact {
+  padding: 6px 11px;
+  font-size: 12px;
+}
+.music-vol-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+}
+.music-vol-slider {
+  width: 92px;
+  accent-color: var(--gold-bright);
+  cursor: pointer;
+}
+.music-vol-val {
+  min-width: 32px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--text-cream);
+  text-align: right;
+}
+.btn-silver-scrapes {
+  background: rgba(234, 179, 8, 0.14);
+  border-color: rgba(250, 204, 21, 0.65);
+  color: #fde047;
+}
+.btn-silver-scrapes:hover {
+  background: rgba(234, 179, 8, 0.28);
+  color: #fef9c3;
+}
+.btn-silver-scrapes.is-active {
+  background: linear-gradient(90deg, #f59e0b, #facc15);
+  border-color: #fef08a;
+  color: #0b0f19;
+  font-weight: 800;
+  box-shadow: 0 0 18px rgba(250, 204, 21, 0.65);
+}
+
 .autocam-chips-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
