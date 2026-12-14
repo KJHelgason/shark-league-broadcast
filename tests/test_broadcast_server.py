@@ -684,3 +684,178 @@ def test_selected_champion_stats_model_and_server(tmp_path: Path):
             )
 
     asyncio.run(_run())
+
+
+def test_live_mode_pregame_to_live_obs_scene_sync_across_replays(tmp_path: Path):
+    """Live server booting in pregame transitions cleanly to live + Scene_Live when liveclient arrives (including Replay 2)."""
+    from broadcast.obs.mock_obs import MockOBSClient
+    from broadcast.schema import PlayerFrame, TeamFrame, TelemetryFrame
+
+    def _make_live_players(cfg) -> List[PlayerFrame]:
+        roles = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
+        b_champs = ("KSante", "Viego", "Azir", "Kaisa", "Nautilus")
+        r_champs = ("Jax", "Vi", "Orianna", "Jinx", "Rell")
+        out: List[PlayerFrame] = []
+        for idx, role in enumerate(roles):
+            b_name = cfg.blue_team.roster[idx] if idx < len(cfg.blue_team.roster) else f"Blue{idx}"
+            out.append(
+                PlayerFrame(
+                    slot=idx,
+                    team="blue",
+                    role=role,  # type: ignore[arg-type]
+                    riot_id=f"{b_name}#DK",
+                    display_name=b_name,
+                    champion=b_champs[idx],
+                    champion_key=b_champs[idx],
+                    level=9,
+                    hp_pct=1.0,
+                    mana_pct=1.0,
+                )
+            )
+            r_name = cfg.red_team.roster[idx] if idx < len(cfg.red_team.roster) else f"Red{idx}"
+            out.append(
+                PlayerFrame(
+                    slot=5 + idx,
+                    team="red",
+                    role=role,  # type: ignore[arg-type]
+                    riot_id=f"{r_name}#DK",
+                    display_name=r_name,
+                    champion=r_champs[idx],
+                    champion_key=r_champs[idx],
+                    level=9,
+                    hp_pct=1.0,
+                    mana_pct=1.0,
+                )
+            )
+        return out
+
+    class _StubLiveIngestor:
+        def __init__(self, frame: TelemetryFrame) -> None:
+            self.current_frame = frame
+
+        def step(self):
+            return self.current_frame, [], None
+
+    async def _run():
+        cfg = load_match_config()
+        cfg.obs.enabled = True
+        tmp_cfg = tmp_path / "live_obs_cfg.json"
+        save_match_config(cfg, tmp_cfg)
+
+        app = BroadcastServerApp(
+            mode="live",
+            host="127.0.0.1",
+            port=0,
+            config_path=tmp_cfg,
+            enable_cv=False,
+        )
+        # Replace OBS client with deterministic MockOBSClient starting on Scene_PreGame
+        mock_obs = MockOBSClient(config=app.config.obs)
+        mock_obs.connected = False
+        mock_obs.current_scene = app.config.obs.scene_pregame
+        app.obs_client = mock_obs
+        app._replay_api = None  # Never touch port 2999 in unit test
+        if app.camera_director is not None:
+            app.camera_director.replay_api = None
+            app.camera_director.stop()
+        app._last_obs_reconnect_wall = 0.0
+
+        # Start ShowFlow in pregame (no manual lock)
+        assert app.show_flow is not None
+        app.show_flow.set_phase("pregame")
+        app._manual_phase_lock = None
+
+        idle_frame = TelemetryFrame(
+            t_game_s=0.0,
+            t_wall_ms=1000,
+            game_phase="DRAFT",
+            blue=TeamFrame(side="blue", tag=cfg.blue_team.tag, name=cfg.blue_team.name),
+            red=TeamFrame(side="red", tag=cfg.red_team.tag, name=cfg.red_team.name),
+            players=[],
+            source_health={"liveclient": False, "cv_sidebar": False, "cv_minimap": False, "ocr_gold": False, "draft": False},
+        )
+        stub_ing = _StubLiveIngestor(idle_frame)
+        app.ingestor = stub_ing
+
+        # Tick 1: OBS auto-connects during idle pregame -> stays pregame / Scene_PreGame
+        st0 = await app.step_once(dt=0.1)
+        assert mock_obs.connected is True
+        assert st0.show_flow.phase == "pregame"
+        assert mock_obs.current_scene == app.config.obs.scene_pregame
+
+        # Tick 2: Replay 1 launches (liveclient=True & 10 players) -> phase=live & Scene_Live
+        live_frame_1 = TelemetryFrame(
+            t_game_s=12.0,
+            t_wall_ms=2000,
+            game_phase="EARLY",
+            blue=TeamFrame(side="blue", tag=cfg.blue_team.tag, name=cfg.blue_team.name),
+            red=TeamFrame(side="red", tag=cfg.red_team.tag, name=cfg.red_team.name),
+            players=_make_live_players(cfg),
+            source_health={"liveclient": True, "cv_sidebar": False, "cv_minimap": False, "ocr_gold": False, "draft": True},
+        )
+        stub_ing.current_frame = live_frame_1
+        st1 = await app.step_once(dt=0.1)
+        assert st1.show_flow.phase == "live"
+        assert mock_obs.current_scene == app.config.obs.scene_live
+
+        # Replay 2 launches with SAME game_number (_comms_armed_for_game already set!) and OBS reconnecting while phase=pregame
+        app.show_flow.set_phase("pregame")
+        mock_obs.connected = False
+        mock_obs.current_scene = app.config.obs.scene_pregame
+        app._last_obs_reconnect_wall = 0.0
+        live_frame_2 = live_frame_1.model_copy(update={"t_game_s": 0.2, "t_wall_ms": 3000})
+        stub_ing.current_frame = live_frame_2
+
+        st2 = await app.step_once(dt=0.1)
+        assert mock_obs.connected is True
+        assert st2.show_flow.phase == "live"
+        assert mock_obs.current_scene == app.config.obs.scene_live
+
+    asyncio.run(_run())
+
+
+def test_camera_riot_directed_emergency_fallback(tmp_path: Path):
+    """Verify 1-click Emergency Riot Directed Camera fallback and seamless restore to free_centroid."""
+    async def _run():
+        tmp_cfg = tmp_path / "riot_dir_cfg.json"
+        save_match_config(load_match_config(), tmp_cfg)
+        app = BroadcastServerApp(
+            mode="sim",
+            host="127.0.0.1",
+            port=0,
+            config_path=tmp_cfg,
+            sim_file=SIM_MATCH_PATH,
+            speed=1.0,
+            enable_cv=False,
+        )
+        await app.execute_command(
+            {"action": "sim_control", "payload": {"op": "seek_chapter", "chapter": "dragon_teamfight"}}
+        )
+        await app.step_once(dt=0.1)
+
+        # 1. Switch to Riot Directed via camera_mode
+        r1 = await app.execute_command({"action": "camera_mode", "payload": {"mode": "riot_directed"}})
+        assert r1["ok"] is True
+        assert r1["camera"]["mode"] == "riot_directed"
+
+        # Remains in riot_directed across subsequent ticks
+        st_mid = await app.step_once(dt=0.1)
+        assert st_mid.camera.mode == "riot_directed"
+
+        # 2. Switch back cleanly to free_centroid via camera_mode
+        r2 = await app.execute_command({"action": "camera_mode", "payload": {"mode": "free_centroid"}})
+        assert r2["ok"] is True
+        assert r2["camera"]["mode"] == "free_centroid"
+        assert r2["camera"]["enabled"] is True
+
+        # 3. Direct 1-click camera_riot_directed action + restore via Auto-Cam ON
+        r3 = await app.execute_command({"action": "camera_riot_directed", "payload": {}})
+        assert r3["ok"] is True
+        assert r3["camera"]["mode"] == "riot_directed"
+
+        r4 = await app.execute_command({"action": "camera_control", "payload": {"enabled": True}})
+        assert r4["ok"] is True
+        assert r4["camera"]["mode"] == "free_centroid"
+        assert r4["camera"]["enabled"] is True
+
+    asyncio.run(_run())

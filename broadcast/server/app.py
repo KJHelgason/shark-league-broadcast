@@ -670,6 +670,7 @@ class BroadcastServerApp:
         self._replay_sel_client: Any = None
         self._last_replay_selection_name: Optional[str] = None
         self._last_replay_sel_poll_wall: float = 0.0
+        self._camera_riot_directed: bool = False
         self._manual_phase_lock: Optional[str] = None
         self._external_draft_wf: Any = None
         self._loading_state: LoadingScreenState = LoadingScreenState(
@@ -812,6 +813,57 @@ class BroadcastServerApp:
             self._replay_api = None
             self.camera_director = None
 
+    def _apply_camera_mode(self, mode_val: str) -> None:
+        """Switch AutoCameraDirector mode, including Emergency Riot Directed Camera fallback."""
+        if self.camera_director is None:
+            return
+        t_now = float(self._state.frame.t_game_s)
+        if mode_val == "riot_directed":
+            self._camera_riot_directed = True
+            if hasattr(self.camera_director, "activate_riot_directed"):
+                try:
+                    self.camera_director.activate_riot_directed(t_now)
+                    return
+                except Exception as exc:
+                    logger.debug("activate_riot_directed warning: %s", exc)
+            # Delegate to set_mode("riot_directed") if supported, else safe fallback
+            try:
+                self.camera_director.set_mode("riot_directed")
+            except Exception:
+                pass
+            if getattr(self.camera_director, "mode", None) != "riot_directed":
+                self.camera_director.set_enabled(False)
+                if self._replay_api is not None:
+                    try:
+                        if hasattr(self._replay_api, "enable_riot_directed_camera"):
+                            self._replay_api.enable_riot_directed_camera()
+                        else:
+                            self._replay_api.set_render(
+                                cameraMode="top",
+                                cameraAttached=False,
+                                fieldOfView=40.0,
+                            )
+                    except Exception as exc:
+                        logger.debug("enable_riot_directed_camera fallback warning: %s", exc)
+        elif mode_val in ("champion_lock", "free_centroid"):
+            self._camera_riot_directed = False
+            self.config.features.auto_camera = True
+            self._state.config = self.config
+            self.camera_director.set_mode(mode_val)
+            self.camera_director.set_enabled(True)
+
+    def _snapshot_camera_state(self, t_game_s: float) -> Any:
+        """Return CameraDirectorState preserving riot_directed mode even in fallback."""
+        cam_st = self.camera_director.state(t_game_s)
+        if self._camera_riot_directed and cam_st.mode != "riot_directed":
+            return cam_st.model_copy(
+                update={
+                    "mode": "riot_directed",
+                    "reason": "Riot Directed Camera (Emergency Fallback)",
+                }
+            )
+        return cam_st
+
     def _apply_features_to_subsystems(self, features: FeatureToggles) -> None:
         """Propagate FeatureToggles across director, show flow, replay, comms & auto-camera."""
         self._apply_features_sync(features)
@@ -853,8 +905,14 @@ class BroadcastServerApp:
 
         if self.camera_director is not None:
             try:
+                if features.auto_camera and (
+                    self._camera_riot_directed
+                    or getattr(self.camera_director, "mode", None) == "riot_directed"
+                ):
+                    self._camera_riot_directed = False
+                    self.camera_director.set_mode("free_centroid")
                 self.camera_director.set_enabled(features.auto_camera)
-                self._state.camera = self.camera_director.state(self._state.frame.t_game_s)
+                self._state.camera = self._snapshot_camera_state(self._state.frame.t_game_s)
             except Exception as exc:
                 logger.debug("camera_director.set_enabled warning: %s", exc)
 
@@ -1109,6 +1167,19 @@ class BroadcastServerApp:
                 res = self.obs_client.connect()
                 if inspect.isawaitable(res):
                     await asyncio.wait_for(res, timeout=3.0)
+                if (
+                    getattr(self.obs_client, "connected", False)
+                    and self.mode == "live"
+                    and self._state.frame.source_health.get("liveclient", False)
+                    and len(self._state.frame.players) >= 10
+                ):
+                    if (
+                        self.show_flow is not None
+                        and self.show_flow.state.phase in ("pregame", "draft", "loading")
+                        and self._manual_phase_lock is None
+                    ):
+                        self.show_flow.set_phase("live")
+                    await self._sync_obs_scene_for_phase("live")
             except Exception as exc:
                 logger.warning("OBS connection deferred (server still starting): %s", exc)
 
@@ -1230,6 +1301,9 @@ class BroadcastServerApp:
         )
 
         # 0. Auto-reconnect OBS WebSocket every 5s if OBS was opened after 2_START_LIVE.bat
+        #    Defer scene sync until after ingestor poll & ShowFlow phase transitions so OBS
+        #    NEVER gets pushed back to Scene_PreGame when a live game/replay is already active.
+        obs_just_reconnected = False
         if (
             self.config.obs.enabled
             and self.obs_client is not None
@@ -1243,9 +1317,8 @@ class BroadcastServerApp:
                     res = self.obs_client.connect()
                     if inspect.isawaitable(res):
                         await asyncio.wait_for(res, timeout=1.5)
-                    if getattr(self.obs_client, "connected", False) and self.show_flow is not None:
-                        logger.info("OBS WebSocket reconnected — syncing scene for phase=%s", self.show_flow.state.phase)
-                        await self._sync_obs_scene_for_phase(self.show_flow.state.phase)
+                    if getattr(self.obs_client, "connected", False):
+                        obs_just_reconnected = True
                 except Exception:
                     pass
 
@@ -1314,10 +1387,32 @@ class BroadcastServerApp:
         # 4. Advance ShowFlowController, DiscordCommsRecorder, Montage & Next-Draft polling
         await self._step_show_flow_and_comms(state, events, dt)
 
+        # 4a. If OBS just reconnected on this tick, sync OBS scene to the resolved phase
+        #     (always preferring Scene_Live when liveclient is active — never Scene_PreGame!).
+        if obs_just_reconnected and self.show_flow is not None:
+            liveclient_up = (
+                self.mode == "live"
+                and state.frame.source_health.get("liveclient", False)
+                and len(state.frame.players) >= 10
+            )
+            target_phase: ShowPhase = (
+                "live"
+                if (liveclient_up and self._manual_phase_lock is None)
+                else self.show_flow.state.phase
+            )
+            if state.replay.status != "playing":
+                logger.info("OBS WebSocket reconnected — syncing scene for phase=%s", target_phase)
+                await self._sync_obs_scene_for_phase(target_phase)
+
         # 4b. Advance Auto-Camera Director during live gameplay phase
         if self.camera_director is not None:
+            in_riot_directed = bool(
+                self._camera_riot_directed
+                or getattr(self.camera_director, "mode", None) == "riot_directed"
+            )
             is_live_phase = (
                 not in_postgame_phase
+                and not in_riot_directed
                 and (self.show_flow is None or self.show_flow.state.phase == "live")
                 and state.frame.game_phase not in ("DRAFT", "POST")
             )
@@ -1330,7 +1425,7 @@ class BroadcastServerApp:
                         self.config,
                     )
                 else:
-                    self._state.camera = self.camera_director.state(state.frame.t_game_s)
+                    self._state.camera = self._snapshot_camera_state(state.frame.t_game_s)
                 state.camera = self._state.camera
             except Exception as exc:
                 logger.debug("AutoCameraDirector step warning: %s", exc)
@@ -1355,6 +1450,45 @@ class BroadcastServerApp:
         phase = sf.state.phase
         frame = state.frame
         game_num = self.config.game_number
+
+        liveclient_active = bool(
+            self.mode == "live"
+            and frame.source_health.get("liveclient", False)
+            and len(frame.players) >= 10
+        )
+
+        # Unconditional live-mode transition: whenever LiveClient is up with 10 players
+        # (and no manual caster phase lock is set), ALWAYS move pregame/draft/loading/
+        # awaiting_next_draft cleanly to "live" and sync OBS to Scene_Live (never gated
+        # on _comms_armed_for_game so replays & Game 2+ always switch OBS cleanly!).
+        if (
+            liveclient_active
+            and phase in ("pregame", "draft", "loading", "awaiting_next_draft")
+            and self._manual_phase_lock is None
+        ):
+            self._loading_state.live_client_ready = True
+            self._loading_state.delay_source = "live_detected"
+            self._loading_state.delay_remaining_s = 0.0
+            self._loading_state.active = False
+            if phase == "loading" and hasattr(sf, "on_live_game_detected"):
+                sf.on_live_game_detected()
+            else:
+                sf.set_phase("live")
+            phase = sf.state.phase
+            await self._sync_obs_scene_for_phase("live")
+        elif (
+            liveclient_active
+            and phase == "live"
+            and state.replay.status != "playing"
+            and self.obs_client is not None
+            and getattr(self.obs_client, "current_scene", None)
+            in (
+                self.config.obs.scene_pregame,
+                self.config.obs.scene_draft,
+                self.config.obs.scene_loading,
+            )
+        ):
+            await self._sync_obs_scene_for_phase("live")
 
         # A. PreGame / Draft / Loading / Live automatic phase & Discord comms sync
         if phase in ("pregame", "draft", "loading", "live"):
@@ -1445,10 +1579,7 @@ class BroadcastServerApp:
                         )
                     except Exception as exc:
                         logger.warning("Comms recorder arm failed: %s", exc)
-                if (
-                    (phase == "draft" or (self.mode == "live" and phase == "pregame" and frame.source_health.get("liveclient", False)))
-                    and self._manual_phase_lock is None
-                ):
+                if phase == "draft" and self._manual_phase_lock is None:
                     sf.set_phase("live")
                     await self._sync_obs_scene_for_phase("live")
 
@@ -3201,38 +3332,62 @@ class BroadcastServerApp:
                 result["peaks_found"] = len(peaks)
             result["comms"] = self.comms_recorder.status_dict()
 
-        elif action == "camera_control":
+        elif action in ("camera_control", "camera_mode", "camera_riot_directed"):
             if self.camera_director is None:
                 return {"ok": False, "error": "AutoCameraDirector unavailable"}
-            if "enabled" in payload and payload["enabled"] is not None:
-                en = bool(payload["enabled"])
-                self.config.features.auto_camera = en
-                self._state.config = self.config
-                self.camera_director.set_enabled(en)
-                if payload.get("persist"):
-                    try:
-                        from broadcast.config.match_config import save_match_config
-
-                        save_match_config(self.config, self.config_path)
-                        result["persisted"] = True
-                    except Exception as exc:
-                        result["persist_error"] = str(exc)
-            if "mode" in payload and payload["mode"] is not None:
-                mode_val = str(payload["mode"]).strip().lower()
-                if mode_val not in ("champion_lock", "free_centroid"):
+            if action == "camera_riot_directed":
+                if payload.get("enabled") is False or (
+                    payload.get("toggle")
+                    and (
+                        self._camera_riot_directed
+                        or getattr(self.camera_director, "mode", None) == "riot_directed"
+                    )
+                ):
+                    self._apply_camera_mode("free_centroid")
+                else:
+                    self._apply_camera_mode("riot_directed")
+            elif action == "camera_mode":
+                mode_val = str(payload.get("mode") or "").strip().lower()
+                if mode_val not in ("champion_lock", "free_centroid", "riot_directed"):
                     return {"ok": False, "error": f"Invalid camera mode: {mode_val}"}
-                self.camera_director.set_mode(mode_val)
-            if payload.get("focus_player"):
-                self.camera_director.force_focus(
-                    str(payload["focus_player"]),
-                    self._state.frame,
-                )
-            if payload.get("yield_now"):
-                self.camera_director.trigger_manual_yield(
-                    self._state.frame.t_game_s,
-                    duration_s=payload.get("yield_s"),
-                )
-            self._state.camera = self.camera_director.state(self._state.frame.t_game_s)
+                self._apply_camera_mode(mode_val)
+            else:
+                if "enabled" in payload and payload["enabled"] is not None:
+                    en = bool(payload["enabled"])
+                    self.config.features.auto_camera = en
+                    self._state.config = self.config
+                    if en and (
+                        self._camera_riot_directed
+                        or getattr(self.camera_director, "mode", None) == "riot_directed"
+                    ):
+                        self._camera_riot_directed = False
+                        self.camera_director.set_mode("free_centroid")
+                    self.camera_director.set_enabled(en)
+                    if payload.get("persist"):
+                        try:
+                            from broadcast.config.match_config import save_match_config
+
+                            save_match_config(self.config, self.config_path)
+                            result["persisted"] = True
+                        except Exception as exc:
+                            result["persist_error"] = str(exc)
+                if "mode" in payload and payload["mode"] is not None:
+                    mode_val = str(payload["mode"]).strip().lower()
+                    if mode_val not in ("champion_lock", "free_centroid", "riot_directed"):
+                        return {"ok": False, "error": f"Invalid camera mode: {mode_val}"}
+                    self._apply_camera_mode(mode_val)
+                if payload.get("focus_player"):
+                    self._camera_riot_directed = False
+                    self.camera_director.force_focus(
+                        str(payload["focus_player"]),
+                        self._state.frame,
+                    )
+                if payload.get("yield_now"):
+                    self.camera_director.trigger_manual_yield(
+                        self._state.frame.t_game_s,
+                        duration_s=payload.get("yield_s"),
+                    )
+            self._state.camera = self._snapshot_camera_state(self._state.frame.t_game_s)
             result["camera"] = self._state.camera.model_dump()
             result["features"] = self.config.features.model_dump()
 

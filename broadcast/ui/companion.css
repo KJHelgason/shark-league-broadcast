@@ -343,15 +343,38 @@ html, body {
   text-overflow: ellipsis;
 }
 
+.autocam-card.riot-directed {
+  border-color: rgba(245, 158, 11, 0.72);
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.18);
+}
+
 .autocam-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 .autocam-mode-group {
   display: inline-flex;
   gap: 4px;
+}
+
+.btn-amber-outline {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.72);
+  color: #fbbf24;
+  font-weight: 800;
+}
+.btn-amber-outline:hover {
+  background: rgba(245, 158, 11, 0.24);
+  border-color: #fbbf24;
+  color: #fef3c7;
+}
+.btn-amber-outline.is-active {
+  background: #f59e0b;
+  border-color: #fbbf24;
+  color: #0b0f19;
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.52);
 }
 
 .autocam-chips-grid {

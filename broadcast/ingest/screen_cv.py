@@ -13,11 +13,65 @@ without the prebuilt ``_cv_native.pyd`` accelerator.
 """
 from __future__ import annotations
 
+import ctypes
 import math
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+
+def is_league_window_unobstructed() -> Tuple[bool, str]:
+    """Win32 Alt-Tab / occlusion guard: verify League of Legends is visible & unobstructed.
+
+    Returns ``(True, reason)`` when:
+      - ``League of Legends`` is the foreground window, OR
+      - The user clicked an app on a secondary monitor whose rectangle does not
+        overlap the League client viewport (so dual-monitor casters keep live CV!).
+    Returns ``(False, reason)`` when the user Alt-Tabbed on the same monitor,
+    minimized League, or another window covers >5% of the League viewport.
+    """
+    if sys.platform != "win32":
+        return True, "non_windows"
+    try:
+        import ctypes.wintypes as wt
+
+        user32 = ctypes.windll.user32
+        fg_hwnd = user32.GetForegroundWindow()
+        fg_title = ""
+        if fg_hwnd:
+            buf = ctypes.create_unicode_buffer(256)
+            user32.GetWindowTextW(fg_hwnd, buf, 256)
+            fg_title = buf.value or ""
+            if "league of legends" in fg_title.lower():
+                return True, "league_foreground"
+
+        lol_hwnd = user32.FindWindowW(None, "League of Legends (TM) Client")
+        if not lol_hwnd:
+            return False, "league_window_missing"
+        if user32.IsIconic(lol_hwnd) or not user32.IsWindowVisible(lol_hwnd):
+            return False, "league_minimized"
+
+        lol_r = wt.RECT()
+        if not user32.GetWindowRect(lol_hwnd, ctypes.byref(lol_r)):
+            return False, "league_rect_unavailable"
+        lol_w = max(0, lol_r.right - lol_r.left)
+        lol_h = max(0, lol_r.bottom - lol_r.top)
+        lol_area = lol_w * lol_h
+        if lol_area < 640 * 360:
+            return False, "league_window_too_small"
+
+        if fg_hwnd and fg_hwnd != lol_hwnd:
+            fg_r = wt.RECT()
+            if user32.GetWindowRect(fg_hwnd, ctypes.byref(fg_r)):
+                ix = max(0, min(lol_r.right, fg_r.right) - max(lol_r.left, fg_r.left))
+                iy = max(0, min(lol_r.bottom, fg_r.bottom) - max(lol_r.top, fg_r.top))
+                if (ix * iy) > int(0.05 * lol_area):
+                    return False, f"window_not_focused:{fg_title[:40]}"
+        return True, "league_visible_unobstructed"
+    except Exception:
+        return True, "win32_guard_unavailable"
 
 try:
     from broadcast.ingest import _cv_native  # type: ignore[import-not-found]
@@ -328,12 +382,16 @@ class ScreenCVExtractor:
         minimap_positions_enabled: bool = True,
         capturer: Optional[ScreenCapturer] = None,
         cache_dir: Optional[Path] = None,
+        require_league_foreground: bool = True,
     ) -> None:
         self.profile = profile or SpectatorROIProfile()
         self.minimap_positions_enabled = bool(minimap_positions_enabled)
+        self._custom_capturer = capturer is not None
         self.capturer = capturer or ScreenCapturer()
         self.cache_dir = Path(cache_dir) if cache_dir is not None else _DEFAULT_CACHE_DIR
+        self.require_league_foreground = bool(require_league_foreground)
         self.native_available: bool = _cv_native is not None
+        self.last_skip_reason: Optional[str] = None
 
         self._blue_slots, self._red_slots = _build_slot_descriptors(self.profile)
         self._all_slots = self._blue_slots + self._red_slots
@@ -420,6 +478,22 @@ class ScreenCVExtractor:
     ) -> Dict[str, Any]:
         """Grab desktop frame (or lightweight partial ROIs) and run all enabled CV readers."""
         p = self.profile
+
+        # Alt-Tab / occlusion guard: never read Chrome/Discord/VSCode pixels if user tabbed out
+        if self.require_league_foreground and not self._custom_capturer and self.capturer.backend != "none":
+            ok_win, win_reason = is_league_window_unobstructed()
+            if not ok_win:
+                self._last_capture_ok = False
+                self.last_skip_reason = win_reason
+                return {
+                    "ok": False,
+                    "reason": win_reason,
+                    "players": {},
+                    "team_gold": None,
+                    "minimap_ok": False,
+                    "backend": "paused_alt_tab",
+                }
+        self.last_skip_reason = None
 
         # Ultra-fast zero-copy path: mss partial ROIs (12.5% of 1080p) -> Rust _cv_native
         if _cv_native is not None and self.capturer.backend == "mss":

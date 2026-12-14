@@ -59,6 +59,8 @@ class DetectorOutput:
     fight_duration_s: float
     engaged_champs: int
     multi_champ_hp_drop: int
+    engaged_blue: int = 0
+    engaged_red: int = 0
     features: Dict[str, Optional[float]] = field(default_factory=dict)
     events: List[FightEvent] = field(default_factory=list)
     fight_pull_trigger: Optional[str] = None
@@ -114,6 +116,8 @@ class TeamfightDetector:
         self._prev_ult_ready: Dict[int, bool] = {}
         self._prev_summ_ready: Dict[Tuple[int, int], bool] = {}
         self._cd_events: Deque[Tuple[float, float]] = collections.deque()  # (t, weight)
+        self._ult_burn_events: Deque[Tuple[float, int, str]] = collections.deque()  # (t, slot, team)
+        self._last_known_pos: Dict[int, Tuple[float, Tuple[float, float]]] = {}
         self._kill_times: Deque[float] = collections.deque()
 
         # Per-fight tallies
@@ -136,26 +140,39 @@ class TeamfightDetector:
     # ------------------------------------------------------------------
 
     def _proximity_metrics(
-        self, players: List[PlayerFrame]
-    ) -> Tuple[Optional[float], int, Set[int]]:
-        """Return (f_prox or None if MISSING, largest_cluster_count, slots_near_enemy).
+        self, t: float, players: List[PlayerFrame]
+    ) -> Tuple[Optional[float], int, int, int, Set[int]]:
+        """Return (f_prox or None if MISSING, largest_cluster_total, cluster_blue, cluster_red, slots_near_enemy).
 
         Uses connected spatial components (radius 0.12 normalized map units) so
         separate 1v1 top + 1v1 mid + 2v2 bot lanes are NEVER miscounted as one
-        8-champion teamfight.
+        8-champion teamfight. Recently dead champions (<= 6.0s) retain their last
+        known position for cluster counting so an early burst kill in a 4v4/5v5
+        does not falsely disqualify the fight.
         """
         alive_with_pos = [p for p in players if not p.is_dead and p.pos_norm is not None]
+        for p in alive_with_pos:
+            self._last_known_pos[p.slot] = (t, p.pos_norm)  # type: ignore[arg-type]
+
         if len(alive_with_pos) < 2:
-            return None, 0, set()
+            return None, 0, 0, 0, set()
+
+        # Include champions who died inside the last 6s at their last known position
+        positioned: List[Tuple[PlayerFrame, Tuple[float, float]]] = [
+            (p, p.pos_norm) for p in alive_with_pos if p.pos_norm is not None
+        ]
+        for p in players:
+            if p.is_dead and p.slot in self._last_known_pos:
+                last_t, last_pos = self._last_known_pos[p.slot]
+                if 0.0 <= (t - last_t) <= 6.0:
+                    positioned.append((p, last_pos))
 
         near_enemy: Set[int] = set()
-        adj: Dict[int, List[int]] = {p.slot: [] for p in alive_with_pos}
-        by_slot: Dict[int, PlayerFrame] = {p.slot: p for p in alive_with_pos}
+        adj: Dict[int, List[int]] = {p.slot: [] for p, _ in positioned}
+        by_slot: Dict[int, PlayerFrame] = {p.slot: p for p, _ in positioned}
 
-        for i, a in enumerate(alive_with_pos):
-            ax, ay = a.pos_norm  # type: ignore[misc]
-            for b in alive_with_pos[i + 1 :]:
-                bx, by = b.pos_norm  # type: ignore[misc]
+        for i, (a, (ax, ay)) in enumerate(positioned):
+            for b, (bx, by) in positioned[i + 1 :]:
                 d = math.hypot(ax - bx, ay - by)
                 if d <= 0.14 and a.team != b.team:
                     near_enemy.add(a.slot)
@@ -167,7 +184,9 @@ class TeamfightDetector:
         # Find largest connected component that contains BOTH blue and red champs
         visited: Set[int] = set()
         best_total = 0
-        for p in alive_with_pos:
+        best_blue = 0
+        best_red = 0
+        for p, _ in positioned:
             if p.slot in visited:
                 continue
             stack = [p.slot]
@@ -183,7 +202,11 @@ class TeamfightDetector:
             nb = sum(1 for s in comp if by_slot[s].team == "blue")
             nr = sum(1 for s in comp if by_slot[s].team == "red")
             if nb >= 1 and nr >= 1:
-                best_total = max(best_total, nb + nr)
+                tot = nb + nr
+                if (tot, min(nb, nr)) > (best_total, min(best_blue, best_red)):
+                    best_total = tot
+                    best_blue = nb
+                    best_red = nr
 
         if best_total == 0:
             score = 0.0
@@ -194,10 +217,10 @@ class TeamfightDetector:
         elif best_total <= 4:
             score = 0.35
         elif best_total <= 6:
-            score = 0.80
+            score = 0.60
         else:
             score = 1.00
-        return score, best_total, near_enemy
+        return score, best_total, best_blue, best_red, near_enemy
 
     def _hp_velocity(
         self,
@@ -205,8 +228,8 @@ class TeamfightDetector:
         players: List[PlayerFrame],
         near_enemy: Set[int],
         has_positions: bool,
-    ) -> Tuple[float, int, float]:
-        """Compute rolling 2.0s HP drop velocity, multi-champ drop count, and low-HP fraction."""
+    ) -> Tuple[float, int, float, Set[int], Set[int]]:
+        """Compute rolling 2.0s HP drop velocity, multi-champ drop count, low-HP fraction, and per-side drop slots."""
         curr_hp = {p.slot: (0.0 if p.is_dead else float(p.hp_pct)) for p in players}
         self._hp_hist.append((t, curr_hp))
         while self._hp_hist and (t - self._hp_hist[0][0]) > 2.2:
@@ -218,8 +241,8 @@ class TeamfightDetector:
         total_drop = 0.0
         multi_drop_count = 0
         low_hp_engaged = 0
-        blue_dropped = False
-        red_dropped = False
+        blue_drop_slots: Set[int] = set()
+        red_drop_slots: Set[int] = set()
 
         for p in players:
             prev = ref_hp.get(p.slot, curr_hp[p.slot])
@@ -236,21 +259,21 @@ class TeamfightDetector:
             if eff_drop >= 0.14:
                 multi_drop_count += 1
                 if p.team == "blue":
-                    blue_dropped = True
+                    blue_drop_slots.add(p.slot)
                 else:
-                    red_dropped = True
+                    red_drop_slots.add(p.slot)
 
             if not p.is_dead and now < 0.45:
                 if not has_positions or p.slot in near_enemy:
                     low_hp_engaged += 1
 
         # Extra uncontested PvE filter: if only one side takes small damage with 0 enemies near
-        if has_positions and not near_enemy and not (blue_dropped and red_dropped):
+        if has_positions and not near_enemy and not (blue_drop_slots and red_drop_slots):
             total_drop *= 0.25
 
         f_hp_vel = min(1.0, total_drop / 1.20)
         f_low_hp = min(1.0, low_hp_engaged / 4.0)
-        return f_hp_vel, multi_drop_count, f_low_hp
+        return f_hp_vel, multi_drop_count, f_low_hp, blue_drop_slots, red_drop_slots
 
     def _cd_burst(self, t: float, players: List[PlayerFrame]) -> Tuple[float, int]:
         """Track Ultimate & combat Summoner READY -> ON_CD transitions in rolling 4.0s."""
@@ -259,6 +282,7 @@ class TeamfightDetector:
             prev_u = self._prev_ult_ready.get(p.slot)
             if prev_u is True and not p.ult_ready and not p.is_dead:
                 self._cd_events.append((t, 1.0))
+                self._ult_burn_events.append((t, p.slot, p.team))
                 new_ults += 1
             self._prev_ult_ready[p.slot] = bool(p.ult_ready)
 
@@ -271,6 +295,8 @@ class TeamfightDetector:
 
         while self._cd_events and (t - self._cd_events[0][0]) > 4.0:
             self._cd_events.popleft()
+        while self._ult_burn_events and (t - self._ult_burn_events[0][0]) > 4.0:
+            self._ult_burn_events.popleft()
 
         burst = sum(w for _, w in self._cd_events)
         return min(1.0, burst / 3.0), new_ults
@@ -345,6 +371,8 @@ class TeamfightDetector:
                 self._reset_active_fight()
             self._hp_hist.clear()
             self._cd_events.clear()
+            self._ult_burn_events.clear()
+            self._last_known_pos.clear()
             self._kill_times.clear()
         self._last_t = t
 
@@ -392,9 +420,11 @@ class TeamfightDetector:
             self._kill_times.popleft()
 
         # Feature calculation
-        f_prox, engaged_champs, near_enemy = self._proximity_metrics(frame.players)
+        f_prox, engaged_champs, engaged_blue, engaged_red, near_enemy = self._proximity_metrics(
+            t, frame.players
+        )
         has_positions = f_prox is not None
-        f_hp_vel, multi_drop_count, f_low_hp = self._hp_velocity(
+        f_hp_vel, multi_drop_count, f_low_hp, blue_drop_slots, red_drop_slots = self._hp_velocity(
             t, frame.players, near_enemy, has_positions
         )
         f_cd_burst, _ = self._cd_burst(t, frame.players)
@@ -426,7 +456,30 @@ class TeamfightDetector:
             intensity = min(1.0, intensity + 0.06)
 
         kills_last_6s = sum(1 for tk in self._kill_times if (t - tk) <= 6.0)
-        # Anti-false-positive gate: avoid pure 1v1/2v2 lane poke without ult/kill
+        kills_in_window = len(self._kill_times)
+
+        # Strict true-teamfight qualification gate:
+        # - With minimap positions: require >= 7 engaged champs AND >= 3 per side (4v3, 4v4, 5v4, 5v5).
+        #   Strictly keeps 2v2 (4), 3v2 (5), and 3v3 (6) skirmishes in SKIRMISH_CANDIDATE.
+        # - Without positions (--no-cv fallback): require >= 3 kills in combat window OR >= 4 distinct
+        #   champions burning ults / taking heavy HP drops across BOTH teams (>= 2 per side).
+        ult_blue = {slot for _, slot, tm in self._ult_burn_events if tm == "blue"}
+        ult_red = {slot for _, slot, tm in self._ult_burn_events if tm == "red"}
+        active_blue = blue_drop_slots | ult_blue
+        active_red = red_drop_slots | ult_red
+
+        if has_positions:
+            teamfight_qualified = (
+                engaged_champs >= 7 and engaged_blue >= 3 and engaged_red >= 3
+            )
+        else:
+            teamfight_qualified = kills_in_window >= 3 or (
+                len(active_blue) >= 2
+                and len(active_red) >= 2
+                and (len(active_blue) + len(active_red)) >= 4
+            )
+
+        # Anti-false-positive gate: avoid pure 1v1 lane poke without ult/kill
         enough_participants = engaged_champs >= 4 or multi_drop_count >= 3 or (
             not has_positions and multi_drop_count >= 2
         )
@@ -443,8 +496,8 @@ class TeamfightDetector:
 
         # State transitions
         if self.state == "IDLE":
-            if kills_last_6s >= 2:
-                self._begin_fight(t, intensity, frame, emitted, reason="Multi-kill burst")
+            if teamfight_qualified and kills_last_6s >= 2:
+                self._begin_fight(t, intensity, frame, emitted, reason="Multi-kill teamfight burst")
             elif enter_signal:
                 self.state = "SKIRMISH_CANDIDATE"
                 self._candidate_since_s = t
@@ -452,17 +505,20 @@ class TeamfightDetector:
                 self._emit_solo_highlights(t, intensity, solo_candidates, name_to_team, emitted)
 
         elif self.state == "SKIRMISH_CANDIDATE":
-            if kills_last_6s >= 2:
-                self._begin_fight(t, intensity, frame, emitted, reason="Multi-kill escalation")
-            elif enter_signal:
+            if teamfight_qualified and kills_last_6s >= 2:
+                self._begin_fight(t, intensity, frame, emitted, reason="Multi-kill teamfight escalation")
+            elif teamfight_qualified and enter_signal:
                 if self._candidate_since_s is not None and (t - self._candidate_since_s) >= self.sustain_enter_s:
                     self._begin_fight(
                         self._candidate_since_s,
                         intensity,
                         frame,
                         emitted,
-                        reason=f"Sustained combat intensity ({intensity:.2f})",
+                        reason=f"Sustained teamfight ({engaged_blue}v{engaged_red}, intensity {intensity:.2f})",
                     )
+            elif enter_signal:
+                # Active 2v2 / 3v3 skirmish stays in SKIRMISH_CANDIDATE without firing TEAMFIGHT_ACTIVE
+                pass
             else:
                 self.state = "IDLE"
                 self._candidate_since_s = None
@@ -532,6 +588,8 @@ class TeamfightDetector:
             fight_duration_s=round(fight_dur, 2),
             engaged_champs=engaged_champs,
             multi_champ_hp_drop=multi_drop_count,
+            engaged_blue=engaged_blue,
+            engaged_red=engaged_red,
             features={
                 "f_hp_vel": round(f_hp_vel, 3),
                 "f_prox": None if f_prox is None else round(f_prox, 3),

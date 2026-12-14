@@ -691,7 +691,7 @@ class CameraDirectorState(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     enabled: bool = True
-    mode: Literal["champion_lock", "free_centroid", "manual_yield"] = "champion_lock"
+    mode: Literal["champion_lock", "free_centroid", "manual_yield", "riot_directed"] = "champion_lock"
     target_name: Optional[str] = None
     target_champ: Optional[str] = None
     target_role: Optional[str] = None
@@ -774,6 +774,8 @@ class CasterCommand(BaseModel):
         "set_features",
         "reset_features",
         "camera_control",
+        "camera_mode",
+        "camera_riot_directed",
         "load_team_preset",
         "set_pregame_spotlight",
     ]

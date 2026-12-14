@@ -100,6 +100,7 @@ let lastTimerPaused = false;
 let lastGameTimeS = 0;
 let lastFeatures = {};
 let lastCameraEnabled = true;
+let lastCameraMode = 'free_centroid';
 let div2Teams = [...FALLBACK_DIV2_TEAMS];
 let toastTimer = null;
 
@@ -394,15 +395,20 @@ function renderAutoCamera(camera, frame, cfg) {
   const cam = camera || {};
   const enabled = cam.enabled !== undefined ? Boolean(cam.enabled) : isFeatureEnabled(cfg, 'auto_camera');
   lastCameraEnabled = enabled;
+  lastCameraMode = cam.mode || 'free_centroid';
+  const isRiotDirected = cam.mode === 'riot_directed';
   const yieldRem = Number(cam.yield_remaining_s || 0);
-  const isYielded = enabled && (cam.mode === 'manual_yield' || yieldRem > 0.1);
+  const isYielded = enabled && !isRiotDirected && (cam.mode === 'manual_yield' || yieldRem > 0.1);
   const apiConn = Boolean(cam.replay_api_connected);
 
   // Status Pill
   const stPill = el('camStatusPill');
   const stTxt = el('camStatusTxt');
   if (stPill && stTxt) {
-    if (!enabled) {
+    if (isRiotDirected) {
+      stPill.className = 'st-pill warn';
+      stTxt.textContent = 'RIOT DIRECTED FALLBACK';
+    } else if (!enabled) {
       stPill.className = 'st-pill err';
       stTxt.textContent = 'DISABLED';
     } else if (isYielded) {
@@ -413,6 +419,9 @@ function renderAutoCamera(camera, frame, cfg) {
       stTxt.textContent = 'ACTIVE';
     }
   }
+
+  const cardEl = document.querySelector('.autocam-card');
+  if (cardEl) cardEl.classList.toggle('riot-directed', isRiotDirected);
 
   // Riot /replay/render Connection LED
   const apiPill = el('camApiPill');
@@ -428,31 +437,51 @@ function renderAutoCamera(camera, frame, cfg) {
   const focusRole = cam.target_role ? roleShort(cam.target_role) : '';
   const portEl = el('camFocusPort');
   if (portEl) {
-    const portSig = focusChamp || 'none';
+    const portSig = isRiotDirected ? 'riot_directed' : focusChamp || 'none';
     if (portEl.dataset.sig !== portSig) {
       portEl.dataset.sig = portSig;
-      portEl.innerHTML = focusChamp ? safeImgHtml(champIconUrl(focusChamp), focusChamp) : '🎥';
+      portEl.innerHTML = isRiotDirected
+        ? '⚠'
+        : focusChamp
+        ? safeImgHtml(champIconUrl(focusChamp), focusChamp)
+        : '🎥';
     }
   }
 
-  el('camDwellTxt').textContent = `${Number(cam.dwell_s || 0).toFixed(1)}s DWELL`;
-  el('camFocusTarget').textContent = focusName
+  el('camDwellTxt').textContent = isRiotDirected ? 'RIOT CLIENT' : `${Number(cam.dwell_s || 0).toFixed(1)}s DWELL`;
+  el('camFocusTarget').textContent = isRiotDirected
+    ? 'Riot Directed Camera Active'
+    : focusName
     ? `${focusName}${focusChamp ? ` (${focusChamp})` : ''}${focusRole ? ` · ${focusRole}` : ''}`
     : enabled
     ? 'Scanning Summoner’s Rift...'
     : 'Auto-Camera Paused (F7 to Resume)';
-  el('camFocusReason').textContent = cam.reason || (enabled ? 'Auto-Camera armed' : 'Auto-Camera disabled');
+  el('camFocusReason').textContent = isRiotDirected
+    ? cam.reason || 'Emergency fallback active — Riot client automatic camera is controlling the view'
+    : cam.reason || (enabled ? 'Auto-Camera armed' : 'Auto-Camera disabled');
 
   // Toggle & Mode buttons
   const togBtn = el('btnCamToggle');
   if (togBtn) {
-    togBtn.textContent = enabled ? '🎥 Auto-Camera: ON (F7)' : '🎥 Auto-Camera: OFF (F7)';
-    togBtn.className = `btn ${enabled ? 'btn-primary' : 'btn-danger'}`;
+    togBtn.textContent = isRiotDirected
+      ? '🎥 Resume Worlds Cam (F7)'
+      : enabled
+      ? '🎥 Auto-Camera: ON (F7)'
+      : '🎥 Auto-Camera: OFF (F7)';
+    togBtn.className = `btn ${enabled && !isRiotDirected ? 'btn-primary' : isRiotDirected ? 'btn-gold' : 'btn-danger'}`;
+  }
+
+  const riotBtn = el('btnCamRiotDirected');
+  if (riotBtn) {
+    riotBtn.classList.toggle('is-active', isRiotDirected);
+    riotBtn.textContent = isRiotDirected
+      ? '⚠ Riot Directed: ON'
+      : '⚠ Riot Directed (Emergency)';
   }
 
   const activeMode = cam.mode === 'free_centroid' ? 'free_centroid' : 'champion_lock';
   document.querySelectorAll('[data-cam-mode]').forEach((btn) => {
-    btn.classList.toggle('active-override', enabled && !isYielded && btn.dataset.camMode === activeMode);
+    btn.classList.toggle('active-override', enabled && !isYielded && !isRiotDirected && btn.dataset.camMode === activeMode);
   });
 
   // 10 Clickable Player Quick-Focus Chips (5 Blue + 5 Red)
@@ -825,12 +854,27 @@ function render(state) {
    EVENT LISTENERS & GLOBAL HOTKEYS
    ========================================================================== */
 function toggleAutoCamera() {
+  if (lastCameraMode === 'riot_directed') {
+    lastCameraMode = 'free_centroid';
+    lastCameraEnabled = true;
+    cmd('camera_mode', { mode: 'free_centroid' }, 'Worlds Auto-Camera Resumed');
+    return;
+  }
   const next = !lastCameraEnabled;
   lastCameraEnabled = next;
   cmd('camera_control', { enabled: next, persist: true }, `Auto-Camera → ${next ? 'ON' : 'OFF'}`);
 }
 
 el('btnCamToggle').addEventListener('click', toggleAutoCamera);
+el('btnCamRiotDirected').addEventListener('click', () => {
+  if (lastCameraMode === 'riot_directed') {
+    lastCameraMode = 'free_centroid';
+    cmd('camera_mode', { mode: 'free_centroid' }, 'Returned to Worlds Auto-Camera');
+  } else {
+    lastCameraMode = 'riot_directed';
+    cmd('camera_mode', { mode: 'riot_directed' }, '⚠ Emergency: Riot Directed Camera Active');
+  }
+});
 document.querySelectorAll('[data-cam-mode]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const mode = btn.dataset.camMode;

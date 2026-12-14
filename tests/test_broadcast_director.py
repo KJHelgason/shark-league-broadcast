@@ -301,6 +301,107 @@ def test_detector_missing_positions_renormalization_and_solo_highlight():
     assert highlights[0].featured_involved is True
 
 
+def test_detector_rejects_bloody_2v2_and_3v3_skirmishes_and_accepts_4v4():
+    """Bloody 2v2 and 3v3 skirmishes (with ults, flashes, and 2 kills) must stay SKIRMISH_CANDIDATE; 4v4 triggers TEAMFIGHT_ACTIVE."""
+    # --- 1. Bloody 2v2 Bot Lane Fight (4 champs: slots 3,4 vs 8,9) ---
+    det = TeamfightDetector(featured_player="Sigginn", use_fight_pull=False)
+    bot_2v2_pos = {
+        0: (0.12, 0.88), 1: (0.30, 0.65), 2: (0.45, 0.50),
+        3: (0.83, 0.16), 4: (0.84, 0.17),
+        5: (0.16, 0.86), 6: (0.68, 0.68), 7: (0.55, 0.54),
+        8: (0.85, 0.17), 9: (0.86, 0.18),
+    }
+    det.update(_make_frame(360.0, players=_make_players(pos_map=bot_2v2_pos)), [])
+    saw_skirmish_2v2 = False
+    for step in range(1, 22):
+        t = 360.0 + step * 0.1
+        drop = min(0.85, step * 0.06)
+        hp = {3: max(0.15, 1.0 - drop), 4: max(0.12, 1.0 - drop), 8: max(0.10, 1.0 - drop), 9: max(0.10, 1.0 - drop)}
+        ults = {3: (step < 3), 8: (step < 3)}
+        flashes = {4: (step < 4), 9: (step < 4)}
+        dead = {8} if step >= 10 else set()
+        if step >= 14:
+            dead = {8, 9}
+        evs: List[GameEvent] = []
+        if step == 10:
+            evs.append(GameEvent(t_game_s=t, event_id=201, event_name="ChampionKill",
+                                 payload={"KillerName": "Meoki#DK", "VictimName": "Liam Cole#DK", "Assisters": ["CatManiac#DK"]}))
+        if step == 14:
+            evs.append(GameEvent(t_game_s=t, event_id=202, event_name="ChampionKill",
+                                 payload={"KillerName": "Meoki#DK", "VictimName": "Albam31#DK", "Assisters": ["CatManiac#DK"]}))
+        out = det.update(
+            _make_frame(t, players=_make_players(hp_map=hp, pos_map=bot_2v2_pos, ult_ready_map=ults, flash_ready_map=flashes, dead_slots=dead)),
+            evs,
+        )
+        if out.fight_state == "SKIRMISH_CANDIDATE":
+            saw_skirmish_2v2 = True
+        assert out.fight_state != "TEAMFIGHT_ACTIVE", f"2v2 falsely triggered TEAMFIGHT_ACTIVE at step={step}"
+        assert all(ev.kind != "FIGHT_STARTED" for ev in out.events)
+        assert out.engaged_champs == 4 and out.engaged_blue == 2 and out.engaged_red == 2
+    assert saw_skirmish_2v2
+
+    # --- 2. Bloody 3v3 Skirmish (6 champs: slots 1,3,4 vs 6,8,9) ---
+    det.reset()
+    skirmish_3v3_pos = {
+        0: (0.12, 0.88), 2: (0.45, 0.55),
+        1: (0.72, 0.24), 3: (0.74, 0.23), 4: (0.75, 0.25),
+        5: (0.16, 0.86), 7: (0.56, 0.56),
+        6: (0.76, 0.26), 8: (0.77, 0.24), 9: (0.78, 0.25),
+    }
+    det.update(_make_frame(640.0, players=_make_players(pos_map=skirmish_3v3_pos)), [])
+    saw_skirmish_3v3 = False
+    for step in range(1, 22):
+        t = 640.0 + step * 0.1
+        drop = min(0.82, step * 0.06)
+        hp = {s: max(0.15, 1.0 - drop) for s in (1, 3, 4, 6, 8, 9)}
+        ults = {s: (step < 3) for s in (1, 4, 6, 9)}
+        flashes = {s: (step < 4) for s in (3, 8)}
+        dead = {6} if step >= 11 else set()
+        if step >= 15:
+            dead = {6, 9}
+        evs = []
+        if step == 11:
+            evs.append(GameEvent(t_game_s=t, event_id=301, event_name="ChampionKill",
+                                 payload={"KillerName": "Icelandic#DK", "VictimName": "Thorden#DK", "Assisters": ["Meoki#DK", "CatManiac#DK"]}))
+        if step == 15:
+            evs.append(GameEvent(t_game_s=t, event_id=302, event_name="ChampionKill",
+                                 payload={"KillerName": "Meoki#DK", "VictimName": "Albam31#DK", "Assisters": ["Icelandic#DK"]}))
+        out = det.update(
+            _make_frame(t, players=_make_players(hp_map=hp, pos_map=skirmish_3v3_pos, ult_ready_map=ults, flash_ready_map=flashes, dead_slots=dead)),
+            evs,
+        )
+        if out.fight_state == "SKIRMISH_CANDIDATE":
+            saw_skirmish_3v3 = True
+        assert out.fight_state != "TEAMFIGHT_ACTIVE", f"3v3 falsely triggered TEAMFIGHT_ACTIVE at step={step}"
+        assert all(ev.kind != "FIGHT_STARTED" for ev in out.events)
+        assert out.engaged_champs == 6 and out.engaged_blue == 3 and out.engaged_red == 3
+    assert saw_skirmish_3v3
+
+    # --- 3. True 4v4 Teamfight (8 champs: slots 1,2,3,4 vs 6,7,8,9) ---
+    det.reset()
+    tf_4v4_pos = {
+        0: (0.12, 0.88),
+        1: (0.64, 0.29), 2: (0.65, 0.30), 3: (0.66, 0.29), 4: (0.67, 0.30),
+        5: (0.15, 0.86),
+        6: (0.65, 0.32), 7: (0.66, 0.32), 8: (0.67, 0.31), 9: (0.68, 0.32),
+    }
+    det.update(_make_frame(980.0, players=_make_players(pos_map=tf_4v4_pos)), [])
+    started_4v4: List[FightEvent] = []
+    for step in range(1, 20):
+        t = 980.0 + step * 0.1
+        drop = min(0.70, step * 0.05)
+        hp = {s: max(0.20, 1.0 - drop) for s in (1, 2, 3, 4, 6, 7, 8, 9)}
+        ults = {s: (step < 3) for s in (1, 2, 6, 7)}
+        flashes = {s: (step < 5) for s in (3, 8)}
+        out = det.update(
+            _make_frame(t, players=_make_players(hp_map=hp, pos_map=tf_4v4_pos, ult_ready_map=ults, flash_ready_map=flashes)),
+            [],
+        )
+        started_4v4.extend(e for e in out.events if e.kind == "FIGHT_STARTED")
+    assert len(started_4v4) == 1
+    assert det.state == "TEAMFIGHT_ACTIVE"
+
+
 # ---------------------------------------------------------------------------
 # 2. FightImpactTracker Tests (exact vs estimated vs impact)
 # ---------------------------------------------------------------------------

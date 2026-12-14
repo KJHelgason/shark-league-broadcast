@@ -39,14 +39,59 @@ MAP_WORLD_SIZE = 14870.0
 DRAGON_PIT_NORM = (9866.0 / MAP_WORLD_SIZE, 4414.0 / MAP_WORLD_SIZE)
 BARON_PIT_NORM = (5007.0 / MAP_WORLD_SIZE, 10471.0 / MAP_WORLD_SIZE)
 
-# Temporal outlier / base suppression constants
+# Temporal outlier / base suppression / Worlds framing constants
 OUTLIER_JUMP_NORM = 0.22       # Ignore single-frame jumps > 0.22 map units (~3270u)
 OUTLIER_CONFIRM_TICKS = 4      # Require >= 4 consecutive ticks near new spot to accept teleport
 OUTLIER_CONFIRM_RADIUS = 0.06  # Confirmation cluster radius (~890u)
 POS_DROPOUT_HOLD_S = 3.5       # Hold last filtered position during brief CV None dropouts
 LANING_BASE_SUPPRESS_S = 900.0 # Suppress base/fountain focus before 15:00 unless in combat
-LANING_FRAME_RADIUS = 0.095    # Tight calm-laning framing radius (~1410u)
-LANING_MAX_HEIGHT_Y = 2350.0   # Cap calm-laning overhead height (unlock 2550..3250 for fights)
+LANING_FRAME_RADIUS = 0.145    # Worlds Top/Mid 1v1 framing radius (~2150u)
+BOT_2V2_FRAME_RADIUS = 0.155   # Worlds Bot 2v2 framing radius (~2300u, holds both ADCs + Supports)
+GANK_APPROACH_RADIUS = 0.13    # Pre-gank jungler/roamer approach precursor radius (~1930u)
+LANING_MAX_HEIGHT_Y = 2350.0   # Cap calm 1v1 overhead height
+BOT_2V2_MAX_HEIGHT_Y = 2450.0  # Cap calm Bot 2v2 overhead height (never zooms to orbit)
+HUD_CENTER_Z_FACTOR = 0.760    # 56-deg pitch + 224px bottom dock -> centers action at Y=468px
+SOUTH_SAFE_Z_FACTOR = 0.413    # South viewport margin so bottom support never clips behind HUD
+SEQ_ROLLOUT_DTS: Tuple[float, ...] = (
+    0.0, 0.06, 0.12, 0.20, 0.30, 0.42, 0.56, 0.72, 0.90, 1.12, 1.38, 1.75
+)
+
+
+def _caster_mouse_override_active() -> bool:
+    """Detect active caster mouse camera control while League is foreground (Windows).
+
+    Triggers ONLY on explicit camera-control gestures:
+      - Middle-mouse button drag (0x04), OR
+      - Left-click inside the bottom-right minimap (x >= 1630, y >= 790) or sidebars
+    Never false-triggers from passive cursor rest in the gameplay area.
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes.wintypes as wt
+
+        user32 = ctypes.windll.user32
+        fg = user32.GetForegroundWindow()
+        if not fg:
+            return False
+        buf = ctypes.create_unicode_buffer(128)
+        user32.GetWindowTextW(fg, buf, 128)
+        if "league of legends" not in (buf.value or "").lower():
+            return False
+        # Middle mouse drag anywhere in League
+        if user32.GetAsyncKeyState(0x04) & 0x8000:
+            return True
+        # Left click specifically inside minimap or spectator sidebars
+        if user32.GetAsyncKeyState(0x01) & 0x8000:
+            pt = wt.POINT()
+            if user32.GetCursorPos(ctypes.byref(pt)):
+                if pt.x >= 1630 and pt.y >= 790:
+                    return True
+                if (pt.x <= 95 or pt.x >= 1825) and 140 <= pt.y <= 680:
+                    return True
+    except Exception:
+        pass
+    return False
 
 
 def _dist(a: Tuple[float, float], b: Tuple[float, float]) -> float:
@@ -161,7 +206,7 @@ class AutoCameraDirector:
     ) -> None:
         self.replay_api = replay_api
         self.enabled = bool(enabled)
-        self.mode = mode if mode in ("champion_lock", "free_centroid") else "champion_lock"
+        self.mode = mode if mode in ("champion_lock", "free_centroid", "riot_directed") else "champion_lock"
         self.min_dwell_s = float(min_dwell_s)
         self.fight_min_dwell_s = float(fight_min_dwell_s)
         self.lull_rotate_s = float(lull_rotate_s)
@@ -181,11 +226,13 @@ class AutoCameraDirector:
         self._recent_kill_until_s: float = -1.0
         self._recent_kill_reason: str = ""
 
-        # Per-champion temporal position filter state:
+        # Per-champion temporal position filter & pre-gank approach velocity state:
         #   _filt_pos[sel] = (nx, ny, last_seen_t)
         #   _outlier_cand[sel] = (cand_nx, cand_ny, consecutive_ticks)
         self._filt_pos: Dict[str, Tuple[float, float, float]] = {}
         self._outlier_cand: Dict[str, Tuple[float, float, int]] = {}
+        self._prev_enemy_dist: Dict[str, float] = {}
+        self._ever_had_cv: bool = False
 
         self._current_target: Optional[str] = None
         self._current_champ: Optional[str] = None
@@ -213,6 +260,16 @@ class AutoCameraDirector:
         self._goal_fov: float = 46.0
         self._goal_in_fight: bool = False
         self._snap_pending: bool = False
+        self._goal_version: int = 0
+        self._sequence_supported: bool = bool(
+            self.replay_api is not None and hasattr(self.replay_api, "set_sequence")
+        )
+        self._seq_active: bool = False
+        self._seq_mode_inited: bool = False
+        self._seq_t0: Optional[float] = None
+        self._seq_last_wall: float = 0.0
+        self._seq_last_goal_ver: int = -1
+        self._seq_prev_goal: Optional[Tuple[float, float, float, float, bool]] = None
         self._glide_lock = threading.Lock()
         self._glide_stop = threading.Event()
         self._glide_thread: Optional[threading.Thread] = None
@@ -232,13 +289,198 @@ class AutoCameraDirector:
 
     def stop(self) -> None:
         self._glide_stop.set()
+        self._release_sequence()
+
+    def _release_sequence(self) -> None:
+        """Clear any active Riot /replay/sequence override so caster mouse is 100% free."""
+        if self._seq_active and self.replay_api is not None and hasattr(self.replay_api, "clear_sequence"):
+            try:
+                self.replay_api.clear_sequence()
+            except Exception:
+                pass
+        self._seq_active = False
+        self._seq_t0 = None
+        self._seq_prev_goal = None
+
+    def _build_sequence_rollout(
+        self,
+        t0: float,
+        speed: float,
+        cx: float,
+        cy: float,
+        cz: float,
+        cfov: float,
+        vx: float,
+        vy: float,
+        vz: float,
+        vfov: float,
+        gx: float,
+        gy: float,
+        gz: float,
+        gfov: float,
+        in_fight: bool,
+    ) -> Dict[str, Any]:
+        """Simulate the critically-damped 2nd-order spring forward 1.75s into native C++ keyframes."""
+        pan_st = 0.34 if in_fight else 0.52
+        pan_max = 2100.0 if in_fight else 1350.0
+        y_st = 0.48 if (gy - cy) > 0.0 else 0.90
+        y_max = 650.0 if (gy - cy) > 0.0 else 340.0
+
+        px, py, pz, pfov = cx, cy, cz, cfov
+        pvx, pvy, pvz, pvfov = vx, vy, vz, vfov
+        pos_kfs: List[Dict[str, Any]] = []
+        rot_kfs: List[Dict[str, Any]] = []
+        fov_kfs: List[Dict[str, Any]] = []
+        prev_dt = 0.0
+        spd_scale = max(0.25, min(4.0, float(speed)))
+
+        for dt_wall in SEQ_ROLLOUT_DTS:
+            step = dt_wall - prev_dt
+            if step > 1e-6:
+                n_sub = max(1, int(math.ceil(step / 0.02)))
+                h = step / n_sub
+                for _ in range(n_sub):
+                    px, pz, pvx, pvz = _smooth_damp_2d(px, pz, gx, gz, pvx, pvz, pan_st, pan_max, h)
+                    py, pvy = _smooth_damp(py, gy, pvy, y_st, y_max, h)
+                    pfov, pvfov = _smooth_damp(pfov, gfov, pvfov, 0.55, 16.0, h)
+            prev_dt = dt_wall
+            t_kf = round(t0 + dt_wall * spd_scale, 4)
+            pos_kfs.append({
+                "time": t_kf,
+                "value": {"x": round(px, 2), "y": round(py, 2), "z": round(pz, 2)},
+                "blend": "linear",
+            })
+            rot_kfs.append({
+                "time": t_kf,
+                "value": {"x": 0.0, "y": 56.0, "z": 0.0},
+                "blend": "linear",
+            })
+            fov_kfs.append({
+                "time": t_kf,
+                "value": round(pfov, 2),
+                "blend": "linear",
+            })
+        return {
+            "cameraPosition": pos_kfs,
+            "cameraRotation": rot_kfs,
+            "fieldOfView": fov_kfs,
+        }
+
+    def _step_sequence_mode(self, now_wall: float) -> bool:
+        """Drive Riot's native C++ GPU-interpolated ``/replay/sequence`` (144/240 FPS, zero GIL stutter).
+
+        Returns True when sequence mode handled this tick; False to fall back to 60 Hz ``/replay/render``.
+        """
+        if not self._sequence_supported or self.replay_api is None:
+            return False
+
+        # Instant foreground mouse yield while a sequence is active
+        if self._seq_active and _caster_mouse_override_active():
+            pb_y = self.replay_api.get_playback()
+            tg_y = float(pb_y.get("time", 0.0)) if isinstance(pb_y, dict) else (self._seq_t0 or 0.0)
+            self._release_sequence()
+            self.trigger_manual_yield(tg_y)
+            with self._glide_lock:
+                self._goal_x = None
+                self._goal_z = None
+            return True
+
+        with self._glide_lock:
+            gx, gy, gz, gfov = self._goal_x, self._goal_y, self._goal_z, self._goal_fov
+            in_fight = self._goal_in_fight
+            snap = self._snap_pending
+            goal_ver = self._goal_version
+            cx, cy, cz = self._smooth_cam_x, self._smooth_cam_y, self._smooth_cam_z
+            vx, vy, vz = self._vel_x, self._vel_y, self._vel_z
+            cfov, vfov = self._last_sent_fov, self._vel_fov
+
+        if gx is None or gz is None:
+            return True
+
+        dist_now = math.hypot(gx - cx, gz - cz) if (cx is not None and cz is not None) else 9999.0
+        is_cut = (cx is None or cz is None) or (snap and dist_now > 2400.0) or dist_now > 3400.0
+        goal_changed = goal_ver != self._seq_last_goal_ver
+        age_wall = now_wall - self._seq_last_wall
+
+        # Re-anchor immediately on cross-map cut; otherwise refresh rolling horizon at ~5 Hz (200ms)
+        if not is_cut and self._seq_active:
+            if age_wall < 0.20:
+                return True
+            if not goal_changed and age_wall < 0.85 and dist_now < 4.0 and abs(gy - cy) < 3.0:
+                return True
+
+        pb = self.replay_api.get_playback()
+        if not isinstance(pb, dict) or pb.get("paused") or pb.get("seeking"):
+            if self._seq_active:
+                self._release_sequence()
+            return False
+        speed = float(pb.get("speed") or 0.0)
+        if speed <= 0.01:
+            if self._seq_active:
+                self._release_sequence()
+            return False
+        tg = float(pb.get("time") or 0.0)
+
+        # Ensure fps mode once before first sequence
+        if not self._seq_mode_inited:
+            self.replay_api.set_render(cameraMode="fps", cameraAttached=False)
+            self._seq_mode_inited = True
+
+        if is_cut or self._seq_t0 is None or tg < self._seq_t0:
+            cx, cy, cz, cfov = gx, gy, gz, gfov
+            vx = vy = vz = vfov = 0.0
+        else:
+            # Advance along PREVIOUS goal over [seq_t0, tg] for mathematically C1-exact seam!
+            dt_game = max(0.0, min(1.2, tg - self._seq_t0))
+            dt_wall_adv = dt_game / max(0.25, speed)
+            if dt_wall_adv > 1e-4 and self._seq_prev_goal is not None:
+                pgx, pgy, pgz, pgfov, pfight = self._seq_prev_goal
+                p_pan_st = 0.34 if pfight else 0.52
+                p_pan_max = 2100.0 if pfight else 1350.0
+                p_y_st = 0.48 if (pgy - cy) > 0.0 else 0.90
+                p_y_max = 650.0 if (pgy - cy) > 0.0 else 340.0
+                n_sub = max(1, int(math.ceil(dt_wall_adv / 0.01)))
+                h = dt_wall_adv / n_sub
+                for _ in range(n_sub):
+                    cx, cz, vx, vz = _smooth_damp_2d(cx, cz, pgx, pgz, vx, vz, p_pan_st, p_pan_max, h)
+                    cy, vy = _smooth_damp(cy, pgy, vy, p_y_st, p_y_max, h)
+                    cfov, vfov = _smooth_damp(cfov, pgfov, vfov, 0.55, 16.0, h)
+
+        seq_payload = self._build_sequence_rollout(
+            tg, speed, cx, cy, cz, cfov, vx, vy, vz, vfov, gx, gy, gz, gfov, in_fight
+        )
+        res = self.replay_api.set_sequence(seq_payload)
+        if res is None:
+            # Endpoint unsupported on this client build -> fall back cleanly to 60 Hz /replay/render
+            self._sequence_supported = False
+            self._seq_active = False
+            return False
+
+        self._seq_active = True
+        self._seq_t0 = tg
+        self._seq_last_wall = now_wall
+        self._seq_last_goal_ver = goal_ver
+        self._seq_prev_goal = (gx, gy, gz, gfov, in_fight)
+        with self._glide_lock:
+            self._snap_pending = False
+            self._smooth_cam_x = cx
+            self._smooth_cam_y = cy
+            self._smooth_cam_z = cz
+            self._vel_x = vx
+            self._vel_y = vy
+            self._vel_z = vz
+            self._last_sent_fov = cfov
+            self._vel_fov = vfov
+            self._replay_connected = True
+        return True
 
     def _glide_loop(self) -> None:
-        """Dedicated 60 Hz critically-damped 2nd-order spring Worlds camera glide loop.
+        """Background Worlds camera motion thread.
 
-        Uses Windows 1ms multimedia timer resolution (``timeBeginPeriod(1)``) +
-        hybrid sleep/yield pacing so HTTP updates land at rock-steady 16.67ms
-        intervals matching 60 FPS stream output 1-to-1 with zero staircase judder.
+        Primary path: Rolling-horizon C++ ``/replay/sequence`` (interpolated by Riot's
+        render engine at native 144/240 FPS with zero Python GIL stutter and C1-exact seams).
+        Fallback path: 60 Hz critically-damped 2nd-order spring via ``/replay/render``
+        paced with Windows 1ms ``timeBeginPeriod(1)`` when paused or if sequences are unavailable.
         """
         winmm = None
         if sys.platform == "win32":
@@ -257,6 +499,15 @@ class AutoCameraDirector:
                 last_tick = now
                 try:
                     if self.enabled and self.mode == "free_centroid" and self.replay_api is not None:
+                        # Primary: native C++ /replay/sequence rolling horizon (zero GIL chop)
+                        if self._step_sequence_mode(now):
+                            # Still pace at 60 Hz so mouse overrides & cuts respond in <= 16ms
+                            target_next = now + period
+                            rem = target_next - time.perf_counter()
+                            if rem > 0.0025:
+                                self._glide_stop.wait(rem - 0.0015)
+                            continue
+
                         with self._glide_lock:
                             gx, gy, gz, gfov = self._goal_x, self._goal_y, self._goal_z, self._goal_fov
                             in_fight = self._goal_in_fight
@@ -276,7 +527,7 @@ class AutoCameraDirector:
                                 dist = math.hypot(gx - cx, gz - cz)
                                 dy = gy - cy
                                 df = gfov - cfov
-                                if dist > 3800.0:
+                                if dist > 3400.0:
                                     # Clean broadcast cut to another lane / objective
                                     cx, cy, cz, cfov = gx, gy, gz, gfov
                                     vx = vy = vz = vfov = 0.0
@@ -291,13 +542,13 @@ class AutoCameraDirector:
                                         and abs(df) < 0.05
                                     )
                                     if not at_rest:
-                                        pan_st = 0.34 if in_fight else 0.68
-                                        pan_max = 3000.0 if in_fight else 1700.0
+                                        pan_st = 0.34 if in_fight else 0.52
+                                        pan_max = 2100.0 if in_fight else 1350.0
                                         cx, cz, vx, vz = _smooth_damp_2d(
                                             cx, cz, gx, gz, vx, vz, pan_st, pan_max, dt
                                         )
                                         y_st = 0.48 if dy > 0.0 else 0.90
-                                        y_max = 700.0 if dy > 0.0 else 360.0
+                                        y_max = 650.0 if dy > 0.0 else 340.0
                                         cy, vy = _smooth_damp(cy, gy, vy, y_st, y_max, dt)
                                         cfov, vfov = _smooth_damp(cfov, gfov, vfov, 0.55, 16.0, dt)
                                         moved = True
@@ -322,6 +573,9 @@ class AutoCameraDirector:
                                         self._last_sent_fov = cfov
                                         self._vel_fov = vfov
                                         self._replay_connected = True
+                    else:
+                        if self._seq_active:
+                            self._release_sequence()
                 except Exception:
                     pass
 
@@ -333,6 +587,7 @@ class AutoCameraDirector:
                 while not self._glide_stop.is_set() and time.perf_counter() < target_next:
                     time.sleep(0)
         finally:
+            self._release_sequence()
             if winmm is not None:
                 try:
                     winmm.timeEndPeriod(1)
@@ -343,14 +598,58 @@ class AutoCameraDirector:
         self.enabled = bool(enabled)
         if not self.enabled:
             self._last_reason = "Auto-Camera disabled"
+            self._release_sequence()
 
     def set_mode(self, mode: str) -> None:
-        if mode in ("champion_lock", "free_centroid"):
+        if mode == "riot_directed":
+            self.activate_riot_directed()
+        elif mode in ("champion_lock", "free_centroid"):
+            was_riot = self.mode == "riot_directed"
             self.mode = mode
+            if mode != "free_centroid":
+                self._release_sequence()
+            if was_riot:
+                with self._glide_lock:
+                    self._smooth_cam_x = None
+                    self._smooth_cam_z = None
+                    self._seq_mode_inited = False
+                self._last_reason = f"Worlds Auto-Camera resumed ({mode})"
+
+    def activate_riot_directed(self, t_game_s: float = 0.0) -> CameraDirectorState:
+        """1-click emergency fallback: pause Worlds glide & hand control to Riot's client camera."""
+        self.mode = "riot_directed"
+        with self._glide_lock:
+            self._goal_x = None
+            self._goal_z = None
+            self._snap_pending = False
+            self._smooth_cam_x = None
+            self._smooth_cam_z = None
+        self._release_sequence()
+        if self.replay_api is not None:
+            try:
+                if hasattr(self.replay_api, "enable_riot_directed_camera"):
+                    res = self.replay_api.enable_riot_directed_camera()
+                elif hasattr(self.replay_api, "set_render"):
+                    res = self.replay_api.set_render(
+                        cameraMode="top",
+                        cameraAttached=False,
+                        selectionName="",
+                        fieldOfView=40.0,
+                    )
+                else:
+                    res = None
+                if res is not None:
+                    self._replay_connected = True
+                    self._last_sent_fov = 40.0
+            except Exception:
+                pass
+        self._last_reason = "Riot Directed Camera (Emergency fallback)"
+        return self.state(t_game_s)
 
     def trigger_manual_yield(self, t_game_s: float, duration_s: Optional[float] = None) -> None:
         self._yield_until_s = t_game_s + float(duration_s if duration_s is not None else self.manual_yield_s)
         self._last_reason = "Yielded to caster mouse"
+        self._release_sequence()
 
     def force_focus(self, player_name: str, frame: Optional[TelemetryFrame] = None) -> bool:
         """Manually focus a specific player/champion from Companion Deck."""
@@ -376,19 +675,25 @@ class AutoCameraDirector:
         self._current_team = _player_team(target) if target else None
         self._target_since_s = t_now
         self._last_reason = f"Manual focus: {sel}"
-        if self.mode == "free_centroid" and target is not None:
-            pos = self._get_filtered_pos(sel, target.pos_norm, t_now, alive=not target.is_dead, in_fight=True)
-            if pos is not None:
-                self._send_framed_group([pos], t_now, in_fight=False, teamfight_active=False, force=True)
-                return True
+        if self.mode == "free_centroid":
+            if target is not None:
+                pos = self._get_filtered_pos(sel, target.pos_norm, t_now, alive=not target.is_dead, in_fight=True)
+                if pos is not None:
+                    self._send_framed_group([pos], t_now, in_fight=False, teamfight_active=False, force=True)
+            return True
+        if self.mode == "riot_directed":
+            return True
         self._send_focus(sel, t_now, force=True)
         return True
 
     def reset(self) -> None:
+        self._release_sequence()
         self._prev_hp.clear()
         self._hp_history.clear()
         self._filt_pos.clear()
         self._outlier_cand.clear()
+        self._prev_enemy_dist.clear()
+        self._ever_had_cv = False
         self._last_deadly_snap_s = -999.0
         self._last_shown_at.clear()
         self._recent_kill_target = None
@@ -418,6 +723,9 @@ class AutoCameraDirector:
             self._goal_fov = 46.0
             self._goal_in_fight = False
             self._snap_pending = False
+            self._goal_version = 0
+            self._seq_mode_inited = False
+            self._seq_last_goal_ver = -1
         self._last_scores.clear()
         self._last_reason = "Auto-Camera armed"
 
@@ -591,15 +899,18 @@ class AutoCameraDirector:
         weights: Optional[Sequence[float]] = None,
         in_fight: bool = False,
         teamfight_active: bool = False,
+        is_bot_2v2: bool = False,
         force: bool = False,
     ) -> None:
-        """Frame 1+ champions with true Worlds overhead height & 60Hz critically-damped glide.
+        """Frame 1+ champions with Worlds HUD-compensated viewport centering & smooth glide.
 
-        Uses Riot's ``cameraMode="fps"`` with fixed overhead broadcast pitch (56 deg):
-          - Calm laning height is strictly capped at ``y <= 2350u`` (tight Worlds lane feel).
-          - Real skirmishes/deadly fights unlock ``2550..2950u``; 5v5 teamfights unlock ``2950..3250u``.
-          - Soft distance weights prevent centroid popping when a champion enters/leaves radius.
-          - Live runs feed the dedicated 60Hz critically-damped spring thread; unit-test stubs run synchronously.
+        Uses exact 56-deg pitch / 46-deg vFOV / 1080p overlay geometry:
+          - Bottom dock covers 224px (21%), top bar covers 80px (7.5%) -> unobstructed
+            visual center sits at Y=468px (``cam_z = cz - 0.760 * y``).
+          - South safe margin clamp (``cam_z <= min_z - 0.413 * y``) prevents bottom-side
+            supports from ever clipping behind the lower-third scoreboard.
+          - Calm 1v1 capped ``<= 2350u``, calm Bot 2v2 capped ``<= 2450u``, skirmishes
+            ``2550..2800u``, 5v5 teamfights ``2850..3050u``.
         """
         if self.replay_api is None or not pts_norm:
             return
@@ -611,48 +922,58 @@ class AutoCameraDirector:
             if w_sum > 1e-6:
                 cx = sum(x * w for x, w in zip(xs, ws)) / w_sum
                 cz = sum(z * w for z, w in zip(zs, ws)) / w_sum
-                # Weighted bounding span so edge-weighted champs slide zoom smoothly
                 eff_xs = [cx + (x - cx) * min(1.0, w) for x, w in zip(xs, ws)]
                 eff_zs = [cz + (z - cz) * min(1.0, w) for z, w in zip(zs, ws)]
-                span_x = (max(eff_xs) - min(eff_xs)) * 1.40 + 1150.0
-                span_z = (max(eff_zs) - min(eff_zs)) * 1.52 + 880.0
+                span_x = max(eff_xs) - min(eff_xs)
+                span_z = max(eff_zs) - min(eff_zs)
+                min_z = min(eff_zs)
             else:
                 cx, cz = xs[0], zs[0]
-                span_x, span_z = 1150.0, 880.0
+                span_x, span_z = 0.0, 0.0
+                min_z = zs[0]
         else:
             cx = 0.5 * (min(xs) + max(xs))
             cz = 0.5 * (min(zs) + max(zs))
-            span_x = (max(xs) - min(xs)) * 1.40 + 1150.0
-            span_z = (max(zs) - min(zs)) * 1.52 + 880.0
+            span_x = max(xs) - min(xs)
+            span_z = max(zs) - min(zs)
+            min_z = min(zs)
 
         desired_fov = 48.0 if teamfight_active else (47.0 if in_fight else 46.0)
-        fov_scale = math.tan(math.radians(desired_fov * 0.5)) / math.tan(math.radians(20.0))
-        req_y_x = span_x / (1.727 * fov_scale)
-        req_y_z = span_z / (1.000 * fov_scale)
+        # Safe viewport ground bounds calibrated to 56 deg pitch & 46 deg vFOV
+        fov_scale = math.tan(math.radians(desired_fov * 0.5)) / math.tan(math.radians(23.0))
+        req_y_x = (span_x + 700.0) / (1.365 * fov_scale)
+        req_y_z = (span_z + 500.0) / (0.860 * fov_scale)
         base_y = 2850.0 if teamfight_active else (2550.0 if in_fight else 2150.0)
-        max_y = 3050.0 if teamfight_active else (2800.0 if in_fight else LANING_MAX_HEIGHT_Y)
+        calm_cap = BOT_2V2_MAX_HEIGHT_Y if is_bot_2v2 else LANING_MAX_HEIGHT_Y
+        max_y = 3050.0 if teamfight_active else (2800.0 if in_fight else calm_cap)
         raw_y = max(base_y, min(max_y, max(req_y_x, req_y_z)))
 
         # Reset height hold on cross-map broadcast cuts so a cut from a wide teamfight
-        # to a calm 1v1 lane immediately lands at tight Worlds laning height
+        # to a calm 1v1/2v2 lane immediately lands at tight Worlds laning height
         if self._smooth_cam_x is not None and self._smooth_cam_z is not None:
-            est_cam_z = max(-800.0, cz - raw_y * 0.6745)
+            est_cam_z = max(-800.0, cz - raw_y * HUD_CENTER_Z_FACTOR)
             if math.hypot(cx - self._smooth_cam_x, est_cam_z - self._smooth_cam_z) > 2400.0:
                 self._zoom_hold_until_s = -1.0
 
-        # Zoom-out immediately for action, hold height 4s before gently easing back in
+        # Zoom-out immediately for action, hold height 4.5s through cleanup before gently easing in
         if raw_y >= self._goal_y + 100.0:
-            self._zoom_hold_until_s = t_game_s + 4.0
+            self._zoom_hold_until_s = t_game_s + 4.5
             target_y = raw_y
         elif raw_y < self._goal_y - 100.0 and t_game_s < self._zoom_hold_until_s:
             target_y = min(max_y, self._goal_y)
         else:
             target_y = raw_y
 
-        # Pitch-compensated camera Z: ground center sits 0.6745 * y north of camera at 56 deg pitch
-        cam_z = max(-800.0, cz - target_y * 0.6745)
+        # HUD-compensated camera Z: centers lane action at Y=468px (above 224px bottom dock)
+        # + southern foreshortening clamp so bottommost support never clips behind scoreboard
+        cam_z = cz - target_y * HUD_CENTER_Z_FACTOR
+        south_clamp = min_z - target_y * SOUTH_SAFE_Z_FACTOR
+        if south_clamp < cam_z:
+            # Blend smoothly toward southern clamp (keep northernmost champion inside top bar)
+            cam_z = max(south_clamp, cz - target_y * 0.90)
+        cam_z = max(-800.0, cam_z)
 
-        # Live path: hand off to the 60Hz critically-damped spring thread!
+        # Live path: hand off to the rolling-horizon C++ /replay/sequence (or 60Hz fallback) thread!
         if self._glide_thread is not None:
             with self._glide_lock:
                 self._goal_x = cx
@@ -660,6 +981,7 @@ class AutoCameraDirector:
                 self._goal_z = cam_z
                 self._goal_fov = desired_fov
                 self._goal_in_fight = bool(in_fight or teamfight_active)
+                self._goal_version += 1
                 if force:
                     self._snap_pending = True
             self._last_post_s = t_game_s
@@ -737,7 +1059,16 @@ class AutoCameraDirector:
                     self._recent_kill_until_s = t + 5.0
                     self._recent_kill_reason = f"Objective secure: {en.replace('Kill', '')}"
 
-        if not self.enabled or not players:
+        if not self.enabled or self.mode == "riot_directed" or not players:
+            return self.state(t)
+
+        # Alt-Tab / CV-paused guard: if ScreenCV was active and is now explicitly paused
+        # (user tabbed out to another window), hold camera steady instead of flying to Baron!
+        src_health = getattr(frame, "source_health", None) or {}
+        if any(p.pos_norm is not None for p in players):
+            self._ever_had_cv = True
+        if self._ever_had_cv and src_health.get("screen_cv") is False:
+            self._last_reason = "Paused (League not focused)"
             return self.state(t)
 
         # Check manual caster override
@@ -838,6 +1169,33 @@ class AutoCameraDirector:
                 mutual_deadly.setdefault(sel_a, pb)
                 mutual_deadly.setdefault(sel_b, pa)
 
+        # Precompute contested objective pit flags (BOTH teams near pit!)
+        drake_blue_near = any(_dist(ep, DRAGON_PIT_NORM) <= 0.16 for _, ep in blue_pos)
+        drake_red_near = any(_dist(ep, DRAGON_PIT_NORM) <= 0.16 for _, ep in red_pos)
+        drake_contested = drake_blue_near and drake_red_near
+        baron_blue_near = any(_dist(ep, BARON_PIT_NORM) <= 0.16 for _, ep in blue_pos)
+        baron_red_near = any(_dist(ep, BARON_PIT_NORM) <= 0.16 for _, ep in red_pos)
+        baron_contested = baron_blue_near and baron_red_near
+
+        # Precompute pre-gank jungler/roamer approach precursors (<= 0.13 & closing distance)
+        ganking_sels: set[str] = set()
+        for p in players:
+            if p.is_dead or p.role not in ("JUNGLE", "UTILITY"):
+                continue
+            sel = self._selection_key(p)
+            pos = filt_by_sel.get(sel)
+            if pos is None:
+                continue
+            p_team = _player_team(p)
+            enemies = red_pos if p_team == "blue" else blue_pos
+            if not enemies:
+                continue
+            min_d = min(_dist(pos, ep) for _, ep in enemies)
+            prev_d = self._prev_enemy_dist.get(sel, min_d)
+            self._prev_enemy_dist[sel] = min_d
+            if min_d <= GANK_APPROACH_RADIUS and (prev_d - min_d) >= 0.004:
+                ganking_sels.add(sel)
+
         scored: List[Tuple[float, PlayerFrame, str, bool]] = []
         scores_map: Dict[str, float] = {}
         fight_cluster_pts: List[Tuple[float, float]] = []
@@ -883,10 +1241,12 @@ class AutoCameraDirector:
                 if hp_now < 0.45:
                     score += (0.45 - hp_now) * 1.8
 
-            # 3. Cross-team proximity (filtered minimap CV)
+            # 3. Cross-team proximity & pre-gank approach precursor (filtered minimap CV)
             p_team = _player_team(p)
             enemies = red_pos if p_team == "blue" else blue_pos
+            nearest_enemy_d = 9.9
             if pos is not None and enemies:
+                nearest_enemy_d = min(_dist(pos, ep) for _, ep in enemies)
                 near_enemies = sum(1 for _, ep in enemies if _dist(pos, ep) <= 0.12)
                 close_enemies = sum(1 for _, ep in enemies if _dist(pos, ep) <= 0.07)
                 if near_enemies > 0:
@@ -897,17 +1257,23 @@ class AutoCameraDirector:
                             reason = f"Teamfight focus · {p.display_name} ({p.champion})"
                     elif near_enemies == 1 and not is_deadly:
                         reason = f"Skirmish / trade · {p.display_name} ({p.champion})"
+                elif sel in ganking_sels:
+                    # Worlds pre-gank cut: jungler/roaming support closing in <= 0.13 before engage!
+                    score += 1.35
+                    if not is_deadly:
+                        reason = f"Gank incoming · {p.display_name} ({p.champion})"
 
-                # 4. Objective pit presence when Dragon / Baron / Grubs / Herald is alive
+                # 4. Contested-only Objective Pit setup bonus (NEVER jump to an empty/1-team pit!)
                 obj = frame.objectives
-                if obj.next_drake_eta_s <= 15.0 and _dist(pos, DRAGON_PIT_NORM) <= 0.14:
+                in_pit_combat = (hp_drop >= 0.04 or b_drop >= 0.12) and nearest_enemy_d <= 0.18
+                if obj.next_drake_eta_s <= 25.0 and _dist(pos, DRAGON_PIT_NORM) <= 0.16 and (drake_contested or in_pit_combat):
                     score += 0.85
                     if not in_fight and not is_deadly:
-                        reason = f"Dragon pit · {p.display_name} ({p.champion})"
-                if obj.top_pit_eta_s <= 15.0 and _dist(pos, BARON_PIT_NORM) <= 0.14:
+                        reason = f"Dragon contest · {p.display_name} ({p.champion})"
+                if obj.top_pit_eta_s <= 25.0 and _dist(pos, BARON_PIT_NORM) <= 0.16 and (baron_contested or in_pit_combat):
                     score += 0.95
                     if not in_fight and not is_deadly:
-                        reason = f"{obj.top_pit_type.title()} pit · {p.display_name} ({p.champion})"
+                        reason = f"{obj.top_pit_type.title()} contest · {p.display_name} ({p.champion})"
 
             # 4b. Suppress base / fountain focus during laning (< 15:00) unless active combat there
             if (
@@ -920,7 +1286,7 @@ class AutoCameraDirector:
             ):
                 score = max(0.01, score - 1.5)
 
-            # 5. Subtle spotlight bias for featured team (Whisky) & carry roles during calm lulls
+            # 5. Subtle spotlight bias for featured team (Whisky) & lane rotation during calm lulls
             if not in_fight and not is_deadly:
                 if featured_side and p_team == featured_side:
                     score += 0.18
@@ -928,8 +1294,11 @@ class AutoCameraDirector:
                     score += 0.12
                 since_shown = t - self._last_shown_at.get(sel, -30.0)
                 score += min(0.55, max(0.0, since_shown / 35.0))
-                if p.role == "JUNGLE":
-                    score += 0.10
+                # Worlds observer rule: ignore routine jungle camp clearing; only boost jungler when near enemy!
+                if p.role == "JUNGLE" and nearest_enemy_d > 0.14:
+                    score = max(0.05, score - 0.35)
+                elif p.role != "JUNGLE" and hp_now < 0.70 and nearest_enemy_d <= 0.14:
+                    score += 0.20
 
             scores_map[p.display_name] = round(score, 2)
             scored.append((score, p, reason, is_deadly))
@@ -999,6 +1368,7 @@ class AutoCameraDirector:
 
         framed_pts: List[Tuple[float, float]] = []
         framed_weights: List[float] = []
+        is_bot_2v2_frame = False
 
         if anchor_deadly and anchor_pos is not None:
             framed_pts.append(anchor_pos)
@@ -1014,14 +1384,18 @@ class AutoCameraDirector:
                     framed_pts.append(pp)
                     framed_weights.append(max(0.25, min(1.0, (0.18 - d) / 0.06)))
         elif in_fight and anchor_player is best_player and fight_cluster_pts:
-            framed_pts = list(fight_cluster_pts)
+            # Frame center of mass of the combat cluster (ignore isolated fleeing outliers > 0.24)
+            if anchor_pos is not None:
+                framed_pts = [pt for pt in fight_cluster_pts if _dist(anchor_pos, pt) <= 0.24] or list(fight_cluster_pts)
+            else:
+                framed_pts = list(fight_cluster_pts)
             framed_weights = [1.0] * len(framed_pts)
         elif anchor_pos is not None:
             framed_pts.append(anchor_pos)
             framed_weights.append(1.0)
             if in_fight:
-                # Active skirmish: include nearby combatants within 0.15
-                r_max = 0.15
+                # Active skirmish: include nearby combatants within 0.16
+                r_max = 0.16
                 for pl in players:
                     if pl is anchor_player or pl.is_dead:
                         continue
@@ -1031,32 +1405,57 @@ class AutoCameraDirector:
                     d = _dist(anchor_pos, pp)
                     if d <= r_max:
                         framed_pts.append(pp)
-                        framed_weights.append(max(0.15, min(1.0, (r_max - d) / (0.35 * r_max))))
+                        framed_weights.append(max(0.20, min(1.0, (r_max - d) / (0.35 * r_max))))
             else:
-                # Calm laning: tight <= 0.095 radius, ONLY opposing laner or bot/sup duo
-                # (NEVER pull in a passing non-combat jungler farming camps!)
-                r_max = LANING_FRAME_RADIUS
+                # Authentic Worlds Laning Framing:
+                #   - Bot 2v2: include ALL living bot laners (both ADCs + both Supports within 0.155)
+                #   - Top/Mid 1v1: include opposing laner up to 0.145
+                #   - Exclude routine farming JUNGLE unless actively ganking (<= 0.13 & closing/combat)
+                is_bot_anchor = anchor_player.role in ("BOTTOM", "UTILITY")
+                r_max = BOT_2V2_FRAME_RADIUS if is_bot_anchor else LANING_FRAME_RADIUS
                 for pl in players:
                     if pl is anchor_player or pl.is_dead:
+                        continue
+                    pl_sel = self._selection_key(pl)
+                    pp = filt_by_sel.get(pl_sel)
+                    if pp is None:
+                        continue
+                    d = _dist(anchor_pos, pp)
+                    if d > r_max:
                         continue
                     pl_team = _player_team(pl)
-                    is_opp_laner = pl_team != anchor_team and (
-                        pl.role != "JUNGLE" or anchor_player.role == "JUNGLE"
-                    )
-                    is_bot_duo = (
-                        pl_team == anchor_team
-                        and anchor_player.role in ("BOTTOM", "UTILITY")
-                        and pl.role in ("BOTTOM", "UTILITY")
-                    )
-                    if not (is_opp_laner or is_bot_duo):
-                        continue
-                    pp = filt_by_sel.get(self._selection_key(pl))
-                    if pp is None:
-                        continue
-                    d = _dist(anchor_pos, pp)
-                    if d <= r_max:
+                    if is_bot_anchor:
+                        # Include ALL bot-lane participants (both ADCs + both Supports!)
+                        is_bot_participant = pl.role in ("BOTTOM", "UTILITY")
+                        is_ganking_jgl = (
+                            pl.role == "JUNGLE"
+                            and (pl_sel in ganking_sels or d <= 0.10 or tick_drops.get(pl_sel, 0.0) >= 0.04)
+                        )
+                        if not (is_bot_participant or is_ganking_jgl):
+                            continue
+                        is_bot_2v2_frame = True
+                        # Full weight (1.0) for all 4 bot laners inside 0.135 so none gets cropped!
+                        w = 1.0 if (is_bot_participant and d <= 0.135) else max(0.35, min(1.0, (r_max - d) / 0.035))
                         framed_pts.append(pp)
-                        framed_weights.append(max(0.15, min(1.0, (r_max - d) / (0.35 * r_max))))
+                        framed_weights.append(w)
+                    else:
+                        is_opp_laner = pl_team != anchor_team and (
+                            pl.role != "JUNGLE" or anchor_player.role == "JUNGLE"
+                        )
+                        is_ganking_jgl = (
+                            pl.role == "JUNGLE"
+                            and (pl_sel in ganking_sels or d <= 0.10 or tick_drops.get(pl_sel, 0.0) >= 0.04)
+                        )
+                        is_roaming_ally = (
+                            pl_team == anchor_team
+                            and pl.role != "JUNGLE"
+                            and d <= 0.11
+                        )
+                        if not (is_opp_laner or is_ganking_jgl or is_roaming_ally):
+                            continue
+                        w = 1.0 if d <= 0.12 else max(0.25, min(1.0, (r_max - d) / 0.035))
+                        framed_pts.append(pp)
+                        framed_weights.append(w)
 
         if should_switch:
             self._current_target = best_sel
@@ -1074,6 +1473,7 @@ class AutoCameraDirector:
                         weights=framed_weights,
                         in_fight=fight_framing,
                         teamfight_active=teamfight_active,
+                        is_bot_2v2=is_bot_2v2_frame,
                         force=instant_snap,
                     )
                 # IMPORTANT: Never fall back to _send_focus(camera_mode="top") in free_centroid!
@@ -1093,6 +1493,7 @@ class AutoCameraDirector:
                         weights=framed_weights,
                         in_fight=fight_framing,
                         teamfight_active=teamfight_active,
+                        is_bot_2v2=is_bot_2v2_frame,
                         force=False,
                     )
             elif (
@@ -1112,7 +1513,11 @@ class AutoCameraDirector:
 
     def state(self, t_game_s: float = 0.0) -> CameraDirectorState:
         yield_rem = max(0.0, self._yield_until_s - float(t_game_s))
-        effective_mode = "manual_yield" if yield_rem > 0.0 else self.mode
+        effective_mode = (
+            "riot_directed"
+            if self.mode == "riot_directed"
+            else ("manual_yield" if yield_rem > 0.0 else self.mode)
+        )
         dwell = max(0.0, float(t_game_s) - self._target_since_s) if self._target_since_s >= 0 else 0.0
         return CameraDirectorState(
             enabled=self.enabled,

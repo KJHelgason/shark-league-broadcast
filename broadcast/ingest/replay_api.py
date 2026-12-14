@@ -204,3 +204,22 @@ class ReplayAPIClient:
     def clear_sequence(self) -> Optional[Dict[str, Any]]:
         """Remove any active /replay/sequence override."""
         return self._request("POST", "/replay/sequence", json_body={})
+
+    def enable_riot_directed_camera(self, field_of_view: float = 40.0) -> Optional[Dict[str, Any]]:
+        """Hand camera control cleanly back to Riot's native Spectator / Directed Camera.
+
+        Verified against live ``/swagger/v3/openapi.json`` (``HudCameraMode`` enum is
+        ``["top", "fps", "tps", "focus", "path"]``; never send ``"focus"`` without a
+        valid target as the client may drop the socket). Clears any ``/replay/sequence``
+        and restores standard unattached overhead ``cameraMode="top"`` at default FOV.
+        """
+        try:
+            self.clear_sequence()
+        except Exception:
+            pass
+        return self.set_render(
+            cameraMode="top",
+            cameraAttached=False,
+            selectionName="",
+            fieldOfView=float(field_of_view),
+        )
