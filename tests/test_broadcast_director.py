@@ -10,6 +10,7 @@ from typing import List, Optional, Tuple
 
 import pytest
 
+from broadcast.director.auto_camera import AutoCameraDirector
 from broadcast.director.damage_tracker import FightImpactTracker
 from broadcast.director.engine import BroadcastDirectorEngine
 from broadcast.director.scheduler import (
@@ -33,6 +34,7 @@ from broadcast.obs.replay_controller import InstantReplayController
 from broadcast.schema import (
     BroadcastState,
     CasterCommand,
+    DirectorMetrics,
     FeatureToggles,
     FightPlayerRow,
     FightSummary,
@@ -764,3 +766,128 @@ def test_show_flow_fearless_dedupe_histories_turning_points_and_series_over():
     nxt = sf.start_next_draft()
     kaisa_hits_next = [c for c in nxt["fearless_burned"] if c.lower().replace("'", "") == "kaisa"]
     assert len(kaisa_hits_next) == 1
+
+
+# ---------------------------------------------------------------------------
+# 6. AutoCameraDirector: Measured Worlds Zoom & Instant Deadly-Fight Snap
+# ---------------------------------------------------------------------------
+
+
+class _FakeReplayAPI:
+    def __init__(self) -> None:
+        self.focus_calls: List[dict] = []
+        self.pos_calls: List[dict] = []
+        self.zoom_calls: List[float] = []
+
+    def get_camera_state(self):
+        return None
+
+    def focus_champion(self, selection_name: str, **kwargs):
+        rec = {"selection_name": selection_name, **kwargs}
+        self.focus_calls.append(rec)
+        return rec
+
+    def set_camera_position(self, x: float, z: float, *, y: float = 2050.0, field_of_view: float = 44.0):
+        rec = {"x": x, "z": z, "y": y, "field_of_view": field_of_view}
+        self.pos_calls.append(rec)
+        return rec
+
+    def set_camera_zoom(self, fov: float):
+        self.zoom_calls.append(fov)
+        return {"fieldOfView": fov}
+
+
+def test_auto_camera_worlds_zoom_and_instant_deadly_fight_snap():
+    cfg = MatchConfig()
+
+    # 1) champion_lock: Worlds wider baseline FOV (46) -> Skirmish (53) -> 5v5 (58),
+    #    plus instant deadly-fight snap bypassing dwell & post-interval!
+    api = _FakeReplayAPI()
+    cam = AutoCameraDirector(replay_api=api, enabled=True, mode="champion_lock", min_dwell_s=6.0)
+
+    # Seed calm top lane at t=100.0 (top laners close, bot laners far apart -> focuses top at 46 deg)
+    calm_pos = {
+        0: (0.14, 0.86), 5: (0.18, 0.87),
+        1: (0.30, 0.65), 6: (0.70, 0.35),
+        2: (0.45, 0.45), 7: (0.58, 0.58),
+        3: (0.72, 0.12), 4: (0.70, 0.14),
+        8: (0.92, 0.28), 9: (0.90, 0.30),
+    }
+    f0 = _make_frame(100.0, players=_make_players(hp_map={i: 1.0 for i in range(10)}, pos_map=calm_pos))
+    st0 = cam.update(f0, [], DirectorMetrics(fight_state="IDLE", combat_intensity=0.05), cfg)
+    assert st0.target_name in ("Baunadós", "Basuban")
+    assert api.focus_calls[-1]["field_of_view"] == 46.0
+
+    # At t=100.4 (dwell = 0.4s << min_dwell_s=6.0s AND < min_post_interval_s=1.0s!):
+    # Bot lane (Meoki vs Liam Cole) suddenly bursts to deadly low HP across the map!
+    bot_duel_pos = dict(calm_pos)
+    bot_duel_pos.update({3: (0.82, 0.18), 8: (0.85, 0.21)})
+    f1 = _make_frame(
+        100.4,
+        players=_make_players(
+            hp_map={3: 0.28, 8: 0.32},
+            pos_map=bot_duel_pos,
+        ),
+    )
+    st1 = cam.update(f1, [], DirectorMetrics(fight_state="IDLE", combat_intensity=0.25), cfg)
+    assert st1.target_name in ("Meoki", "Liam Cole")
+    assert "Deadly fight" in st1.reason
+    assert api.focus_calls[-1]["selection_name"] in ("Meoki", "Liam Cole")
+    assert api.focus_calls[-1]["field_of_view"] == 53.0
+
+    # Escalating to TEAMFIGHT_ACTIVE widens zoom cleanly to Worlds 5v5 58 deg
+    f2 = _make_frame(102.0, players=_make_players(hp_map={3: 0.25, 8: 0.28}, pos_map=bot_duel_pos))
+    cam.update(f2, [], DirectorMetrics(fight_state="TEAMFIGHT_ACTIVE", combat_intensity=0.85), cfg)
+    assert api.zoom_calls[-1] == 58.0
+
+    # 2) free_centroid: bounding-box framing for 2 laners & instant snap to deadly duel midpoint
+    api2 = _FakeReplayAPI()
+    cam2 = AutoCameraDirector(replay_api=api2, enabled=True, mode="free_centroid", min_dwell_s=6.0)
+
+    # Start calmly watching top lane (0 and 5)
+    top_pos = {0: (0.14, 0.85), 5: (0.20, 0.88), 3: (0.82, 0.16), 8: (0.87, 0.20)}
+    cam2.update(
+        _make_frame(200.0, players=_make_players(hp_map={0: 0.80, 5: 0.85}, pos_map=top_pos)),
+        [],
+        DirectorMetrics(fight_state="IDLE", combat_intensity=0.05),
+        cfg,
+    )
+    assert len(api2.pos_calls) >= 1
+    assert api2.pos_calls[-1]["y"] >= 2050.0
+    assert api2.pos_calls[-1]["field_of_view"] == 44.0
+
+    # 0.5s later: bot lane (3 & 8) both suddenly drop from 100% -> 30% & 34%!
+    st_snap = cam2.update(
+        _make_frame(200.5, players=_make_players(hp_map={0: 0.80, 5: 0.85, 3: 0.30, 8: 0.34}, pos_map=top_pos)),
+        [],
+        DirectorMetrics(fight_state="IDLE", combat_intensity=0.20),
+        cfg,
+    )
+    assert "Deadly fight" in st_snap.reason
+    snap_call = api2.pos_calls[-1]
+    # Snapped directly to bot lane midpoint (~0.845 * 14870, ~0.18 * 14870) with skirmish height >= 2550!
+    assert snap_call["x"] == pytest.approx(0.845 * 14870.0, abs=800.0)
+    assert snap_call["z"] == pytest.approx(0.18 * 14870.0, abs=800.0)
+    assert snap_call["y"] >= 2550.0
+    assert snap_call["field_of_view"] == 46.0
+
+    # 3) Passive low HP (already at 25% for >3s, no burst drop) must NOT trigger a deadly snap!
+    api3 = _FakeReplayAPI()
+    cam3 = AutoCameraDirector(replay_api=api3, enabled=True, mode="champion_lock", min_dwell_s=6.0)
+    # Seed Top (0) already sitting at 25% HP while camera locks Mid (2)
+    cam3.update(
+        _make_frame(300.0, players=_make_players(hp_map={0: 0.25}, pos_map={2: (0.49, 0.50), 7: (0.51, 0.51)})),
+        [],
+        DirectorMetrics(fight_state="IDLE", combat_intensity=0.05),
+        cfg,
+    )
+    first_target = cam3.state(300.0).target_name
+    st_steady = cam3.update(
+        _make_frame(300.5, players=_make_players(hp_map={0: 0.25}, pos_map={2: (0.49, 0.50), 7: (0.51, 0.51)})),
+        [],
+        DirectorMetrics(fight_state="IDLE", combat_intensity=0.05),
+        cfg,
+    )
+    assert "Deadly" not in st_steady.reason
+    assert st_steady.target_name == first_target
+

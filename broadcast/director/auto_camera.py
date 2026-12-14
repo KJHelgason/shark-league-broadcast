@@ -54,6 +54,8 @@ class AutoCameraDirector:
         lull_rotate_s: float = 14.0,
         manual_yield_s: float = 10.0,
         min_post_interval_s: float = 1.0,
+        deadly_window_s: float = 2.5,
+        deadly_snap_cooldown_s: float = 1.8,
     ) -> None:
         self.replay_api = replay_api
         self.enabled = bool(enabled)
@@ -63,8 +65,12 @@ class AutoCameraDirector:
         self.lull_rotate_s = float(lull_rotate_s)
         self.manual_yield_s = float(manual_yield_s)
         self.min_post_interval_s = float(min_post_interval_s)
+        self.deadly_window_s = float(deadly_window_s)
+        self.deadly_snap_cooldown_s = float(deadly_snap_cooldown_s)
 
         self._prev_hp: Dict[str, float] = {}
+        self._hp_history: Dict[str, List[Tuple[float, float]]] = {}
+        self._last_deadly_snap_s: float = -999.0
         self._last_shown_at: Dict[str, float] = {}
         self._recent_kill_target: Optional[str] = None
         self._recent_kill_until_s: float = -1.0
@@ -129,6 +135,8 @@ class AutoCameraDirector:
 
     def reset(self) -> None:
         self._prev_hp.clear()
+        self._hp_history.clear()
+        self._last_deadly_snap_s = -999.0
         self._last_shown_at.clear()
         self._recent_kill_target = None
         self._recent_kill_until_s = -1.0
@@ -210,6 +218,7 @@ class AutoCameraDirector:
         *,
         in_fight: bool = False,
         teamfight_active: bool = False,
+        force: bool = False,
     ) -> None:
         """Frame a group of 2+ champions (laners or fight cluster) using measured Worlds zoom geometry.
 
@@ -218,10 +227,13 @@ class AutoCameraDirector:
           - Worlds laning baseline: y=2050, FOV=44 -> ~3,750u wide (1.32x)
           - Worlds skirmish/setup:  y=2550, FOV=46 -> ~4,800u wide (1.68x)
           - Worlds 5v5 / pit fight: y=2950, FOV=48 -> ~5,650u wide (1.98x)
-        Computes the bounding box of active champions + 35% margin and exponentially
-        smooths (x, y, z) so camera glides like a broadcast observer.
+        Computes the bounding box of active champions + 42% margin and exponentially
+        smooths (x, y, z) so camera glides like a broadcast observer. When ``force=True``
+        (e.g. instant deadly-fight snap), bypasses post-rate limiting and snaps immediately.
         """
-        if self.replay_api is None or not pts_norm or (t_game_s - self._last_post_s) < self.min_post_interval_s:
+        if self.replay_api is None or not pts_norm:
+            return
+        if not force and (t_game_s - self._last_post_s) < self.min_post_interval_s:
             return
         xs = [max(0.03, min(0.97, float(pt[0]))) * MAP_WORLD_SIZE for pt in pts_norm]
         zs = [max(0.03, min(0.97, float(pt[1]))) * MAP_WORLD_SIZE for pt in pts_norm]
@@ -238,9 +250,9 @@ class AutoCameraDirector:
         base_y = 2950.0 if teamfight_active else (2550.0 if in_fight else 2050.0)
         target_y = max(base_y, min(3350.0, max(req_y_x, req_y_z)))
 
-        # Exponential smoothing to avoid jarring snaps
+        # Exponential smoothing to avoid jarring snaps (instant jump on force or cross-map >3500u)
         alpha = 0.35
-        if self._smooth_cam_x is None or self._smooth_cam_z is None:
+        if force or self._smooth_cam_x is None or self._smooth_cam_z is None:
             self._smooth_cam_x, self._smooth_cam_z, self._smooth_cam_y = cx, cz, target_y
         else:
             # Snap cleanly if jumping across the map (>3500u), otherwise glide smoothly
@@ -316,21 +328,86 @@ class AutoCameraDirector:
         blue_pos = [(p, tuple(p.pos_norm)) for p in players if _player_team(p) == "blue" and not p.is_dead and p.pos_norm]
         red_pos = [(p, tuple(p.pos_norm)) for p in players if _player_team(p) == "red" and not p.is_dead and p.pos_norm]
 
-        scored: List[Tuple[float, PlayerFrame, str]] = []
+        # Pass 1: rolling 2.5s HP burst detection for instant deadly-fight snapping
+        burst_drops: Dict[str, float] = {}
+        tick_drops: Dict[str, float] = {}
+        single_deadly: set[str] = set()
+        bursting_champs: List[Tuple[str, PlayerFrame, float]] = []
+
+        for p in players:
+            sel = self._selection_key(p)
+            if p.is_dead:
+                self._prev_hp[sel] = 0.0
+                self._hp_history[sel] = []
+                continue
+
+            hp_now = float(p.hp_pct)
+            hp_prev = self._prev_hp.get(sel, hp_now)
+            tick_drops[sel] = max(0.0, hp_prev - hp_now)
+            self._prev_hp[sel] = hp_now
+
+            hist = self._hp_history.get(sel, [])
+            if hist and t < hist[-1][0]:
+                hist = []
+            cutoff = t - self.deadly_window_s
+            hist = [(ts, hv) for ts, hv in hist if ts >= cutoff]
+            hist.append((t, hp_now))
+            self._hp_history[sel] = hist
+
+            peak_hp = max(hv for _, hv in hist)
+            b_drop = max(0.0, peak_hp - hp_now)
+            burst_drops[sel] = b_drop
+
+            p_team = _player_team(p)
+            enemies = red_pos if p_team == "blue" else blue_pos
+            if p.pos_norm and enemies:
+                pos = (float(p.pos_norm[0]), float(p.pos_norm[1]))
+                has_enemy_near = any(_dist(pos, ep) <= 0.18 for _, ep in enemies)
+            else:
+                has_enemy_near = True
+
+            # Sudden low-HP danger: rapid drop into lethal range or massive burst chunk
+            if has_enemy_near:
+                if (b_drop >= 0.25 and hp_now <= 0.38) or (b_drop >= 0.38 and hp_now <= 0.55):
+                    single_deadly.add(sel)
+            elif b_drop >= 0.35 and hp_now <= 0.25:
+                # Even without a nearby minimap match (e.g. global ult / fog / missed icon)
+                single_deadly.add(sel)
+
+            if (b_drop >= 0.16 and hp_now <= 0.50) or (b_drop >= 0.25 and hp_now <= 0.62):
+                bursting_champs.append((sel, p, b_drop))
+
+        # Detect mutual deadly fights (opposing champions both rapidly losing HP / getting low)
+        mutual_deadly: Dict[str, PlayerFrame] = {}
+        for i in range(len(bursting_champs)):
+            sel_a, pa, _ = bursting_champs[i]
+            team_a = _player_team(pa)
+            for j in range(i + 1, len(bursting_champs)):
+                sel_b, pb, _ = bursting_champs[j]
+                if _player_team(pb) == team_a:
+                    continue
+                if pa.pos_norm and pb.pos_norm:
+                    if _dist(tuple(pa.pos_norm), tuple(pb.pos_norm)) > 0.18:
+                        continue
+                elif min(float(pa.hp_pct), float(pb.hp_pct)) > 0.45:
+                    continue
+                mutual_deadly.setdefault(sel_a, pb)
+                mutual_deadly.setdefault(sel_b, pa)
+
+        scored: List[Tuple[float, PlayerFrame, str, bool]] = []
         scores_map: Dict[str, float] = {}
         fight_cluster_pts: List[Tuple[float, float]] = []
 
         for p in players:
             sel = self._selection_key(p)
             if p.is_dead:
-                self._prev_hp[sel] = 0.0
                 scores_map[p.display_name] = 0.0
                 continue
 
             hp_now = float(p.hp_pct)
-            hp_prev = self._prev_hp.get(sel, hp_now)
-            hp_drop = max(0.0, hp_prev - hp_now)
-            self._prev_hp[sel] = hp_now
+            hp_drop = tick_drops.get(sel, 0.0)
+            b_drop = burst_drops.get(sel, 0.0)
+            is_deadly = False
 
             score = 0.15
             reason = f"Lane view · {p.display_name} ({p.champion})"
@@ -341,12 +418,26 @@ class AutoCameraDirector:
                     score += 3.2
                     reason = self._recent_kill_reason
 
-            # 2. Active HP drop / low HP combat engagement
-            if hp_drop >= 0.04:
-                score += min(2.4, hp_drop * 10.0)
-                reason = f"Active combat · {p.display_name} ({p.champion})"
-            if hp_now < 0.45:
-                score += (0.45 - hp_now) * 1.8
+            # 2. Deadly sudden-burst fight detection (highest snap priority!)
+            if sel in mutual_deadly:
+                partner = mutual_deadly[sel]
+                score += 4.6 + max(0.0, 0.50 - hp_now) * 1.5
+                is_deadly = True
+                reason = (
+                    f"Deadly fight · {p.display_name} ({int(round(hp_now * 100))}%) "
+                    f"vs {partner.display_name} ({int(round(float(partner.hp_pct) * 100))}%)"
+                )
+            elif sel in single_deadly:
+                score += 4.0 + max(0.0, 0.45 - hp_now) * 1.5
+                is_deadly = True
+                reason = f"Deadly burst · {p.display_name} ({int(round(hp_now * 100))}% HP)"
+            else:
+                # Active HP drop / low HP combat engagement
+                if hp_drop >= 0.04 or b_drop >= 0.12:
+                    score += min(2.4, max(hp_drop * 10.0, b_drop * 6.5))
+                    reason = f"Active combat · {p.display_name} ({p.champion})"
+                if hp_now < 0.45:
+                    score += (0.45 - hp_now) * 1.8
 
             # 3. Cross-team proximity (minimap CV)
             p_team = _player_team(p)
@@ -359,23 +450,24 @@ class AutoCameraDirector:
                     score += 0.9 * min(near_enemies, 3) + 0.55 * min(close_enemies, 2)
                     if near_enemies >= 2 or in_fight:
                         fight_cluster_pts.append(pos)
-                        reason = f"Teamfight focus · {p.display_name} ({p.champion})"
-                    elif near_enemies == 1:
+                        if not is_deadly:
+                            reason = f"Teamfight focus · {p.display_name} ({p.champion})"
+                    elif near_enemies == 1 and not is_deadly:
                         reason = f"Skirmish / trade · {p.display_name} ({p.champion})"
 
                 # 4. Objective pit presence when Dragon / Baron / Grubs / Herald is alive
                 obj = frame.objectives
                 if obj.next_drake_eta_s <= 15.0 and _dist(pos, DRAGON_PIT_NORM) <= 0.14:
                     score += 0.85
-                    if not in_fight:
+                    if not in_fight and not is_deadly:
                         reason = f"Dragon pit · {p.display_name} ({p.champion})"
                 if obj.top_pit_eta_s <= 15.0 and _dist(pos, BARON_PIT_NORM) <= 0.14:
                     score += 0.95
-                    if not in_fight:
+                    if not in_fight and not is_deadly:
                         reason = f"{obj.top_pit_type.title()} pit · {p.display_name} ({p.champion})"
 
             # 5. Subtle spotlight bias for featured team (Whisky) & carry roles during calm lulls
-            if not in_fight:
+            if not in_fight and not is_deadly:
                 if featured_side and p_team == featured_side:
                     score += 0.18
                 if featured_player and (featured_player in p.display_name.lower() or featured_player in p.riot_id.lower()):
@@ -387,30 +479,44 @@ class AutoCameraDirector:
                     score += 0.10  # Junglers drive early ganks/pathing
 
             scores_map[p.display_name] = round(score, 2)
-            scored.append((score, p, reason))
+            scored.append((score, p, reason, is_deadly))
 
         self._last_scores = scores_map
         if not scored:
             return self.state(t)
 
         scored.sort(key=lambda item: item[0], reverse=True)
-        best_score, best_player, best_reason = scored[0]
+        best_score, best_player, best_reason, best_is_deadly = scored[0]
         best_sel = self._selection_key(best_player)
 
         dwell = max(0.0, t - self._target_since_s)
         cur_score = 0.0
-        for sc, pl, _ in scored:
+        for sc, pl, _, _ in scored:
             if self._selection_key(pl) == self._current_target:
                 cur_score = sc
                 break
 
-        # Decide whether to switch camera target (anti-jitter hysteresis)
+        # Decide whether to switch camera target (anti-jitter hysteresis + instant deadly-fight snap)
         should_switch = False
+        instant_snap = False
         if self._current_target is None:
             should_switch = True
+            instant_snap = best_is_deadly
         elif cur_score <= 0.0:
             # Current target died -> switch immediately
             should_switch = True
+            instant_snap = best_is_deadly
+        elif best_is_deadly and (t - self._last_deadly_snap_s) >= self.deadly_snap_cooldown_s:
+            # Deadly fight elsewhere -> bypass dwell & rate limits to snap IMMEDIATELY!
+            cam_far = False
+            if self.mode == "free_centroid" and best_player.pos_norm and self._smooth_cam_x is not None and self._smooth_cam_z is not None:
+                bx = float(best_player.pos_norm[0]) * MAP_WORLD_SIZE
+                bz = float(best_player.pos_norm[1]) * MAP_WORLD_SIZE
+                cam_far = math.hypot(bx - self._smooth_cam_x, bz - self._smooth_cam_z) > 2200.0
+            if best_sel != self._current_target or cam_far:
+                should_switch = True
+                instant_snap = True
+                self._last_deadly_snap_s = t
         elif best_sel != self._current_target:
             if in_fight and dwell >= self.fight_min_dwell_s and best_score >= cur_score + 0.65:
                 should_switch = True
@@ -423,22 +529,33 @@ class AutoCameraDirector:
 
         # Measured Worlds zoom levels for champion_lock mode (wider than default 40 deg):
         #   - Laning baseline: 46 deg (~1.18x wider than LoL default — frames both laners)
-        #   - Skirmish / pit setup: 53 deg (~1.38x)
+        #   - Skirmish / deadly fight / pit setup: 53 deg (~1.38x)
         #   - Full 5v5 teamfight: 58 deg (~1.54x)
         teamfight_active = metrics.fight_state == "TEAMFIGHT_ACTIVE"
-        lock_fov = 58.0 if teamfight_active else (53.0 if in_fight else 46.0)
+        fight_framing = in_fight or best_is_deadly
+        lock_fov = 58.0 if teamfight_active else (53.0 if fight_framing else 46.0)
 
         # Build nearby active cluster around the chosen primary target for group reframing
-        framed_pts: List[Tuple[float, float]] = list(fight_cluster_pts)
-        if not framed_pts and best_player.pos_norm:
+        if best_is_deadly and best_player.pos_norm:
             bp_pos = (float(best_player.pos_norm[0]), float(best_player.pos_norm[1]))
             framed_pts = [bp_pos]
             for pl in players:
                 if pl is best_player or pl.is_dead or not pl.pos_norm:
                     continue
                 pp = (float(pl.pos_norm[0]), float(pl.pos_norm[1]))
-                if _dist(bp_pos, pp) <= 0.16:
+                if _dist(bp_pos, pp) <= 0.18:
                     framed_pts.append(pp)
+        else:
+            framed_pts = list(fight_cluster_pts)
+            if not framed_pts and best_player.pos_norm:
+                bp_pos = (float(best_player.pos_norm[0]), float(best_player.pos_norm[1]))
+                framed_pts = [bp_pos]
+                for pl in players:
+                    if pl is best_player or pl.is_dead or not pl.pos_norm:
+                        continue
+                    pp = (float(pl.pos_norm[0]), float(pl.pos_norm[1]))
+                    if _dist(bp_pos, pp) <= 0.16:
+                        framed_pts.append(pp)
 
         if should_switch:
             self._current_target = best_sel
@@ -452,24 +569,28 @@ class AutoCameraDirector:
                 self._send_framed_group(
                     framed_pts,
                     t,
-                    in_fight=in_fight,
+                    in_fight=fight_framing,
                     teamfight_active=teamfight_active,
+                    force=instant_snap,
                 )
             else:
-                self._send_focus(best_sel, t, field_of_view=lock_fov)
+                self._send_focus(best_sel, t, force=instant_snap, field_of_view=lock_fov)
         elif self._current_target:
             self._last_shown_at[self._current_target] = t
+            if best_is_deadly and best_sel == self._current_target:
+                self._last_reason = best_reason
             if self.mode == "free_centroid" and len(framed_pts) >= 2:
                 self._send_framed_group(
                     framed_pts,
                     t,
-                    in_fight=in_fight,
+                    in_fight=fight_framing,
                     teamfight_active=teamfight_active,
+                    force=best_is_deadly,
                 )
             elif (
                 self.replay_api is not None
                 and abs(lock_fov - self._last_sent_fov) >= 4.0
-                and (t - self._last_post_s) >= self.min_post_interval_s
+                and (best_is_deadly or (t - self._last_post_s) >= self.min_post_interval_s)
                 and hasattr(self.replay_api, "set_camera_zoom")
             ):
                 try:
