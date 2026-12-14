@@ -206,7 +206,7 @@ class LiveClientPoller:
     def __init__(
         self,
         base_url: str = "https://127.0.0.1:2999",
-        timeout_s: float = 0.6,
+        timeout_s: float = 1.2,
         models: Optional[BroadcastModels] = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
@@ -214,9 +214,11 @@ class LiveClientPoller:
         self.models = models or BroadcastModels()
         self.session = requests.Session()
         self.session.verify = False
+        self.session.trust_env = False
 
         self.connected: bool = False
         self.last_error: Optional[str] = None
+        self._last_fail_wall_s: float = 0.0
         self._last_event_id: int = -1
         self._synthetic_event_id: int = 900_000
         self._gold_est = ReconciledGoldEstimator()
@@ -266,7 +268,7 @@ class LiveClientPoller:
                 resp = self.session.get(
                     f"{self.base_url}{path}",
                     params=params,
-                    timeout=self.timeout_s,
+                    timeout=(0.5, self.timeout_s),
                 )
             if resp.status_code == 200:
                 return resp.json()
@@ -283,16 +285,38 @@ class LiveClientPoller:
         ocr_team_gold: Optional[Dict[str, int]] = None,
         cv_players: Optional[Dict[int, Dict[str, Any]]] = None,
     ) -> Tuple[Optional[TelemetryFrame], List[GameEvent]]:
-        """Fetch gamestats + playerlist + incremental eventdata and normalize into schema."""
-        gamestats = self._get_json("/liveclientdata/gamestats")
-        playerlist = self._get_json("/liveclientdata/playerlist")
-        if gamestats is None or not isinstance(playerlist, list):
-            self.connected = False
+        """Fetch live spectator data via single-call /allgamedata (3x faster) with 3-endpoint fallback."""
+        now_w = time.monotonic()
+        if not self.connected and (now_w - self._last_fail_wall_s) < 0.6:
             return None, []
 
-        params = {"eventID": self._last_event_id + 1} if self._last_event_id >= 0 else None
-        event_resp = self._get_json("/liveclientdata/eventdata", params=params)
-        raw_events = (event_resp or {}).get("Events", []) if isinstance(event_resp, dict) else []
+        gamestats: Optional[Dict[str, Any]] = None
+        playerlist: Optional[List[Dict[str, Any]]] = None
+        raw_events: List[Dict[str, Any]] = []
+
+        self.last_error = None
+        all_data = self._get_json("/liveclientdata/allgamedata")
+        if isinstance(all_data, dict) and isinstance(all_data.get("allPlayers"), list) and isinstance(all_data.get("gameData"), dict):
+            gamestats = all_data["gameData"]
+            playerlist = all_data["allPlayers"]
+            ev_block = all_data.get("events")
+            if isinstance(ev_block, dict) and isinstance(ev_block.get("Events"), list):
+                raw_events = ev_block["Events"]
+        elif self.last_error and not self.last_error.startswith("HTTP "):
+            # Connection refused / timeout -> game client not listening yet; skip fallback probes
+            self.connected = False
+            self._last_fail_wall_s = now_w
+            return None, []
+        else:
+            gamestats = self._get_json("/liveclientdata/gamestats")
+            playerlist = self._get_json("/liveclientdata/playerlist")
+            if gamestats is None or not isinstance(playerlist, list):
+                self.connected = False
+                self._last_fail_wall_s = now_w
+                return None, []
+            params = {"eventID": self._last_event_id + 1} if self._last_event_id >= 0 else None
+            event_resp = self._get_json("/liveclientdata/eventdata", params=params)
+            raw_events = (event_resp or {}).get("Events", []) if isinstance(event_resp, dict) else []
 
         self.connected = True
         self.last_error = None

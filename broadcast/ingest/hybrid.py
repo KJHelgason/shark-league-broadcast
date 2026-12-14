@@ -169,7 +169,10 @@ class HybridSpectatorIngestor:
         if self.config.spectator.enable_screen_cv:
             picks_map = self._picks_dict(self._last_frame)
             t_ref = self._last_frame.t_game_s if self._last_frame else 0.0
-            cv_res = self.screen_cv.capture_and_extract(t_game_s=t_ref, picks=picks_map)
+            try:
+                cv_res = self.screen_cv.capture_and_extract(t_game_s=t_ref, picks=picks_map)
+            except Exception:
+                cv_res = {"ok": False}
             if cv_res.get("ok"):
                 self._last_cv = cv_res
                 self._last_cv_wall_s = now

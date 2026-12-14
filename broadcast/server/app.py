@@ -1994,7 +1994,7 @@ class BroadcastServerApp:
             if inspect.isawaitable(raw_out):
                 raw_out = await raw_out
         except Exception as exc:
-            logger.debug("Ingestor poll error: %s", exc)
+            logger.warning("Ingestor poll error: %s: %s", type(exc).__name__, exc)
             return None, [], None
 
         frame: Optional[TelemetryFrame] = None

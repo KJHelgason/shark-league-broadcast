@@ -176,7 +176,8 @@ class ScreenCapturer:
                 "height": ry1 - ry0,
             }
             shot = self._mss.grab(region)
-            return (shot.raw, int(shot.width), int(shot.height), 4, rx0, ry0, mon_w, mon_h)
+            raw_bytes = shot.raw if isinstance(shot.raw, bytes) else bytes(shot.raw)
+            return (raw_bytes, int(shot.width), int(shot.height), 4, rx0, ry0, mon_w, mon_h)
         except Exception:
             return None
 
@@ -424,47 +425,50 @@ class ScreenCVExtractor:
 
         # Ultra-fast zero-copy path: mss partial ROIs (12.5% of 1080p) -> Rust _cv_native
         if _cv_native is not None and self.capturer.backend == "mss":
-            left_cap = self.capturer.grab_region_bgra(p.left_strip_box, p.width, p.height)
-            right_cap = self.capturer.grab_region_bgra(p.right_strip_box, p.width, p.height)
-            if left_cap is not None and right_cap is not None:
-                l_raw, l_w, l_h, l_c, l_ox, l_oy, sw, sh = left_cap
-                r_raw, r_w, r_h, r_c, r_ox, r_oy, _, _ = right_cap
-                rows_blue = _cv_native.extract_sidebar_metrics(
-                    l_raw, l_w, l_h, l_c, l_ox, l_oy, sw, sh, float(p.width), float(p.height), self._blue_slots
-                )
-                rows_red = _cv_native.extract_sidebar_metrics(
-                    r_raw, r_w, r_h, r_c, r_ox, r_oy, sw, sh, float(p.width), float(p.height), self._red_slots
-                )
-                players_cv = self._pack_native_rows(list(rows_blue) + list(rows_red), t_game_s)
+            try:
+                left_cap = self.capturer.grab_region_bgra(p.left_strip_box, p.width, p.height)
+                right_cap = self.capturer.grab_region_bgra(p.right_strip_box, p.width, p.height)
+                if left_cap is not None and right_cap is not None:
+                    l_raw, l_w, l_h, l_c, l_ox, l_oy, sw, sh = left_cap
+                    r_raw, r_w, r_h, r_c, r_ox, r_oy, _, _ = right_cap
+                    rows_blue = _cv_native.extract_sidebar_metrics(
+                        l_raw, l_w, l_h, l_c, l_ox, l_oy, sw, sh, float(p.width), float(p.height), self._blue_slots
+                    )
+                    rows_red = _cv_native.extract_sidebar_metrics(
+                        r_raw, r_w, r_h, r_c, r_ox, r_oy, sw, sh, float(p.width), float(p.height), self._red_slots
+                    )
+                    players_cv = self._pack_native_rows(list(rows_blue) + list(rows_red), t_game_s)
 
-                minimap_ok = False
-                if self.minimap_positions_enabled and picks:
-                    templates = self._build_minimap_templates(picks)
-                    if templates:
-                        mm_cap = self.capturer.grab_region_bgra(p.minimap_box, p.width, p.height)
-                        if mm_cap is not None:
-                            mm_raw, mm_w, mm_h, mm_c, _, _, _, _ = mm_cap
-                            prev_list = [(s, xy[0], xy[1]) for s, xy in self._last_positions.items()]
-                            found = _cv_native.locate_minimap_champions(
-                                mm_raw, mm_w, mm_h, mm_c, templates, prev_list, 0.38
-                            )
-                            if found:
-                                minimap_ok = True
-                                for slot, nx, ny, _score in found:
-                                    xy = (round(float(nx), 4), round(float(ny), 4))
-                                    self._last_positions[int(slot)] = xy
-                                    if int(slot) in players_cv:
-                                        players_cv[int(slot)]["pos_norm"] = xy
+                    minimap_ok = False
+                    if self.minimap_positions_enabled and picks:
+                        templates = self._build_minimap_templates(picks)
+                        if templates:
+                            mm_cap = self.capturer.grab_region_bgra(p.minimap_box, p.width, p.height)
+                            if mm_cap is not None:
+                                mm_raw, mm_w, mm_h, mm_c, _, _, _, _ = mm_cap
+                                prev_list = [(s, xy[0], xy[1]) for s, xy in self._last_positions.items()]
+                                found = _cv_native.locate_minimap_champions(
+                                    mm_raw, mm_w, mm_h, mm_c, templates, prev_list, 0.38
+                                )
+                                if found:
+                                    minimap_ok = True
+                                    for slot, nx, ny, _score in found:
+                                        xy = (round(float(nx), 4), round(float(ny), 4))
+                                        self._last_positions[int(slot)] = xy
+                                        if int(slot) in players_cv:
+                                            players_cv[int(slot)]["pos_norm"] = xy
 
-                self._last_capture_ok = True
-                self._last_read_ts = time.time()
-                return {
-                    "ok": True,
-                    "players": players_cv,
-                    "team_gold": None,
-                    "minimap_ok": minimap_ok,
-                    "backend": "mss+rust",
-                }
+                    self._last_capture_ok = True
+                    self._last_read_ts = time.time()
+                    return {
+                        "ok": True,
+                        "players": players_cv,
+                        "team_gold": None,
+                        "minimap_ok": minimap_ok,
+                        "backend": "mss+rust",
+                    }
+            except Exception:
+                pass
 
         frame = self.capturer.grab_bgr()
         if frame is None:
