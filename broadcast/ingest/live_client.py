@@ -12,9 +12,13 @@ and provides a Reconciled Gold Ledger Estimator constrained to OCR team gold.
 """
 from __future__ import annotations
 
+import logging
 import time
+import unicodedata
 import warnings
 from typing import Any, Dict, List, Literal, Optional, Sequence, Tuple
+
+logger = logging.getLogger(__name__)
 
 import requests
 import urllib3
@@ -84,10 +88,17 @@ DRAGON_TYPE_NORM = {
     "Chemtech": "Chemtech",
     "Elder": "Elder",
 }
+DRAGON_TYPE_NORM_LOWER = {k.lower(): v for k, v in DRAGON_TYPE_NORM.items()}
 
 
 def _strip_riot_tag(name: str) -> str:
     return str(name or "").split("#", 1)[0].strip()
+
+
+def _norm_player_key(name: str) -> str:
+    """NFKC case-insensitive, whitespace-collapsed player lookup key (handles Nordic chars & #TAGs)."""
+    txt = unicodedata.normalize("NFKC", str(name or ""))
+    return " ".join(txt.strip().lower().split())
 
 
 def _game_phase(t_game_s: float) -> Literal["DRAFT", "EARLY", "MID", "LATE", "POST"]:
@@ -220,8 +231,13 @@ class LiveClientPoller:
         self.last_error: Optional[str] = None
         self._last_fail_wall_s: float = 0.0
         self._last_event_id: int = -1
+        self._seen_event_ids: set[int] = set()
         self._synthetic_event_id: int = 900_000
         self._gold_est = ReconciledGoldEstimator()
+        self._last_game_time_s: float = -1.0
+        self._last_roster_sig: Optional[Tuple[str, ...]] = None
+        self._was_disconnected_since_game: bool = False
+        self.last_auto_reset_seq: int = 0
 
         # Stateful counters derived from incremental Riot events
         self._team_towers: Dict[str, int] = {"blue": 0, "red": 0}
@@ -243,7 +259,11 @@ class LiveClientPoller:
 
     def reset(self) -> None:
         self._last_event_id = -1
+        self._seen_event_ids.clear()
         self._gold_est.reset()
+        self._last_game_time_s = -1.0
+        self._last_roster_sig = None
+        self._was_disconnected_since_game = False
         self._team_towers = {"blue": 0, "red": 0}
         self._team_inhibs = {"blue": 0, "red": 0}
         self._team_drakes = {"blue": [], "red": []}
@@ -260,6 +280,11 @@ class LiveClientPoller:
         self._prev_items = {i: set() for i in range(10)}
         self._prev_quests = {i: False for i in range(10)}
         self._player_team_by_name = {}
+
+    def reset_for_new_game(self) -> None:
+        """Explicit multi-game Bo3/Bo5 reset clearing all previous-game gold, events & objectives."""
+        self.reset()
+        self.last_auto_reset_seq += 1
 
     def _get_json(self, path: str, params: Optional[Dict[str, Any]] = None) -> Optional[Any]:
         try:
@@ -304,6 +329,8 @@ class LiveClientPoller:
                 raw_events = ev_block["Events"]
         elif self.last_error and not self.last_error.startswith("HTTP "):
             # Connection refused / timeout -> game client not listening yet; skip fallback probes
+            if self.connected or self._last_game_time_s > 0.0:
+                self._was_disconnected_since_game = True
             self.connected = False
             self._last_fail_wall_s = now_w
             return None, []
@@ -311,6 +338,8 @@ class LiveClientPoller:
             gamestats = self._get_json("/liveclientdata/gamestats")
             playerlist = self._get_json("/liveclientdata/playerlist")
             if gamestats is None or not isinstance(playerlist, list):
+                if self.connected or self._last_game_time_s > 0.0:
+                    self._was_disconnected_since_game = True
                 self.connected = False
                 self._last_fail_wall_s = now_w
                 return None, []
@@ -341,8 +370,40 @@ class LiveClientPoller:
     ) -> Tuple[TelemetryFrame, List[GameEvent]]:
         """Pure conversion from raw Riot Live Client payloads into TelemetryFrame + GameEvents."""
         t_game_s = float(gamestats.get("gameTime") or 0.0)
+
+        # 0. Automatic Game 2/3/4/5 (Bo3/Bo5) New-Game Detection & Full State Reset:
+        #    Never let Game 1's _last_gold (14k+), _last_event_id (48+), dragons/grubs,
+        #    or pre-side-swap player_team_by_name bleed into Game 2!
+        roster_sig: Optional[Tuple[str, ...]] = None
+        if len(playerlist) >= 10:
+            roster_sig = tuple(
+                sorted(
+                    f"{'B' if str(p.get('team', 'ORDER')).upper() in ('ORDER', 'BLUE') else 'R'}:"
+                    f"{str(p.get('championName') or '').strip().lower()}"
+                    for p in playerlist
+                )
+            )
+        time_rewound = self._last_game_time_s > 30.0 and (t_game_s + 30.0) < self._last_game_time_s
+        roster_changed = (
+            roster_sig is not None
+            and self._last_roster_sig is not None
+            and roster_sig != self._last_roster_sig
+        )
+        reconnected_fresh = (
+            self._was_disconnected_since_game
+            and self._last_game_time_s > 0.0
+            and (t_game_s < self._last_game_time_s or (raw_events and min(int(e.get("EventID", 9999)) for e in raw_events) == 0 and self._last_event_id > 5))
+        )
+        if time_rewound or roster_changed or reconnected_fresh:
+            self.reset_for_new_game()
+
+        self._last_game_time_s = t_game_s
+        if roster_sig is not None:
+            self._last_roster_sig = roster_sig
+        self._was_disconnected_since_game = False
+
         terrain = str(gamestats.get("mapTerrain") or "").strip()
-        terrain_norm = DRAGON_TYPE_NORM.get(terrain) or DRAGON_TYPE_NORM.get(terrain.title())
+        terrain_norm = DRAGON_TYPE_NORM_LOWER.get(terrain.lower())
         soul_claimed_now = len(self._team_drakes["blue"]) >= 4 or len(self._team_drakes["red"]) >= 4
         if soul_claimed_now:
             self._next_drake_type = "Elder"
@@ -352,15 +413,25 @@ class LiveClientPoller:
             self._next_drake_type = "Dragon"
 
         # 1. Organize 10 players by (side, role) -> slots 0..4 blue, 5..9 red
+        # Rebuild player->team lookup fresh every tick (handles Game 2 side swaps & case/tag formats!)
+        fresh_team_map: Dict[str, Literal["blue", "red"]] = {}
         by_side: Dict[str, List[Dict[str, Any]]] = {"blue": [], "red": []}
         for p in playerlist:
-            side: Literal["blue", "red"] = "blue" if str(p.get("team", "ORDER")).upper() == "ORDER" else "red"
+            side: Literal["blue", "red"] = (
+                "blue" if str(p.get("team", "ORDER")).upper() in ("ORDER", "BLUE") else "red"
+            )
             by_side[side].append(p)
             for nm_key in ("riotId", "riotIdGameName", "summonerName"):
                 nm = str(p.get(nm_key) or "").strip()
                 if nm:
-                    self._player_team_by_name[nm] = side
-                    self._player_team_by_name[_strip_riot_tag(nm)] = side
+                    fresh_team_map[nm] = side
+                    fresh_team_map[_norm_player_key(nm)] = side
+                    stripped = _strip_riot_tag(nm)
+                    if stripped:
+                        fresh_team_map[stripped] = side
+                        fresh_team_map[_norm_player_key(stripped)] = side
+        if fresh_team_map:
+            self._player_team_by_name = fresh_team_map
 
         ordered_raw: List[Dict[str, Any]] = []
         for side_idx, side in enumerate(("blue", "red")):
@@ -410,14 +481,21 @@ class LiveClientPoller:
                     }
                 )
 
-        # 2. Process incremental Riot events
+        # 2. Process incremental Riot events (sorted by EventID, deduplicated via _seen_event_ids)
         emitted_events: List[GameEvent] = []
-        for ev in raw_events:
+        sorted_events = sorted(raw_events, key=lambda e: int(e.get("EventID", -1)))
+        for ev in sorted_events:
             eid = int(ev.get("EventID", -1))
-            if eid <= self._last_event_id:
+            if eid >= 0:
+                if eid in self._seen_event_ids:
+                    continue
+                self._seen_event_ids.add(eid)
+                if eid > self._last_event_id:
+                    self._last_event_id = eid
+            elif eid <= self._last_event_id:
                 continue
-            self._last_event_id = eid
             ev_name = str(ev.get("EventName") or "Unknown")
+            ev_name_low = ev_name.lower()
             ev_t = float(ev.get("EventTime") or t_game_s)
             payload = dict(ev)
             killer = str(ev.get("KillerName") or "")
@@ -439,7 +517,8 @@ class LiveClientPoller:
                     self._team_inhibs[taker] += 1
                     payload["team"] = taker
             elif ev_name == "DragonKill":
-                dtype = DRAGON_TYPE_NORM.get(str(ev.get("DragonType") or ""), str(ev.get("DragonType") or "Infernal"))
+                raw_dt = str(ev.get("DragonType") or "").strip()
+                dtype = DRAGON_TYPE_NORM_LOWER.get(raw_dt.lower(), raw_dt.title() if raw_dt else "Infernal")
                 payload["dragon_type"] = dtype
                 if side_of_killer in ("blue", "red"):
                     if dtype == "Elder":
@@ -451,17 +530,25 @@ class LiveClientPoller:
                             if not self._soul_type:
                                 self._soul_type = dtype
                             self._next_drake_type = "Elder"
+                else:
+                    logger.warning("DragonKill could not resolve killer team: %s", ev)
                 self._last_drake_kill_t = ev_t
-            elif ev_name == "HordeKill":
+            elif ev_name_low in ("hordekill", "voidgrubkill"):
                 if side_of_killer in ("blue", "red"):
                     self._team_grubs[side_of_killer] += 1
-            elif ev_name == "HeraldKill":
+                else:
+                    logger.warning("HordeKill could not resolve killer team: %s", ev)
+            elif ev_name_low in ("heraldkill", "riftheraldkill"):
                 if side_of_killer in ("blue", "red"):
                     self._team_heralds[side_of_killer] += 1
+                else:
+                    logger.warning("HeraldKill could not resolve killer team: %s", ev)
             elif ev_name == "BaronKill":
                 if side_of_killer in ("blue", "red"):
                     self._team_barons[side_of_killer] += 1
                     self._baron_buff_end[side_of_killer] = ev_t + 180.0
+                else:
+                    logger.warning("BaronKill could not resolve killer team: %s", ev)
                 self._last_baron_kill_t = ev_t
             elif ev_name == "ChampionKill" and killer:
                 payload["killer_team"] = side_of_killer
@@ -679,21 +766,41 @@ class LiveClientPoller:
         )
         return frame, emitted_events
 
+    def _lookup_player_side(self, raw_name: Any) -> Optional[Literal["blue", "red"]]:
+        if not raw_name:
+            return None
+        s = str(raw_name).strip()
+        if not s:
+            return None
+        su = s.upper()
+        if su in ("ORDER", "BLUE") or "MINION_T100" in su or "TURRET_T1" in su:
+            return "blue"
+        if su in ("CHAOS", "RED") or "MINION_T200" in su or "TURRET_T2" in su:
+            return "red"
+        for cand in (s, _norm_player_key(s), _strip_riot_tag(s), _norm_player_key(_strip_riot_tag(s))):
+            if cand and cand in self._player_team_by_name:
+                return self._player_team_by_name[cand]
+        return None
+
     def _resolve_event_team(self, ev_name: str, ev: Dict[str, Any]) -> Optional[Literal["blue", "red"]]:
         for key in ("KillerName", "AcingTeam", "Winner"):
-            val = ev.get(key)
-            if not val:
-                continue
-            s = str(val).strip()
-            if s.upper() == "ORDER":
-                return "blue"
-            if s.upper() == "CHAOS":
+            found = self._lookup_player_side(ev.get(key))
+            if found is not None:
+                return found
+        # Fallback to Assisters (critical when DragonKill/HordeKill KillerName is a pet/clone/unusual RiotID)
+        assisters = ev.get("Assisters")
+        if isinstance(assisters, list):
+            for a_name in assisters:
+                found = self._lookup_player_side(a_name)
+                if found is not None:
+                    return found
+        # Fallback to inverse VictimName for ChampionKill (e.g. turret/minion execute credit)
+        if ev_name == "ChampionKill":
+            v_side = self._lookup_player_side(ev.get("VictimName"))
+            if v_side == "blue":
                 return "red"
-            if s in self._player_team_by_name:
-                return self._player_team_by_name[s]
-            stripped = _strip_riot_tag(s)
-            if stripped in self._player_team_by_name:
-                return self._player_team_by_name[stripped]
+            if v_side == "red":
+                return "blue"
         return None
 
     def _compute_objectives_2026(self, t_game_s: float) -> ObjectiveState:

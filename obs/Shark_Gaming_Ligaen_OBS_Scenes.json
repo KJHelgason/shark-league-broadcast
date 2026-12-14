@@ -262,7 +262,7 @@
             "name": "VDO_CoCaster_Cam",
             "id": 1,
             "visible": true,
-            "pos": { "x": 970.0, "y": 284.0 },
+            "pos": { "x": 970.0, "y": 265.0 },
             "scale": { "x": 1.0, "y": 1.0 },
             "bounds_type": 2,
             "bounds_align": 0,
@@ -402,11 +402,11 @@
             "name": "VDO_CoCaster_Cam",
             "id": 1,
             "visible": true,
-            "pos": { "x": 1352.0, "y": 546.0 },
+            "pos": { "x": 1412.0, "y": 514.0 },
             "scale": { "x": 1.0, "y": 1.0 },
             "bounds_type": 2,
             "bounds_align": 0,
-            "bounds": { "x": 528.0, "y": 297.0 }
+            "bounds": { "x": 480.0, "y": 270.0 }
           },
           {
             "name": "Overlay_PostGame",

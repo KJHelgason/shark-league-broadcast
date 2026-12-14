@@ -21,9 +21,10 @@ import json
 import os
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
+from urllib.parse import quote
 
 from broadcast.comms.excitement import CommsPeak
 from broadcast.comms.recorder import DiscordCommsRecorder, ManualFunnyMark
@@ -81,6 +82,7 @@ class MontageResult:
     manifest_path: Path
     montage_video_path: Optional[Path] = None
     montage_video_url: Optional[str] = None
+    montage_clips: List[Dict[str, Any]] = field(default_factory=list)
     ffmpeg_used: bool = False
 
 
@@ -151,6 +153,9 @@ class MontageBuilder:
             title = self._fight_title(f, kind)
             subtitle = f"{_fmt_mmss(f.t_start_s)} · {f.kills_blue}-{f.kills_red} kills · {f.gold_swing_blue:+,}g"
             dur = max(6.0, min(clip_dur, float(f.duration_s) + 3.0))
+            fight_speakers = [
+                r.display_name for r in (f.players or []) if getattr(r, "display_name", "")
+            ][:3]
             candidates.append(
                 HighlightMoment(
                     moment_id=_safe_id(f"g{game_number}_{f.fight_id or f'fight_{idx+1}'}"),
@@ -161,7 +166,7 @@ class MontageBuilder:
                     subtitle=subtitle,
                     score=round(max(0.1, float(f.highlight_score or 0.75)), 3),
                     duration_s=round(dur, 1),
-                    comms_speakers=["Icelandic", "Sigginn", "Meoki"] if use_comms else [],
+                    comms_speakers=fight_speakers if use_comms else [],
                     comms_transcript="",
                 )
             )
@@ -264,8 +269,33 @@ class MontageBuilder:
                 mom.comms_speakers = []
                 mom.comms_transcript = ""
 
+            # Populate browser-playable HTTP /api/clips/<filename> URL whenever a real archived clip exists
+            if mom.video_clip_path and not mom.video_url:
+                try:
+                    cp = Path(str(mom.video_clip_path))
+                    if cp.is_file() and cp.stat().st_size > 1024:
+                        mom.video_url = f"/api/clips/{quote(cp.name, safe='')}"
+                except OSError:
+                    pass
+
             mom.duration_s = round(max(3.0, mom.t_end_s - mom.t_start_s), 1)
             compiled.append(mom)
+
+        # Build sequential HTTP clip playlist so postgame.js can play real OBS MP4s even without ffmpeg
+        montage_clips: List[Dict[str, Any]] = [
+            {
+                "moment_id": m.moment_id,
+                "url": m.video_url,
+                "title": m.title,
+                "subtitle": m.subtitle,
+                "t_start_s": m.t_start_s,
+                "duration_s": m.duration_s,
+                "kind": m.kind,
+                "comms_audio_url": m.comms_audio_url,
+            }
+            for m in compiled
+            if m.video_url
+        ]
 
         # 4. Optional ffmpeg video stitch (ONLY when ffmpeg is installed AND real OBS clips exist)
         mp4_path: Optional[Path] = None
@@ -307,6 +337,7 @@ class MontageBuilder:
             "include_funny": use_funny,
             "ffmpeg_used": ffmpeg_used,
             "montage_video_url": mp4_url,
+            "montage_clips": montage_clips,
             "highlights": [m.model_dump() for m in compiled],
         }
         tmp = manifest_path.with_suffix(".json.tmp")
@@ -321,6 +352,7 @@ class MontageBuilder:
             manifest_path=manifest_path,
             montage_video_path=mp4_path,
             montage_video_url=mp4_url,
+            montage_clips=montage_clips,
             ffmpeg_used=ffmpeg_used,
         )
 

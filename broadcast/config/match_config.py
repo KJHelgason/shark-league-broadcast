@@ -26,51 +26,52 @@ SIDE_COLORS: Dict[str, str] = {
 
 ROLES = ("top", "jungle", "mid", "bot", "support")
 
-# Exact 1920x1080 transparent camera cutout frames aligned with pregame/postgame/draft overlays
+# Exact 1920x1080 transparent camera cutout frames aligned 1:1 with pregame/draft/postgame overlays
+# Unified Post-Game rail (1412, 224/514, 480x270) prevents camera jumps across Debrief / Breakdown / Awaiting!
 CAMERA_CUTOUT_LAYOUTS: Dict[str, Dict[str, List[Dict[str, Any]]]] = {
     "pregame": {
         "1_cam": [
-            {"caster_index": 0, "x": 580, "y": 240, "w": 760, "h": 428},
+            {"caster_index": 0, "id": "caster1", "x": 512, "y": 228, "w": 896, "h": 504},
         ],
         "2_cam": [
-            {"caster_index": 0, "x": 200, "y": 250, "w": 720, "h": 405},
-            {"caster_index": 1, "x": 1000, "y": 250, "w": 720, "h": 405},
+            {"caster_index": 0, "id": "caster1", "x": 156, "y": 261, "w": 780, "h": 438},
+            {"caster_index": 1, "id": "caster2", "x": 984, "y": 261, "w": 780, "h": 438},
         ],
     },
     "draft": {
         "1_cam": [
-            {"caster_index": 0, "x": 740, "y": 146, "w": 440, "h": 248},
+            {"caster_index": 0, "id": "caster1", "x": 600, "y": 203, "w": 720, "h": 405},
         ],
         "2_cam": [
-            {"caster_index": 0, "x": 552, "y": 152, "w": 396, "h": 223},
-            {"caster_index": 1, "x": 972, "y": 152, "w": 396, "h": 223},
-        ],
-    },
-    "loading": {
-        "1_cam": [
-            {"caster_index": 0, "x": 1460, "y": 124, "w": 412, "h": 232},
-        ],
-        "2_cam": [
-            {"caster_index": 0, "x": 1460, "y": 124, "w": 412, "h": 200},
-            {"caster_index": 1, "x": 1460, "y": 340, "w": 412, "h": 200},
+            {"caster_index": 0, "id": "caster1", "x": 454, "y": 265, "w": 496, "h": 279},
+            {"caster_index": 1, "id": "caster2", "x": 970, "y": 265, "w": 496, "h": 279},
         ],
     },
     "postgame_debrief": {
         "1_cam": [
-            {"caster_index": 0, "x": 1340, "y": 136, "w": 532, "h": 300},
+            {"caster_index": 0, "id": "caster1", "x": 1412, "y": 340, "w": 480, "h": 270},
         ],
         "2_cam": [
-            {"caster_index": 0, "x": 1340, "y": 136, "w": 532, "h": 256},
-            {"caster_index": 1, "x": 1340, "y": 410, "w": 532, "h": 256},
+            {"caster_index": 0, "id": "caster1", "x": 1412, "y": 224, "w": 480, "h": 270},
+            {"caster_index": 1, "id": "caster2", "x": 1412, "y": 514, "w": 480, "h": 270},
         ],
     },
     "postgame_breakdown": {
         "1_cam": [
-            {"caster_index": 0, "x": 1436, "y": 736, "w": 436, "h": 246},
+            {"caster_index": 0, "id": "caster1", "x": 1412, "y": 340, "w": 480, "h": 270},
         ],
         "2_cam": [
-            {"caster_index": 0, "x": 1152, "y": 782, "w": 352, "h": 198},
-            {"caster_index": 1, "x": 1520, "y": 782, "w": 352, "h": 198},
+            {"caster_index": 0, "id": "caster1", "x": 1412, "y": 224, "w": 480, "h": 270},
+            {"caster_index": 1, "id": "caster2", "x": 1412, "y": 514, "w": 480, "h": 270},
+        ],
+    },
+    "awaiting_next_draft": {
+        "1_cam": [
+            {"caster_index": 0, "id": "caster1", "x": 1412, "y": 340, "w": 480, "h": 270},
+        ],
+        "2_cam": [
+            {"caster_index": 0, "id": "caster1", "x": 1412, "y": 224, "w": 480, "h": 270},
+            {"caster_index": 1, "id": "caster2", "x": 1412, "y": 514, "w": 480, "h": 270},
         ],
     },
 }

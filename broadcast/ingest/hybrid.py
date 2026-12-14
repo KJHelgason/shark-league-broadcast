@@ -141,7 +141,27 @@ class HybridSpectatorIngestor:
         self._last_cv: Dict[str, Any] = {}
         self._last_cv_wall_s: float = 0.0
         self._game_started_reconciled: bool = False
+        self._seen_lc_reset_seq: int = self.live_client.last_auto_reset_seq
         self._init_pregame_models()
+
+    def reset_for_new_game(
+        self,
+        game_number: Optional[int] = None,
+        burned_champions: Optional[List[str]] = None,
+    ) -> None:
+        """Reset all live ingestor, gold, event, CV, and Win-Prob state for Game 2/3/4/5."""
+        self.live_client.reset_for_new_game()
+        self._seen_lc_reset_seq = self.live_client.last_auto_reset_seq
+        self._last_frame = None
+        self._last_frame_wall_s = 0.0
+        self._last_cv = {}
+        self._last_cv_wall_s = 0.0
+        self._game_started_reconciled = False
+        if hasattr(self.screen_cv, "_last_positions") and isinstance(self.screen_cv._last_positions, dict):
+            self.screen_cv._last_positions.clear()
+        self._init_pregame_models()
+        if game_number is not None:
+            self.draft.reset_for_next_game(int(game_number), burned_champions=burned_champions)
 
     def _init_pregame_models(self) -> None:
         xelo = self.models.pregame_xelo(
@@ -213,6 +233,16 @@ class HybridSpectatorIngestor:
             cv_players=cv_players,
         )
 
+        # Auto-propagate LiveClientPoller Game 2/3/4/5 reset into CV & Win-Prob models!
+        if self.live_client.last_auto_reset_seq != self._seen_lc_reset_seq:
+            self._seen_lc_reset_seq = self.live_client.last_auto_reset_seq
+            self._game_started_reconciled = False
+            self._last_cv = {}
+            self._last_cv_wall_s = 0.0
+            if hasattr(self.screen_cv, "_last_positions") and isinstance(self.screen_cv._last_positions, dict):
+                self.screen_cv._last_positions.clear()
+            self._init_pregame_models()
+
         if frame is not None:
             if not self._game_started_reconciled and len(frame.players) >= 10:
                 draft_state = self.draft.reconcile_from_live(frame.players)
@@ -274,6 +304,7 @@ class HybridSpectatorIngestor:
             "cv_backend": self.screen_cv.capturer.backend,
             "cv_engine": "rust_native" if getattr(self.screen_cv, "native_available", False) else "python",
             "draft_tier": self.draft.active_tier,
+            "drafter": self.draft.status(),
             "models": self.models.health(),
         }
 

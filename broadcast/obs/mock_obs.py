@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-from broadcast.obs.client import is_break_mutable_input
+from broadcast.obs.client import CAMERA_INPUT_KINDS, is_break_mutable_input, is_camera_obs_input
 from broadcast.schema import OBSConfig, OBSStatus, ShowPhase
 
 EventCallback = Callable[[str, Dict[str, Any]], Awaitable[None] | None]
@@ -27,6 +27,8 @@ class MockOBSClient:
         self._input_settings: Dict[str, Dict[str, Any]] = {}
         self._media_cursors: Dict[str, int] = {}
         self.mock_inputs: List[Dict[str, Any]] = [
+            {"inputName": "Caster1_Webcam", "inputKind": "dshow_input", "muted": False},
+            {"inputName": "VDO_CoCaster_Cam", "inputKind": "browser_source", "muted": False},
             {"inputName": "Mic/Aux", "inputKind": "wasapi_input_capture", "muted": False},
             {"inputName": "Discord_Comms", "inputKind": "wasapi_process_output_capture", "muted": False},
             {"inputName": "CoCaster_PreMuted_Mic", "inputKind": "wasapi_input_capture", "muted": True},
@@ -34,6 +36,8 @@ class MockOBSClient:
             {"inputName": "Replay_Media", "inputKind": "ffmpeg_source", "muted": False},
         ]
         self._break_muted_inputs: List[str] = []
+        self._scene_items: Dict[str, List[Dict[str, Any]]] = {}
+        self._next_scene_item_id: int = 100
 
     def on_event(self, cb: EventCallback) -> None:
         self._event_callbacks.append(cb)
@@ -139,6 +143,193 @@ class MockOBSClient:
                     self._log("SetInputMute", {"inputName": name, "inputMuted": False})
                     break
         return restored
+
+    async def get_input_list(self) -> List[Dict[str, Any]]:
+        self._log("GetInputList")
+        return [
+            {
+                "name": str(inp.get("inputName") or ""),
+                "kind": str(inp.get("inputKind") or ""),
+                "is_camera": is_camera_obs_input(
+                    str(inp.get("inputName") or ""), str(inp.get("inputKind") or "")
+                ),
+            }
+            for inp in self.mock_inputs
+        ]
+
+    async def discover_camera_source(
+        self, preferred: str = "", *, exclude: Tuple[str, ...] = ()
+    ) -> Optional[str]:
+        inputs = await self.get_input_list()
+        excl = {e.strip().lower() for e in exclude if e}
+        pref = str(preferred or "").strip()
+        if pref:
+            for inp in inputs:
+                if inp["name"].lower() == pref.lower():
+                    return inp["name"]
+        for inp in inputs:
+            if inp["name"].lower() not in excl and inp["kind"].lower() in CAMERA_INPUT_KINDS:
+                return inp["name"]
+        for inp in inputs:
+            if inp["name"].lower() not in excl and inp["is_camera"]:
+                return inp["name"]
+        return None
+
+    async def ensure_scene_item_below_overlay(
+        self, scene_name: str, source_name: str, overlay_name: str
+    ) -> Optional[int]:
+        items = self._scene_items.setdefault(
+            scene_name,
+            [{"sourceName": overlay_name, "sceneItemId": 1, "enabled": True, "transform": {}}],
+        )
+        for it in items:
+            if it["sourceName"] == source_name:
+                return int(it["sceneItemId"])
+        self._next_scene_item_id += 1
+        new_id = self._next_scene_item_id
+        items.insert(
+            0,
+            {"sourceName": source_name, "sceneItemId": new_id, "enabled": False, "transform": {}},
+        )
+        self._log(
+            "CreateSceneItem",
+            {"sceneName": scene_name, "sourceName": source_name, "sceneItemId": new_id},
+        )
+        return new_id
+
+    async def set_scene_item_transform(
+        self,
+        scene_name: str,
+        scene_item_id: int,
+        *,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+    ) -> None:
+        tr = {
+            "positionX": float(x),
+            "positionY": float(y),
+            "boundsType": "OBS_BOUNDS_SCALE_OUTER",
+            "boundsAlignment": 0,
+            "boundsWidth": float(w),
+            "boundsHeight": float(h),
+        }
+        for it in self._scene_items.get(scene_name, []):
+            if it["sceneItemId"] == int(scene_item_id):
+                it["transform"] = tr
+        self._log(
+            "SetSceneItemTransform",
+            {"sceneName": scene_name, "sceneItemId": int(scene_item_id), "sceneItemTransform": tr},
+        )
+
+    async def set_scene_item_enabled(
+        self, scene_name: str, scene_item_id: int, enabled: bool
+    ) -> None:
+        for it in self._scene_items.get(scene_name, []):
+            if it["sceneItemId"] == int(scene_item_id):
+                it["enabled"] = bool(enabled)
+        self._log(
+            "SetSceneItemEnabled",
+            {"sceneName": scene_name, "sceneItemId": int(scene_item_id), "sceneItemEnabled": bool(enabled)},
+        )
+
+    async def align_cameras_for_layout(
+        self,
+        *,
+        camera_count: int,
+        caster1_source: str = "",
+        caster2_source: str = "VDO_CoCaster_Cam",
+        show_cams_in_draft: bool = True,
+        show_cams_in_breakdown: bool = True,
+        caster_cameras_enabled: bool = True,
+        pregame_spotlight: str = "desk",
+        active_phase: str = "pregame",
+        vdo_co_caster_url: Optional[str] = None,
+        layouts: Optional[Dict[str, Dict[str, List[Dict[str, Any]]]]] = None,
+    ) -> Dict[str, Any]:
+        from broadcast.config.match_config import CAMERA_CUTOUT_LAYOUTS
+
+        layout_map = layouts or CAMERA_CUTOUT_LAYOUTS
+        cam2_name = str(caster2_source or "VDO_CoCaster_Cam").strip() or "VDO_CoCaster_Cam"
+        cam1_name = await self.discover_camera_source(caster1_source, exclude=(cam2_name,))
+
+        if vdo_co_caster_url:
+            await self.set_input_settings(cam2_name, {"url": str(vdo_co_caster_url)})
+
+        eff_count = max(0, min(2, int(camera_count))) if caster_cameras_enabled else 0
+        key = "2_cam" if eff_count >= 2 else ("1_cam" if eff_count == 1 else "0_cam")
+        pg_layout_key = (
+            active_phase
+            if active_phase in ("postgame_debrief", "postgame_breakdown", "awaiting_next_draft")
+            else "postgame_debrief"
+        )
+        pg_show = eff_count > 0 and not (
+            active_phase == "postgame_breakdown" and not show_cams_in_breakdown
+        )
+
+        scene_specs = [
+            (
+                self.config.scene_pregame,
+                "Overlay_PreGame",
+                "pregame",
+                eff_count > 0 and str(pregame_spotlight or "desk") == "desk",
+            ),
+            (
+                self.config.scene_draft,
+                "Overlay_Draft",
+                "draft",
+                eff_count > 0 and bool(show_cams_in_draft),
+            ),
+            (
+                self.config.scene_postgame,
+                "Overlay_PostGame",
+                pg_layout_key,
+                pg_show,
+            ),
+        ]
+
+        aligned: List[Dict[str, Any]] = []
+        for scene_name, overlay_name, layout_key, scene_cams_visible in scene_specs:
+            boxes = list((layout_map.get(layout_key) or {}).get(key) or []) if scene_cams_visible else []
+            for slot_idx, src_name in ((0, cam1_name), (1, cam2_name)):
+                if not src_name:
+                    continue
+                box = next((b for b in boxes if int(b.get("caster_index", -1)) == slot_idx), None)
+                item_id = await self.ensure_scene_item_below_overlay(scene_name, src_name, overlay_name)
+                if item_id is None:
+                    continue
+                if box is not None:
+                    await self.set_scene_item_transform(
+                        scene_name,
+                        item_id,
+                        x=float(box["x"]),
+                        y=float(box["y"]),
+                        w=float(box["w"]),
+                        h=float(box["h"]),
+                    )
+                    await self.set_scene_item_enabled(scene_name, item_id, True)
+                    aligned.append(
+                        {
+                            "scene": scene_name,
+                            "source": src_name,
+                            "enabled": True,
+                            "x": box["x"],
+                            "y": box["y"],
+                            "w": box["w"],
+                            "h": box["h"],
+                        }
+                    )
+                else:
+                    await self.set_scene_item_enabled(scene_name, item_id, False)
+                    aligned.append({"scene": scene_name, "source": src_name, "enabled": False})
+
+        return {
+            "ok": True,
+            "caster1_source": cam1_name,
+            "caster2_source": cam2_name,
+            "aligned": aligned,
+        }
 
     async def switch_scene(self, scene_name: str, *, use_stinger: bool = True) -> None:
         if scene_name == self.current_scene:

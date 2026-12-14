@@ -351,13 +351,13 @@ body.preview-mode .pg-cam-guide { display: flex; }
 }
 
 /* ==========================================================================
-   PHASE 1: POST-GAME DEBRIEF (Rebalanced 10-Player Table + Gold Graph + Cams)
+   PHASE 1: POST-GAME DEBRIEF (Unified 480px Right Camera Column — Exact OBS Parity)
    ========================================================================== */
 .debrief-body {
   flex: 1;
   padding: 18px 28px 22px;
   display: grid;
-  grid-template-columns: 1fr 488px;
+  grid-template-columns: 1fr 480px;
   gap: 22px;
   min-height: 0;
 }
@@ -529,6 +529,7 @@ body.preview-mode .pg-cam-guide { display: flex; }
 }
 .wpa-pill.pos { color: var(--status-live); }
 .wpa-pill.neg { color: var(--red-bright); }
+.wpa-pill.neutral { color: var(--text-muted); }
 
 .debrief-bottom-row {
   height: 244px;
@@ -546,26 +547,76 @@ body.preview-mode .pg-cam-guide { display: flex; }
   flex-direction: column;
 }
 
-.debrief-cam-col {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  justify-content: center;
+/* UNIFIED POST-GAME CAMERA COLUMN (Exact 1920x1080 Parity with OBS Auto-Align #174)
+   Body origin for right 480px column = (1412, 126), height = 932px:
+     - 1-cam: Cam 1 at local (0, 214) -> global (1412, 340, 480, 270)
+     - 2-cam: Cam 1 at local (0,  98) -> global (1412, 224, 480, 270)
+              Cam 2 at local (0, 388) -> global (1412, 514, 480, 270)
+   Applies identically across Debrief, Breakdown, and Awaiting Next Draft! */
+.debrief-cam-col,
+.bd-cam-col,
+.await-cam-area {
+  position: relative;
+  width: 480px;
+  height: 100%;
+  min-height: 0;
 }
-.postgame-canvas.cams-0 .debrief-cam-col { display: none; }
-.debrief-cam-col .pg-cam-box {
-  width: 488px;
-  height: 274px;
+.postgame-canvas.cams-0 .debrief-cam-col,
+.postgame-canvas.cams-0 .bd-cam-col,
+.postgame-canvas.cams-0 .await-cam-area,
+.postgame-canvas.hide-bd-cams .bd-cam-col {
+  display: none;
 }
-.postgame-canvas.cams-1 .debrief-cam-2 { display: none; }
+
+.debrief-cam-col .pg-cam-box,
+.bd-cam-col .pg-cam-box,
+.await-cam-area .pg-cam-box {
+  position: absolute;
+  left: 0;
+  width: 480px;
+  height: 270px;
+}
+.postgame-canvas.cams-1 .debrief-cam-1,
+.postgame-canvas.cams-1 .bd-cam-1,
+.postgame-canvas.cams-1 .await-cam-1 {
+  top: 214px;
+}
+.postgame-canvas.cams-1 .debrief-cam-2,
+.postgame-canvas.cams-1 .bd-cam-2,
+.postgame-canvas.cams-1 .await-cam-2 {
+  display: none;
+}
+.postgame-canvas.cams-2 .debrief-cam-1,
+.postgame-canvas.cams-2 .bd-cam-1,
+.postgame-canvas.cams-2 .await-cam-1 {
+  top: 98px;
+}
+.postgame-canvas.cams-2 .debrief-cam-2,
+.postgame-canvas.cams-2 .bd-cam-2,
+.postgame-canvas.cams-2 .await-cam-2 {
+  top: 388px;
+}
 
 .mvp-spotlight-mini {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  max-height: 196px;
   background: linear-gradient(135deg, rgba(232, 194, 102, 0.14), rgba(11, 15, 25, 0.95));
   border: 1px solid var(--border-gold);
   padding: 14px 16px;
   display: flex;
   align-items: center;
   gap: 14px;
+  overflow: hidden;
+}
+.postgame-canvas.cams-2 .mvp-spotlight-mini {
+  top: 678px;
+  max-height: 254px;
+}
+.mvp-spotlight-mini:empty {
+  display: none;
 }
 .mvp-port {
   width: 64px;
@@ -663,10 +714,48 @@ body.preview-mode .pg-cam-guide { display: flex; }
   width: 100%;
   height: 100%;
   object-fit: cover;
-  opacity: 0.82;
+  opacity: 1;
   display: none;
+  background: #04070e;
 }
 .montage-video.has-src { display: block; }
+
+/* When real MP4 highlight clip is playing: showcase full video with clean Worlds lower-third scrim */
+.montage-hero.video-playing .montage-splash-layer {
+  opacity: 0;
+  pointer-events: none;
+}
+.montage-hero.video-playing .montage-vignette {
+  z-index: 2;
+  background: linear-gradient(
+    180deg,
+    rgba(6, 9, 18, 0.56) 0%,
+    rgba(6, 9, 18, 0.04) 22%,
+    rgba(6, 9, 18, 0.04) 58%,
+    rgba(6, 9, 18, 0.92) 100%
+  );
+}
+.montage-hero.video-playing .montage-center-copy {
+  margin: auto 0 12px;
+  max-width: 920px;
+}
+.montage-hero.video-playing .montage-title {
+  font-size: 46px;
+  line-height: 0.98;
+}
+.montage-hero.video-playing .montage-sub {
+  margin-top: 6px;
+  font-size: 16px;
+}
+.montage-hero.video-playing .mt-telemetry-row {
+  margin-top: 10px;
+}
+.montage-hero.video-playing .mt-stat-badge {
+  padding: 5px 11px;
+}
+.montage-hero.video-playing .mt-stat-badge .v {
+  font-size: 18px;
+}
 
 .montage-hero-top {
   position: relative;
@@ -916,8 +1005,10 @@ body.preview-mode .pg-cam-guide { display: flex; }
 /* Mode Switching: Normal Gameplay Montage vs Voice Comms Montage */
 .montage-screen.no-comms .waveform-box,
 .montage-screen.no-comms .montage-transcript,
-.montage-screen.no-comms .montage-speakers,
-.montage-screen.no-comms .audio-unmute-btn {
+.montage-screen.no-comms .montage-speakers {
+  display: none !important;
+}
+.montage-screen.no-comms .audio-unmute-btn:not(.video-unmute-needed) {
   display: none !important;
 }
 .montage-screen:not(.no-comms) .mt-scrub-box {
@@ -1011,17 +1102,18 @@ body.preview-mode .pg-cam-guide { display: flex; }
 }
 
 /* ==========================================================================
-   PHASE 3: POST-GAME DEEP BREAKDOWN SLIDES (4 Animated Slides + Snapshot + Cam)
+   PHASE 3: POST-GAME DEEP BREAKDOWN SLIDES (Unified 480px Right Camera Column)
    ========================================================================== */
 .breakdown-body {
   flex: 1;
   padding: 18px 28px 22px;
   display: grid;
-  grid-template-columns: 1fr 440px;
+  grid-template-columns: 1fr 480px;
   gap: 22px;
   min-height: 0;
 }
-.postgame-canvas.cams-0 .breakdown-body {
+.postgame-canvas.cams-0 .breakdown-body,
+.postgame-canvas.hide-bd-cams .breakdown-body {
   grid-template-columns: 1fr;
 }
 
@@ -1126,34 +1218,27 @@ body.preview-mode .pg-cam-guide { display: flex; }
 .slide-pane.exit-left { animation: slideOutToLeft 260ms var(--ease-broadcast) both; }
 .slide-pane.exit-right { animation: slideOutToRight 260ms var(--ease-broadcast) both; }
 
-/* Breakdown Right Column: Series/MVP Snapshot + Cam(s) */
-.bd-cam-col {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  justify-content: center;
-}
-.postgame-canvas.cams-0 .bd-cam-col { display: none; }
-.bd-cam-col .pg-cam-box {
-  width: 440px;
-  height: 248px;
-}
-.postgame-canvas.cams-1 .bd-cam-2 { display: none; }
-
+/* Breakdown Right Column Snapshot Card (Positioned around Unified 480x270 Cams) */
 .bd-snapshot-card {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  max-height: 196px;
   background: linear-gradient(155deg, rgba(20, 27, 45, 0.96), rgba(10, 14, 24, 0.98));
   border: 1px solid var(--border-gold);
   box-shadow: var(--shadow-panel);
-  padding: 16px 18px;
+  padding: 12px 16px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
+  overflow: hidden;
 }
 .bd-snap-score-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 12px;
+  padding: 7px 12px;
   background: var(--bg-inset);
   border: 1px solid var(--border-subtle);
 }
@@ -1163,8 +1248,8 @@ body.preview-mode .pg-cam-guide { display: flex; }
   gap: 8px;
 }
 .bd-snap-logo {
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1174,20 +1259,22 @@ body.preview-mode .pg-cam-guide { display: flex; }
 .bd-snap-mvp {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding-top: 8px;
+  gap: 10px;
+  padding-top: 6px;
   border-top: 1px solid var(--border-subtle);
 }
 .bd-snap-mvp-port {
-  width: 52px;
-  height: 52px;
+  width: 46px;
+  height: 46px;
   border: 2px solid var(--gold-bright);
   overflow: hidden;
   flex-shrink: 0;
 }
 .bd-snap-mvp-port img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .postgame-canvas.cams-2 .bd-snapshot-card {
-  padding: 12px 14px;
+  top: 678px;
+  max-height: 254px;
+  padding: 12px 16px;
   gap: 8px;
 }
 
@@ -1601,15 +1688,16 @@ body.preview-mode .pg-cam-guide { display: flex; }
 }
 
 /* ==========================================================================
-   PHASE 4: AWAITING NEXT DRAFT STANDBY SCREEN
+   PHASE 4: AWAITING NEXT DRAFT STANDBY SCREEN (Unified 480px Right Camera Column)
    ========================================================================== */
 .await-body {
   flex: 1;
-  padding: 28px 42px 34px;
+  padding: 18px 28px 22px;
   display: grid;
-  grid-template-columns: 1.15fr 1fr;
-  gap: 32px;
-  align-items: center;
+  grid-template-columns: 1fr 480px;
+  gap: 22px;
+  align-items: stretch;
+  min-height: 0;
 }
 .await-left {
   background: var(--bg-void-94);
@@ -1618,6 +1706,7 @@ body.preview-mode .pg-cam-guide { display: flex; }
   display: flex;
   flex-direction: column;
   gap: 20px;
+  align-self: center;
 }
 .await-big {
   font-family: var(--font-display);
@@ -1648,20 +1737,4 @@ body.preview-mode .pg-cam-guide { display: flex; }
   animation: pulseLive 1.1s infinite;
 }
 
-.await-cam-area {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  align-items: center;
-}
-.await-cam-area .pg-cam-box {
-  width: 680px;
-  height: 382px;
-}
-.postgame-canvas.cams-1 .await-cam-2 { display: none; }
-.postgame-canvas.cams-2 .await-cam-area .pg-cam-box {
-  width: 560px;
-  height: 315px;
-}
-.postgame-canvas.cams-0 .await-cam-area { display: none; }
 .postgame-canvas.cams-0 .await-body { grid-template-columns: 1fr; }

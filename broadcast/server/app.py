@@ -676,9 +676,19 @@ class BroadcastServerApp:
         self._current_match_id: str = self._compute_match_id()
         self._latest_montage_dir: Optional[Path] = None
         self._last_next_draft_poll_wall: float = 0.0
+        self._last_next_draft_wall: float = 0.0
+        self._last_completed_draft_id: Optional[str] = None
+        self._last_auto_swap_draft_id: Optional[str] = None
         self._last_external_draft_poll_wall: float = 0.0
         self._last_lcu_gameflow_poll_wall: float = 0.0
         self._last_obs_reconnect_wall: float = 0.0
+        self._last_obs_camera_align_key: Optional[Tuple[Any, ...]] = None
+        self._last_valid_live_frame: Optional[TelemetryFrame] = None
+        self._full_gold_history: List[Dict[str, Any]] = []
+        self._full_wp_history: List[Dict[str, Any]] = []
+        self._last_history_sample_t: float = -999.0
+        self._recorded_event_clip_ids: set[str] = set()
+        self._last_seen_ingestor_reset_seq: int = 0
         self._replay_sel_client: Any = None
         self._last_replay_selection_name: Optional[str] = None
         self._last_replay_sel_poll_wall: float = 0.0
@@ -697,10 +707,20 @@ class BroadcastServerApp:
         self._xelo_preview: Optional[Dict[str, Any]] = None
         self._game_plan_preview: Optional[Dict[str, Any]] = None
         self._draft_state: DraftState = self._build_initial_draft_state()
+        init_frame = TelemetryFrame()
+        init_frame.blue.tag = self.config.blue_team.tag
+        init_frame.blue.name = self.config.blue_team.name
+        init_frame.blue.logo_url = self.config.blue_team.logo_url
+        init_frame.blue.series_score = self.config.blue_team.series_score
+        init_frame.red.tag = self.config.red_team.tag
+        init_frame.red.name = self.config.red_team.name
+        init_frame.red.logo_url = self.config.red_team.logo_url
+        init_frame.red.series_score = self.config.red_team.series_score
         self._state: BroadcastState = BroadcastState(
             mode="live" if self.mode == "live" else "sim",
             config=self.config,
             draft=self._draft_state,
+            frame=init_frame,
         )
 
         # Case-insensitive asset filename index cache (folder -> {lower: Path})
@@ -1185,6 +1205,8 @@ class BroadcastServerApp:
                 res = self.obs_client.connect()
                 if inspect.isawaitable(res):
                     await asyncio.wait_for(res, timeout=3.0)
+                if getattr(self.obs_client, "connected", False):
+                    await self._on_obs_connected()
                 if (
                     getattr(self.obs_client, "connected", False)
                     and self.mode == "live"
@@ -1352,12 +1374,13 @@ class BroadcastServerApp:
             polled = await self._poll_ingestor(dt)
             frame, events, draft_update = polled
 
-        # 1b. If a live drafter.lol room URL is configured (even while in sim mode!), poll it at ~1Hz during draft
+        # 1b. If a live drafter.lol room URL is configured (even while in sim mode!), poll it at ~1Hz
+        #     across pregame, draft, awaiting_next_draft, and break so Game 2/3/4/5 auto-sync cleanly.
         if (
             self.config.draft_source.mode in ("auto", "drafter_lol")
             and bool(self.config.draft_source.drafter_lol_url)
             and self.show_flow is not None
-            and self.show_flow.state.phase in ("pregame", "draft")
+            and self.show_flow.state.phase in ("pregame", "draft", "awaiting_next_draft", "break")
         ):
             now_w = time.monotonic()
             if now_w - self._last_external_draft_poll_wall >= 1.0:
@@ -1365,6 +1388,13 @@ class BroadcastServerApp:
                 ext_draft = await self._poll_external_drafter_once()
                 if ext_draft is not None:
                     draft_update = ext_draft
+                    await self._maybe_apply_drafter_side_swap()
+                    if (
+                        self.show_flow.state.phase == "awaiting_next_draft"
+                        and self.config.features.auto_next_draft
+                        and ext_draft.phase not in ("IDLE", "COMPLETE")
+                    ):
+                        await self._start_next_draft_flow()
 
         if draft_update is not None:
             # Preserve skin choice, carried-over Hard-Fearless pool & analytics enrichments
@@ -1382,17 +1412,40 @@ class BroadcastServerApp:
             if self.mode == "sim" and not self.config.draft_source.drafter_lol_url:
                 self._sync_sim_draft_rosters(self._draft_state)
             self._enrich_draft_state()
+            if self._draft_state.phase == "COMPLETE":
+                st_info = self._build_draft_status()
+                if st_info.get("active_draft_id"):
+                    self._last_completed_draft_id = str(st_info["active_draft_id"])
 
         # 2. Enrich frame with Demon_Drafter models (LiveV2 WP + max_hp_est + item spikes)
         if frame is not None:
+            # Detect automatic live-client new-game reset (Game 2/3/4/5) BEFORE enriching
+            if self.mode == "live" and len(frame.players) >= 10 and frame.source_health.get("liveclient", False):
+                lc = getattr(self.ingestor, "live_client", None)
+                lc_reset_seq = int(getattr(lc, "last_auto_reset_seq", 0) or 0) if lc is not None else 0
+                clock_rewound_new_game = (
+                    self._last_live_t_game_s > 60.0 and (frame.t_game_s + 30.0 < self._last_live_t_game_s)
+                )
+                if (lc_reset_seq and lc_reset_seq != self._last_seen_ingestor_reset_seq) or clock_rewound_new_game:
+                    self._last_seen_ingestor_reset_seq = lc_reset_seq
+                    self._reset_per_game_runtime_trackers()
             # Always keep team tags/names aligned with active MatchConfig (e.g. AaB vs WHSK)
             frame.blue.tag = self.config.blue_team.tag
             frame.blue.name = self.config.blue_team.name
+            frame.blue.logo_url = self.config.blue_team.logo_url
+            frame.blue.series_score = self.config.blue_team.series_score
             frame.red.tag = self.config.red_team.tag
             frame.red.name = self.config.red_team.name
+            frame.red.logo_url = self.config.red_team.logo_url
+            frame.red.series_score = self.config.red_team.series_score
             if self.mode == "sim":
                 self._sync_sim_frame_rosters(frame, events)
             self._enrich_telemetry_frame(frame, events)
+            # Record valid live match snapshot & full-match gold/WP history (0:00 -> Nexus)
+            if len(frame.players) >= 10 and frame.t_game_s > 0.0 and (
+                self.mode != "live" or frame.source_health.get("liveclient", False)
+            ):
+                self._record_full_match_snapshot(frame)
         else:
             frame = self._state.frame
 
@@ -1403,26 +1456,31 @@ class BroadcastServerApp:
             state = self._state
         else:
             state = await self._advance_director_and_replay(frame, events, dt)
+            if len(self._full_gold_history) > len(state.gold_history):
+                state.gold_history = list(self._full_gold_history)
+                state.wp_history = list(self._full_wp_history)
 
         # 4. Advance ShowFlowController, DiscordCommsRecorder, Montage & Next-Draft polling
         await self._step_show_flow_and_comms(state, events, dt)
 
-        # 4a. If OBS just reconnected on this tick, sync OBS scene to the resolved phase
-        #     (always preferring Scene_Live when liveclient is active — never Scene_PreGame!).
-        if obs_just_reconnected and self.show_flow is not None:
-            liveclient_up = (
-                self.mode == "live"
-                and state.frame.source_health.get("liveclient", False)
-                and len(state.frame.players) >= 10
-            )
-            target_phase: ShowPhase = (
-                "live"
-                if (liveclient_up and self._manual_phase_lock is None)
-                else self.show_flow.state.phase
-            )
-            if state.replay.status != "playing":
-                logger.info("OBS WebSocket reconnected — syncing scene for phase=%s", target_phase)
-                await self._sync_obs_scene_for_phase(target_phase)
+        # 4a. If OBS just reconnected on this tick, auto-start Replay Buffer, align cameras,
+        #     and sync OBS scene to the resolved phase (always preferring Scene_Live when active).
+        if obs_just_reconnected:
+            await self._on_obs_connected()
+            if self.show_flow is not None:
+                liveclient_up = (
+                    self.mode == "live"
+                    and state.frame.source_health.get("liveclient", False)
+                    and len(state.frame.players) >= 10
+                )
+                target_phase: ShowPhase = (
+                    "live"
+                    if (liveclient_up and self._manual_phase_lock is None)
+                    else self.show_flow.state.phase
+                )
+                if state.replay.status != "playing":
+                    logger.info("OBS WebSocket reconnected — syncing scene for phase=%s", target_phase)
+                    await self._sync_obs_scene_for_phase(target_phase)
 
         # 4b. Advance Auto-Camera Director during live gameplay phase
         if self.camera_director is not None:
@@ -1712,9 +1770,13 @@ class BroadcastServerApp:
                 else:
                     sf.update_comms_telemetry(recording_active=False, level_db=-60.0)
 
-            # Accumulate finalized fights into ShowFlow
+            # Accumulate finalized fights into ShowFlow (normalizing ORDER/CHAOS -> team tags)
             if state.last_fight is not None and state.last_fight.fight_id != self._last_recorded_fight_id:
                 self._last_recorded_fight_id = state.last_fight.fight_id
+                if state.last_fight.objective_tag:
+                    state.last_fight.objective_tag = self._normalize_riot_team_text(state.last_fight.objective_tag)
+                if state.last_fight.multikill_tag:
+                    state.last_fight.multikill_tag = self._normalize_riot_team_text(state.last_fight.multikill_tag)
                 clip_path = self._lookup_archived_clip(state.last_fight.fight_id)
                 sf.record_fight_summary(state.last_fight, video_clip_path=clip_path)
 
@@ -1722,10 +1784,12 @@ class BroadcastServerApp:
             if self.director is not None and hasattr(self.director, "latest_fight_events"):
                 for fev in self.director.latest_fight_events:
                     if fev.kind == "SOLO_HIGHLIGHT":
+                        if fev.reason:
+                            fev.reason = self._normalize_riot_team_text(fev.reason)
                         clip_path = self._lookup_archived_clip(fev.fight_id)
                         sf.record_fight_event(fev, video_clip_path=clip_path)
 
-            # Forward FunnyComms & check for GameEnd event
+            # Forward FunnyComms, capture highlight clips on major live events & check for GameEnd
             game_end_ev: Optional[GameEvent] = None
             for ev in events:
                 if ev.event_name == "FunnyComms":
@@ -1740,6 +1804,8 @@ class BroadcastServerApp:
                             )
                 elif ev.event_name in ("GameEnd", "GameOver"):
                     game_end_ev = ev
+                elif ev.event_name in ("BaronKill", "DragonKill", "Multikill", "Ace", "FirstBlood"):
+                    self._capture_major_event_highlight(ev, sf)
 
             if game_end_ev is not None and self._game_ended_for_game != game_num:
                 winner = (game_end_ev.payload or {}).get("winner_side") or (
@@ -1770,7 +1836,18 @@ class BroadcastServerApp:
                     try:
                         started = await asyncio.to_thread(draft_wf.poll_next_draft_started)
                         if started:
-                            await self._start_next_draft_flow()
+                            # Guard against re-triggering on an already-finished previous game's COMPLETE draft
+                            polled_st = getattr(draft_wf, "_last_polled_state", None)
+                            st_meta = draft_wf.status() if hasattr(draft_wf, "status") else {}
+                            polled_id = str(st_meta.get("active_draft_id") or "")
+                            is_stale_completed = (
+                                polled_st is not None
+                                and getattr(polled_st, "phase", "") == "COMPLETE"
+                                and polled_id
+                                and polled_id == self._last_completed_draft_id
+                            )
+                            if not is_stale_completed:
+                                await self._start_next_draft_flow(from_auto_poll=True)
                     except Exception as exc:
                         logger.debug("poll_next_draft_started warning: %s", exc)
 
@@ -1852,6 +1929,34 @@ class BroadcastServerApp:
                     for i, fp in enumerate(red_f[:5])
                 ]
 
+        # Infer roles before loading stats if 5 champions are locked per side and roles weren't confirmed yet
+        if (
+            not draft_for_stats.roles_confirmed
+            and self.models is not None
+            and hasattr(self.models, "infer_roles")
+        ):
+            try:
+                from broadcast.ingest.draft_connectors import _reorder_picks_by_roles
+
+                b_champs = [p.champion_key or p.champion for p in draft_for_stats.picks_blue if (p.champion_key or p.champion)]
+                r_champs = [p.champion_key or p.champion for p in draft_for_stats.picks_red if (p.champion_key or p.champion)]
+                if len(b_champs) == 5 and len(r_champs) == 5:
+                    draft_for_stats.picks_blue = _reorder_picks_by_roles(
+                        draft_for_stats.picks_blue,
+                        self.models.infer_roles(self.config.blue_team.name, b_champs),
+                        self.config.blue_team.roster,
+                        self.models,
+                    )
+                    draft_for_stats.picks_red = _reorder_picks_by_roles(
+                        draft_for_stats.picks_red,
+                        self.models.infer_roles(self.config.red_team.name, r_champs),
+                        self.config.red_team.roster,
+                        self.models,
+                    )
+                    draft_for_stats.roles_confirmed = True
+            except Exception:
+                pass
+
         league_teams = None
         try:
             from broadcast.config.match_config import load_league_teams
@@ -1877,6 +1982,13 @@ class BroadcastServerApp:
 
         if built is None:
             built = self._fallback_loading_state(draft_for_stats)
+
+        # Normalize Riot internal champion names for display (e.g. "MonkeyKing" -> "Wukong")
+        for lp in list(built.blue_players) + list(built.red_players):
+            if str(lp.champion or "").strip().lower() == "monkeyking":
+                lp.champion = "Wukong"
+                if not lp.champion_key:
+                    lp.champion_key = "MonkeyKing"
 
         spec_delay = int(self.config.postgame_timing.spectator_delay_s)
         built.spectator_delay_s = spec_delay
@@ -2063,6 +2175,299 @@ class BroadcastServerApp:
                 self.show_flow.state.break_mics_muted = False
             self._state.show_flow.break_mics_muted = False
 
+        # Auto-position & size OBS caster cameras for the active show phase/layout
+        await self._auto_align_obs_cameras()
+
+    async def _on_obs_connected(self) -> None:
+        """Auto-start OBS Replay Buffer & auto-align OBS caster cameras on connect/reconnect."""
+        if self.obs_client is None:
+            return
+        if self.mode == "live" or self.config.obs.enabled:
+            if not getattr(self.obs_client, "replay_buffer_active", False) and hasattr(
+                self.obs_client, "start_replay_buffer"
+            ):
+                try:
+                    await self.obs_client.start_replay_buffer()
+                    logger.info("OBS Replay Buffer auto-started")
+                except Exception as exc:
+                    logger.debug("Auto StartReplayBuffer warning: %s", exc)
+        await self._auto_align_obs_cameras(force=True)
+
+    async def _auto_align_obs_cameras(self, *, force: bool = False) -> Dict[str, Any]:
+        """Automatically position, scale, layer, and toggle OBS caster cameras via OBS WebSocket v5."""
+        if self.obs_client is None or not hasattr(self.obs_client, "align_cameras_for_layout"):
+            return {"ok": False, "reason": "obs_client_unavailable"}
+        if not getattr(self.obs_client, "connected", False):
+            return {"ok": False, "reason": "obs_disconnected"}
+
+        from broadcast.config.match_config import CAMERA_CUTOUT_LAYOUTS
+
+        cs = self.config.caster_setup
+        phase = self.show_flow.state.phase if self.show_flow is not None else "live"
+        spotlight = (
+            self.show_flow.state.pregame_spotlight if self.show_flow is not None else "desk"
+        )
+        vdo_payload = self._build_vdo_links_payload()
+        vdo_casters = vdo_payload.get("casters") or []
+        vdo_co_caster_url = (
+            str(vdo_casters[1].get("obs_view_url") or "")
+            if len(vdo_casters) >= 2 and isinstance(vdo_casters[1], dict)
+            else None
+        )
+
+        align_key = (
+            phase,
+            spotlight,
+            int(cs.camera_count),
+            str(cs.caster1_obs_source or ""),
+            str(cs.caster2_obs_source or ""),
+            bool(cs.show_cams_in_draft),
+            bool(cs.show_cams_in_breakdown),
+            bool(self.config.features.caster_cameras),
+            str(vdo_co_caster_url or ""),
+        )
+        if not force and align_key == self._last_obs_camera_align_key:
+            return {"ok": True, "skipped": True}
+        self._last_obs_camera_align_key = align_key
+
+        try:
+            res = await self.obs_client.align_cameras_for_layout(
+                layouts=CAMERA_CUTOUT_LAYOUTS,
+                camera_count=cs.camera_count,
+                caster1_source=cs.caster1_obs_source or "",
+                caster2_source=cs.caster2_obs_source or "VDO_CoCaster_Cam",
+                show_cams_in_draft=cs.show_cams_in_draft,
+                show_cams_in_breakdown=cs.show_cams_in_breakdown,
+                caster_cameras_enabled=self.config.features.caster_cameras,
+                pregame_spotlight=spotlight,
+                active_phase=phase,
+                vdo_co_caster_url=vdo_co_caster_url,
+            )
+            if isinstance(res, dict):
+                disc_c1 = str(res.get("caster1_source") or "").strip()
+                if disc_c1 and not cs.caster1_obs_source:
+                    cs.caster1_obs_source = disc_c1
+                return res
+            return {"ok": True}
+        except Exception as exc:
+            logger.debug("OBS auto camera alignment warning: %s", exc)
+            return {"ok": False, "error": str(exc)}
+
+    def _reset_per_game_runtime_trackers(self) -> None:
+        """Reset per-game accumulators cleanly when a new live game starts (Game 2/3/4/5)."""
+        self._last_valid_live_frame = None
+        self._full_gold_history = []
+        self._full_wp_history = []
+        self._last_history_sample_t = -999.0
+        self._recorded_event_clip_ids.clear()
+        self._last_recorded_fight_id = None
+        self._comms_armed_for_game = None
+        self._hud_configured_for_game = None
+        self._hud_reverified_for_game = None
+        self._last_hud_verify_wall = 0.0
+        self._last_live_t_game_s = -1.0
+        self._game_ended_for_game = None
+        if self.director is not None:
+            self.director.reset()
+            self.director.config = self.config
+        if self.replay_controller is not None:
+            self.replay_controller.reset(clear_archive=True)
+        if self.camera_director is not None:
+            self.camera_director.reset()
+
+    def _record_full_match_snapshot(self, frame: TelemetryFrame) -> None:
+        """Snapshot the last valid live frame and full-match 0:00->Nexus gold/WP history."""
+        self._last_valid_live_frame = frame.model_copy(deep=True)
+        t_s = round(float(frame.t_game_s), 1)
+        if t_s < self._last_history_sample_t - 10.0:
+            # Backward seek in sim or new game -> reset full history
+            self._full_gold_history = []
+            self._full_wp_history = []
+            self._last_history_sample_t = -999.0
+        if not self._full_gold_history or (t_s - self._last_history_sample_t) >= 5.0:
+            self._last_history_sample_t = t_s
+            diff = int(frame.blue.gold - frame.red.gold)
+            wp = round(max(0.01, min(0.99, float(frame.win_prob_blue))), 4)
+            if not self._full_gold_history and t_s > 5.0:
+                self._full_gold_history.append({"t": 0.0, "diff": 0, "event": None})
+                self._full_wp_history.append({"t": 0.0, "wp_blue": 0.5})
+            self._full_gold_history.append({"t": t_s, "diff": diff, "event": None})
+            self._full_wp_history.append({"t": t_s, "wp_blue": wp})
+            # Cap at 600 points via even thinning (keeps full 0:00 -> Nexus span without ever chopping 0-22m)
+            if len(self._full_gold_history) > 600:
+                self._full_gold_history = self._full_gold_history[::2] + [self._full_gold_history[-1]]
+                self._full_wp_history = self._full_wp_history[::2] + [self._full_wp_history[-1]]
+
+    def _normalize_riot_team_text(self, text: str) -> str:
+        """Replace raw Riot ORDER/CHAOS strings with configured Blue/Red team tags."""
+        out = str(text or "")
+        if not out:
+            return out
+        b_tag = self.config.blue_team.tag or "BLUE"
+        r_tag = self.config.red_team.tag or "RED"
+        out = re.sub(r"\bORDER\b", b_tag, out, flags=re.IGNORECASE)
+        out = re.sub(r"\bCHAOS\b", r_tag, out, flags=re.IGNORECASE)
+        return out
+
+    def _capture_major_event_highlight(self, ev: GameEvent, sf: Any) -> None:
+        """Record highlight moments & archive OBS replay clips on major live events (Baron/Dragon/Ace/Multikill)."""
+        ev_name = str(ev.event_name or "")
+        pl = ev.payload or {}
+        if ev_name == "Multikill":
+            streak = int(pl.get("KillStreak") or pl.get("kill_streak") or pl.get("multikill") or 0)
+            if streak < 3:
+                return
+        t_s = float(ev.t_game_s or 0.0)
+        bucket = int(t_s // 10)
+        ev_id = f"ev_{ev_name.lower()}_{bucket}"
+        if ev_id in self._recorded_event_clip_ids:
+            return
+        self._recorded_event_clip_ids.add(ev_id)
+
+        team_raw = str(pl.get("team") or pl.get("AcingTeam") or pl.get("KillerTeam") or "").strip()
+        team_label = self._normalize_riot_team_text(team_raw) if team_raw else ""
+        stolen = bool(pl.get("Stolen") or pl.get("stolen"))
+        if ev_name == "BaronKill":
+            reason = "BARON STEAL" if stolen else f"{team_label} BARON NASHOR".strip()
+            score = 0.94 if stolen else 0.84
+        elif ev_name == "DragonKill":
+            dtype = str(pl.get("DragonType") or pl.get("dragon_type") or "DRAGON").upper()
+            reason = f"{dtype} STEAL" if stolen else f"{team_label} {dtype} DRAKE".strip()
+            score = 0.90 if stolen else 0.72
+        elif ev_name == "Ace":
+            reason = f"ACE · {team_label}".strip(" ·") if team_label else "CLEAN TEAM ACE"
+            score = 0.93
+        elif ev_name == "Multikill":
+            streak = int(pl.get("KillStreak") or pl.get("kill_streak") or 3)
+            label = {3: "TRIPLE KILL", 4: "QUADRA KILL", 5: "PENTAKILL"}.get(streak, "MULTIKILL")
+            killer = str(pl.get("KillerName") or pl.get("killer") or "").split("#", 1)[0].strip()
+            reason = f"{killer} {label}".strip() if killer else label
+            score = 0.96 if streak >= 5 else (0.90 if streak == 4 else 0.82)
+        else:
+            reason = "FIRST BLOOD"
+            score = 0.70
+
+        reason = self._normalize_riot_team_text(reason)
+        try:
+            from broadcast.director.teamfight import FightEvent
+
+            fev = FightEvent(
+                kind="SOLO_HIGHLIGHT",
+                fight_id=ev_id,
+                t_start_s=max(0.0, t_s - 6.0),
+                t_end_s=t_s + 2.0,
+                highlight_score=score,
+                objective_contested=stolen or ev_name in ("BaronKill", "DragonKill"),
+                reason=reason,
+            )
+            clip_path = self._lookup_archived_clip(ev_id)
+            sf.record_fight_event(fev, video_clip_path=clip_path)
+
+            rc = self.replay_controller
+            if rc is not None:
+                if (
+                    rc.enabled
+                    and rc.state.status == "idle"
+                    and score >= 0.82
+                ):
+                    rc.on_fight_event(fev)
+                elif (
+                    self.config.features.postgame_montage
+                    and getattr(self.obs_client, "connected", False)
+                    and hasattr(rc, "capture_highlight_clip")
+                ):
+                    try:
+                        asyncio.get_running_loop().create_task(
+                            self._archive_highlight_event_clip(ev_id),
+                            name=f"archive-clip-{ev_id}",
+                        )
+                    except RuntimeError:
+                        pass
+        except Exception as exc:
+            logger.debug("Major event highlight capture warning: %s", exc)
+
+    async def _archive_highlight_event_clip(self, fight_id: str) -> None:
+        if self.replay_controller is None or not hasattr(self.replay_controller, "capture_highlight_clip"):
+            return
+        try:
+            await asyncio.sleep(2.5)
+            path = await self.replay_controller.capture_highlight_clip(fight_id)
+            if path and self.show_flow is not None:
+                self.show_flow.attach_video_clip(fight_id, path)
+        except Exception as exc:
+            logger.debug("Background highlight clip archive warning (%s): %s", fight_id, exc)
+
+    def _build_draft_status(self) -> Dict[str, Any]:
+        """Return live drafter.lol / LCU auto-sync status for Companion Deck & state.draft_status."""
+        draft_wf = self._get_draft_waterfall(create=False)
+        if draft_wf is not None and hasattr(draft_wf, "status"):
+            try:
+                st = draft_wf.status()
+                if isinstance(st, dict):
+                    return st
+            except Exception:
+                pass
+        return {
+            "connected": False,
+            "active_tier": "companion",
+            "source_mode": self.config.draft_source.mode,
+            "room_url": self.config.draft_source.drafter_lol_url,
+            "series_slug": None,
+            "active_draft_id": None,
+            "active_game_index": 0,
+            "total_games": 0,
+            "ws_connected": False,
+            "room_done": False,
+            "blue_name": self.config.blue_team.name,
+            "red_name": self.config.red_team.name,
+            "side_swap_detected": False,
+            "last_error": None,
+        }
+
+    async def _maybe_apply_drafter_side_swap(self) -> bool:
+        """Auto-swap Blue/Red TeamIdentity when drafter.lol shows teams swapped sides for Game N."""
+        st = self._build_draft_status()
+        if not st.get("side_swap_detected"):
+            return False
+        draft_id = str(st.get("active_draft_id") or f"g{self.config.game_number}")
+        if draft_id == self._last_auto_swap_draft_id:
+            return False
+        self._last_auto_swap_draft_id = draft_id
+
+        old_blue = self.config.blue_team.model_copy(deep=True)
+        old_red = self.config.red_team.model_copy(deep=True)
+        old_blue.color = "#EE3E54"
+        old_red.color = "#2B7FFF"
+        self.config.blue_team = old_red
+        self.config.red_team = old_blue
+        self._state.config = self.config
+
+        if self.show_flow is not None:
+            self.show_flow.config = self.config
+        if self.director is not None:
+            self.director.config = self.config
+        if self.ingestor is not None and hasattr(self.ingestor, "update_config"):
+            try:
+                self.ingestor.update_config(self.config)
+            except Exception:
+                pass
+        if self._external_draft_wf is not None and hasattr(self._external_draft_wf, "update_config"):
+            try:
+                self._external_draft_wf.update_config(self.config)
+            except Exception:
+                pass
+
+        self._refresh_pregame_models()
+        logger.info(
+            "Auto-detected Blue/Red side swap from drafter.lol (%s): Blue=%s (%d) vs Red=%s (%d)",
+            draft_id,
+            self.config.blue_team.tag,
+            self.config.blue_team.series_score,
+            self.config.red_team.tag,
+            self.config.red_team.series_score,
+        )
+        return True
+
     async def _trigger_game_end(
         self,
         *,
@@ -2085,6 +2490,19 @@ class BroadcastServerApp:
                 self.ingestor.pause()
             except Exception:
                 pass
+
+        # In live mode, Riot disconnects :2999 immediately on Nexus explosion — always preserve
+        # the last valid live TelemetryFrame & full-match gold/WP history so post-game stats are 100% real!
+        if self.mode == "live" and self._last_valid_live_frame is not None:
+            if len(self._state.frame.players) < 10 or self._state.frame.t_game_s <= 0.0:
+                self._state.frame = self._last_valid_live_frame.model_copy(deep=True)
+        if len(self._full_gold_history) > len(self._state.gold_history):
+            self._state.gold_history = list(self._full_gold_history)
+            self._state.wp_history = list(self._full_wp_history)
+        self._state.frame.blue.tag = self.config.blue_team.tag
+        self._state.frame.blue.name = self.config.blue_team.name
+        self._state.frame.red.tag = self.config.red_team.tag
+        self._state.frame.red.name = self.config.red_team.name
 
         w_side = winner_side if winner_side in ("blue", "red") else None
         summary = self.show_flow.on_game_end(
@@ -2121,6 +2539,51 @@ class BroadcastServerApp:
         include_comms = bool(self.config.features.discord_comms)
         include_funny = bool(self.config.features.funny_moments)
 
+        # Hydrate highlights with all real archived OBS clips from ReplayController (and synthesize
+        # HighlightMoments for archived clips that didn't come from a 5v5 FightSummary).
+        archived_map: Dict[str, str] = {}
+        if self.replay_controller is not None:
+            raw_arch = getattr(self.replay_controller, "archived_clips", None)
+            if isinstance(raw_arch, dict):
+                archived_map = {str(k): str(v) for k, v in raw_arch.items() if v}
+
+        existing_ids = {h.moment_id for h in extra_hl}
+        for h in extra_hl:
+            if not h.video_clip_path and h.moment_id in archived_map:
+                h.video_clip_path = archived_map[h.moment_id]
+            if h.video_clip_path and not h.video_url:
+                try:
+                    cp = Path(str(h.video_clip_path))
+                    if cp.is_file() and cp.stat().st_size > 1024:
+                        h.video_url = f"/api/clips/{quote(cp.name, safe='')}"
+                except OSError:
+                    pass
+
+        for idx_a, (fid, fpath) in enumerate(archived_map.items()):
+            if fid in existing_ids:
+                continue
+            try:
+                cp = Path(str(fpath))
+                if not (cp.is_file() and cp.stat().st_size > 1024):
+                    continue
+                extra_hl.append(
+                    HighlightMoment(
+                        moment_id=fid,
+                        t_start_s=float(idx_a * 30.0),
+                        t_end_s=float(idx_a * 30.0 + clip_dur),
+                        kind="teamfight",
+                        title=self._normalize_riot_team_text(fid.replace("_", " ").upper()),
+                        subtitle="Archived Game Replay Clip",
+                        score=0.80,
+                        duration_s=clip_dur,
+                        video_clip_path=cp.resolve().as_posix(),
+                        video_url=f"/api/clips/{quote(cp.name, safe='')}",
+                    )
+                )
+                existing_ids.add(fid)
+            except OSError:
+                continue
+
         try:
             if self.montage_builder is not None:
                 build_kwargs: Dict[str, Any] = {
@@ -2149,19 +2612,40 @@ class BroadcastServerApp:
                     ):
                         valid_mp4_url = None
 
-                # In live mode, if no valid stitched MP4, archived clip, or comms WAV exists,
-                # skip montage cleanly so OBS is NEVER stranded on an empty Scene_Montage.
+                # Build browser-playable sequential HTTP clip list (works even when ffmpeg is missing!)
                 final_highlights = list(res.highlights)
-                if self.mode == "live" and not valid_mp4_url:
-                    has_playable_media = any(
-                        (
-                            h.video_clip_path
-                            and Path(h.video_clip_path).is_file()
-                            and Path(h.video_clip_path).stat().st_size > 1024
-                        )
-                        or bool(h.comms_audio_url)
+                for h in final_highlights:
+                    if h.title:
+                        h.title = self._normalize_riot_team_text(h.title)
+                    if not h.video_url and h.video_clip_path:
+                        try:
+                            cp = Path(str(h.video_clip_path))
+                            if cp.is_file() and cp.stat().st_size > 1024:
+                                h.video_url = f"/api/clips/{quote(cp.name, safe='')}"
+                        except OSError:
+                            pass
+
+                montage_clips: List[Dict[str, Any]] = list(getattr(res, "montage_clips", []) or [])
+                if not montage_clips:
+                    montage_clips = [
+                        {
+                            "moment_id": h.moment_id,
+                            "url": h.video_url,
+                            "title": h.title,
+                            "subtitle": h.subtitle,
+                            "t_start_s": h.t_start_s,
+                            "duration_s": h.duration_s,
+                            "kind": h.kind,
+                            "comms_audio_url": h.comms_audio_url,
+                        }
                         for h in final_highlights
-                    )
+                        if h.video_url
+                    ]
+
+                # In live mode, if no valid stitched MP4, HTTP clip playlist, or comms WAV exists,
+                # skip montage cleanly so OBS is NEVER stranded on an empty Scene_Montage.
+                if self.mode == "live" and not valid_mp4_url and not montage_clips:
+                    has_playable_media = any(bool(h.comms_audio_url) for h in final_highlights)
                     if not has_playable_media:
                         final_highlights = []
 
@@ -2169,19 +2653,21 @@ class BroadcastServerApp:
                     new_ph = self.show_flow.set_montage_ready(
                         final_highlights,
                         montage_video_url=valid_mp4_url,
+                        montage_clips=montage_clips,
                     )
                     if new_ph is not None:
                         await self._sync_obs_scene_for_phase(new_ph)
                     self._sync_state_with_show_flow(self._state)
                     await self.ws_hub.broadcast_state(self._state)
                 logger.info(
-                    "Montage ready for %s: %d clips in %s (comms=%s, funny=%s, mp4=%s)",
+                    "Montage ready for %s: %d clips (%d video URLs) in %s (comms=%s, funny=%s, mp4=%s)",
                     match_id,
                     len(final_highlights),
+                    len(montage_clips),
                     res.output_dir,
                     include_comms,
                     include_funny,
-                    valid_mp4_url or "browser-reel",
+                    valid_mp4_url or ("sequential-mp4" if montage_clips else "browser-reel"),
                 )
                 return
         except asyncio.CancelledError:
@@ -2191,11 +2677,30 @@ class BroadcastServerApp:
 
         # Fallback: mark existing highlights ready even if builder threw
         if self.show_flow is not None:
-            self.show_flow.set_montage_ready(extra_hl)
+            fb_clips = [
+                {
+                    "moment_id": h.moment_id,
+                    "url": h.video_url,
+                    "title": h.title,
+                    "subtitle": h.subtitle,
+                    "t_start_s": h.t_start_s,
+                    "duration_s": h.duration_s,
+                    "kind": h.kind,
+                    "comms_audio_url": h.comms_audio_url,
+                }
+                for h in extra_hl
+                if h.video_url
+            ]
+            self.show_flow.set_montage_ready(extra_hl, montage_clips=fb_clips)
             self._sync_state_with_show_flow(self._state)
             await self.ws_hub.broadcast_state(self._state)
 
-    async def _start_next_draft_flow(self) -> Dict[str, Any]:
+    async def _start_next_draft_flow(self, *, from_auto_poll: bool = False) -> Dict[str, Any]:
+        now_w = time.monotonic()
+        if from_auto_poll and (now_w - self._last_next_draft_wall) < 5.0:
+            return {"game_number": self.config.game_number, "debounced": True}
+        self._last_next_draft_wall = now_w
+
         info: Dict[str, Any] = {}
         self._manual_phase_lock = None
         self._last_recorded_fight_id = None
@@ -2206,6 +2711,12 @@ class BroadcastServerApp:
         self._last_live_t_game_s = -1.0
         self._game_ended_for_game = None
         self._loading_entered_for_game = None
+        self._last_valid_live_frame = None
+        self._full_gold_history = []
+        self._full_wp_history = []
+        self._last_history_sample_t = -999.0
+        self._recorded_event_clip_ids.clear()
+        self._last_auto_swap_draft_id = None
         self._loading_state = LoadingScreenState(
             spectator_delay_s=self.config.postgame_timing.spectator_delay_s,
             delay_remaining_s=float(self.config.postgame_timing.spectator_delay_s),
@@ -2216,8 +2727,25 @@ class BroadcastServerApp:
             self.config = self.show_flow.config
             self._state.config = self.config
 
+        # Reset full live ingestor (LiveClient gold/towers/event_id + CV + WP + DraftWaterfall) for Game N+1
+        if self.ingestor is not None and hasattr(self.ingestor, "reset_for_new_game"):
+            try:
+                self.ingestor.reset_for_new_game(
+                    game_number=self.config.game_number,
+                    burned_champions=self.config.fearless_burned,
+                )
+            except Exception as exc:
+                logger.debug("ingestor.reset_for_new_game warning: %s", exc)
+        elif self.ingestor is not None:
+            lc = getattr(self.ingestor, "live_client", None)
+            if lc is not None and hasattr(lc, "reset_for_new_game"):
+                try:
+                    lc.reset_for_new_game()
+                except Exception:
+                    pass
+
         # Reset DraftWaterfall / DraftState for Game N+1 with updated Hard-Fearless pool
-        draft_wf = getattr(self.ingestor, "draft", None)
+        draft_wf = self._get_draft_waterfall(create=False)
         if draft_wf is not None and hasattr(draft_wf, "reset_for_next_game"):
             try:
                 self._draft_state = draft_wf.reset_for_next_game(
@@ -2228,6 +2756,19 @@ class BroadcastServerApp:
                 self._draft_state = self._build_initial_draft_state()
         else:
             self._draft_state = self._build_initial_draft_state()
+
+        if (
+            self._external_draft_wf is not None
+            and self._external_draft_wf is not draft_wf
+            and hasattr(self._external_draft_wf, "reset_for_next_game")
+        ):
+            try:
+                self._external_draft_wf.reset_for_next_game(
+                    self.config.game_number,
+                    burned_champions=self.config.fearless_burned,
+                )
+            except Exception:
+                pass
 
         self._draft_state.phase = "BAN_PHASE_1"
         self._draft_state.fearless_burned = list(self.config.fearless_burned)
@@ -2291,13 +2832,15 @@ class BroadcastServerApp:
             ),
             players=[],
         )
+        self._state.gold_history = []
+        self._state.wp_history = []
 
         if self.director is not None:
             self.director.reset()
             self.director.config = self.config
             self.director.draft = self._draft_state
         if self.replay_controller is not None:
-            self.replay_controller.reset()
+            self.replay_controller.reset(clear_archive=True)
         if self.camera_director is not None:
             self.camera_director.reset()
             self._state.camera = self.camera_director.state(0.0)
@@ -2902,6 +3445,7 @@ class BroadcastServerApp:
     def _attach_runtime_statuses(self, state: BroadcastState) -> None:
         state.obs_status = self._get_obs_status()
         state.sim_status = self._get_sim_status()
+        state.draft_status = self._build_draft_status()
         self._sync_state_with_show_flow(state)
         self._update_music_state(state)
         state.health = self._build_health_dict()
@@ -3095,6 +3639,7 @@ class BroadcastServerApp:
                 else {"active": False}
             ),
             "obs": self._get_obs_status().model_dump(),
+            "drafter": self._build_draft_status(),
             "models": self.models.health() if self.models is not None else {"available": False},
         }
 
@@ -3269,6 +3814,8 @@ class BroadcastServerApp:
                     funny_threshold_db=self.config.comms.funny_threshold_db,
                 )
             await self._apply_features_live(self.config.features)
+            if "caster_setup" in patch or "features" in patch:
+                await self._auto_align_obs_cameras(force=True)
             if payload.get("persist"):
                 try:
                     self._persist_match_config()
@@ -3287,6 +3834,8 @@ class BroadcastServerApp:
                     merged[k] = bool(v)
             new_features = FeatureToggles.model_validate(merged)
             await self._apply_features_live(new_features)
+            if "caster_cameras" in raw_patch:
+                await self._auto_align_obs_cameras(force=True)
             if payload.get("persist", True):
                 try:
                     self._persist_match_config()
@@ -3298,6 +3847,7 @@ class BroadcastServerApp:
         elif action == "reset_features":
             new_features = FeatureToggles()
             await self._apply_features_live(new_features)
+            await self._auto_align_obs_cameras(force=True)
             if payload.get("persist", True):
                 try:
                     self._persist_match_config()
@@ -3444,14 +3994,42 @@ class BroadcastServerApp:
                     casters=payload.get("casters"),
                     show_cams_in_draft=payload.get("show_cams_in_draft"),
                     show_cams_in_breakdown=payload.get("show_cams_in_breakdown"),
+                    caster1_obs_source=payload.get("caster1_obs_source"),
+                    caster2_obs_source=payload.get("caster2_obs_source"),
                 )
                 self.config = self.show_flow.config
             else:
                 self.config = merge_match_config(self.config, {"caster_setup": payload})
                 updated = self.config.caster_setup.model_dump()
             self._state.config = self.config
-            result["caster_setup"] = updated
+            result["obs_alignment"] = await self._auto_align_obs_cameras(force=True)
+            result["caster_setup"] = self.config.caster_setup.model_dump()
             result["vdo_links"] = self._build_vdo_links_payload()
+
+        elif action == "auto_align_obs_cameras":
+            cs = self.config.caster_setup
+            if payload.get("caster1_obs_source") is not None:
+                cs.caster1_obs_source = str(payload["caster1_obs_source"]).strip()
+            if payload.get("caster2_obs_source") is not None:
+                cs.caster2_obs_source = str(payload["caster2_obs_source"]).strip() or "VDO_CoCaster_Cam"
+            if payload.get("camera_count") is not None:
+                cs.camera_count = max(0, min(2, int(payload["camera_count"])))
+            self._state.config = self.config
+            result["obs_alignment"] = await self._auto_align_obs_cameras(force=True)
+            result["caster_setup"] = cs.model_dump()
+
+        elif action == "start_replay_buffer":
+            if self.obs_client is not None and hasattr(self.obs_client, "start_replay_buffer"):
+                try:
+                    await self.obs_client.start_replay_buffer()
+                    result["started"] = True
+                except Exception as exc:
+                    result["ok"] = False
+                    result["error"] = str(exc)
+            else:
+                result["ok"] = False
+                result["error"] = "OBS client unavailable"
+            result["obs_status"] = self._get_obs_status().model_dump()
 
         elif action == "set_pregame_spotlight":
             raw_sp = str(payload.get("team") or payload.get("mode") or payload.get("spotlight") or "desk").lower().strip()
@@ -3462,6 +4040,7 @@ class BroadcastServerApp:
             if self.show_flow is not None:
                 self.show_flow.state.pregame_spotlight = raw_sp  # type: ignore[assignment]
             self._state.show_flow.pregame_spotlight = raw_sp  # type: ignore[assignment]
+            result["obs_alignment"] = await self._auto_align_obs_cameras(force=True)
             result["pregame_spotlight"] = raw_sp
 
         elif action == "set_draft_source":
@@ -3491,6 +4070,7 @@ class BroadcastServerApp:
             if url and str(url).strip() and raw_mode in ("auto", "drafter_lol") and payload.get("poll_now", True):
                 ext_draft = await self._poll_external_drafter_once()
                 if ext_draft is not None:
+                    await self._maybe_apply_drafter_side_swap()
                     skin = self._draft_state.skin
                     self._draft_state = ext_draft
                     self._draft_state.skin = skin
@@ -3503,6 +4083,7 @@ class BroadcastServerApp:
 
             self._state.config = self.config
             result["draft_source"] = ds
+            result["draft_status"] = self._build_draft_status()
 
         elif action == "trigger_game_end":
             summary = await self._trigger_game_end(winner_side=payload.get("winner_side"))
@@ -3957,6 +4538,16 @@ class BroadcastServerApp:
         if norm_path == "/api/vdo-links" and method in ("GET", "HEAD"):
             return json_response(self._build_vdo_links_payload())
 
+        if norm_path == "/api/obs/inputs" and method in ("GET", "HEAD"):
+            return json_response(await self._handle_obs_inputs_request())
+
+        if raw_path.startswith("/api/clips/") and method in ("GET", "HEAD"):
+            clip_fname = raw_path[len("/api/clips/") :]
+            return self._serve_archived_clip(
+                clip_fname,
+                range_header=headers.get("range"),
+            )
+
         if norm_path == "/api/teams" and method in ("GET", "HEAD"):
             try:
                 from broadcast.config.match_config import load_league_teams
@@ -4252,31 +4843,79 @@ class BroadcastServerApp:
                 ],
                 "cutout_boxes_1080p": {},
             }
-        # Ensure exact 1080p pregame/postgame/draft cutout boxes matching pregame.css & postgame.css
-        payload["cutouts_1080p_exact"] = {
-            "pregame": {
-                "1_cam": [{"id": "caster1", "x": 512, "y": 184, "w": 896, "h": 504}],
-                "2_cam": [
-                    {"id": "caster1", "x": 224, "y": 216, "w": 720, "h": 405},
-                    {"id": "caster2", "x": 976, "y": 216, "w": 720, "h": 405},
-                ],
-            },
-            "postgame_debrief": {
-                "1_cam": [{"id": "caster1", "x": 1404, "y": 360, "w": 488, "h": 274}],
-                "2_cam": [
-                    {"id": "caster1", "x": 1404, "y": 210, "w": 488, "h": 274},
-                    {"id": "caster2", "x": 1404, "y": 500, "w": 488, "h": 274},
-                ],
-            },
-            "postgame_breakdown": {
-                "1_cam": [{"id": "caster1", "x": 1528, "y": 140, "w": 360, "h": 202}],
-                "2_cam": [
-                    {"id": "caster1", "x": 1528, "y": 140, "w": 360, "h": 202},
-                    {"id": "caster2", "x": 1528, "y": 356, "w": 360, "h": 202},
-                ],
-            },
-        }
+        # Always use the single-source-of-truth CAMERA_CUTOUT_LAYOUTS matching OBS + pregame/draft/postgame CSS
+        from broadcast.config.match_config import CAMERA_CUTOUT_LAYOUTS
+
+        payload["cutouts_1080p_exact"] = CAMERA_CUTOUT_LAYOUTS
         return payload
+
+    async def _handle_obs_inputs_request(self) -> Dict[str, Any]:
+        """Return OBS input sources (camera candidates highlighted) & 1080p cutout layouts."""
+        from broadcast.config.match_config import CAMERA_CUTOUT_LAYOUTS
+
+        cs = self.config.caster_setup
+        inputs: List[Dict[str, Any]] = []
+        connected = bool(getattr(self.obs_client, "connected", False)) if self.obs_client is not None else False
+        is_mock = "Mock" in type(self.obs_client).__name__ if self.obs_client is not None else True
+        if self.obs_client is not None and hasattr(self.obs_client, "get_input_list"):
+            try:
+                inputs = await self.obs_client.get_input_list()
+            except Exception as exc:
+                logger.debug("get_input_list warning: %s", exc)
+        return {
+            "ok": True,
+            "connected": connected,
+            "mock": is_mock,
+            "inputs": inputs,
+            "caster1_obs_source": cs.caster1_obs_source,
+            "caster2_obs_source": cs.caster2_obs_source,
+            "layouts": CAMERA_CUTOUT_LAYOUTS,
+        }
+
+    def _serve_archived_clip(
+        self,
+        rel_name: str,
+        *,
+        range_header: Optional[str] = None,
+    ) -> HttpResponse:
+        """Safely serve archived OBS replay video clips (.mp4/.mkv/.webm) with Range 206 support."""
+        cleaned = rel_name.replace("\\", "/").strip("/")
+        if (
+            not cleaned
+            or "/" in cleaned
+            or "\\" in cleaned
+            or ".." in cleaned
+            or "\x00" in cleaned
+            or ":" in cleaned
+        ):
+            return text_response("Forbidden clip path\n", status=403)
+        if Path(cleaned).suffix.lower() not in (".mp4", ".mkv", ".webm"):
+            return text_response("Unsupported clip file type\n", status=403)
+
+        search_dirs: List[Path] = []
+        try:
+            arch_dir = Path(self.config.obs.highlight_archive_dir).resolve()
+            if arch_dir.is_dir():
+                search_dirs.append(arch_dir)
+        except Exception:
+            pass
+        if self._latest_montage_dir is not None and self._latest_montage_dir.is_dir():
+            if self._latest_montage_dir not in search_dirs:
+                search_dirs.append(self._latest_montage_dir)
+        if self.montage_runtime_dir.is_dir():
+            if self.montage_runtime_dir not in search_dirs:
+                search_dirs.append(self.montage_runtime_dir)
+
+        for folder in search_dirs:
+            candidate = self._safe_resolve(folder, cleaned)
+            if candidate is not None and candidate.is_file():
+                return self._file_response(
+                    candidate,
+                    cache_control="no-store",
+                    range_header=range_header,
+                    fallback_content_type="video/mp4",
+                )
+        return text_response(f"Clip not found: {cleaned}\n", status=404)
 
     def _serve_montage_media(
         self,

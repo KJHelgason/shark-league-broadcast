@@ -16,7 +16,7 @@ import base64
 import hashlib
 import json
 import uuid
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 import websockets
 
@@ -41,6 +41,28 @@ BREAK_AUDIO_KINDS = {
 }
 BREAK_AUDIO_KEYWORDS = ("mic", "voice", "discord", "caster", "aux")
 BREAK_AUDIO_EXCLUDES = ("replay_media", "montage_media", "music", "bgm")
+CAMERA_INPUT_KINDS = {
+    "dshow_input",
+    "av_capture_input",
+    "v4l2_input",
+    "macos-avcapture",
+    "ndi_source",
+    "decklink-input",
+}
+CAMERA_NAME_KEYWORDS = ("cam", "webcam", "facecam", "vdo", "caster", "video capture")
+
+
+def is_camera_obs_input(input_name: str, input_kind: str = "") -> bool:
+    """Return True if an OBS input looks like a caster webcam / VDO.Ninja camera feed."""
+    low_name = str(input_name or "").strip().lower()
+    low_kind = str(input_kind or "").strip().lower()
+    if not low_name:
+        return False
+    if low_name.startswith(("overlay_", "audio_", "replay_", "league_")):
+        return False
+    if low_kind in CAMERA_INPUT_KINDS:
+        return True
+    return any(kw in low_name for kw in CAMERA_NAME_KEYWORDS)
 
 
 def is_break_mutable_input(input_name: str, input_kind: str = "") -> bool:
@@ -344,6 +366,281 @@ class OBSWebSocketClient:
             except Exception:
                 continue
         return restored
+
+    # ------------------------------------------------------------------
+    # Automated OBS Camera Positioning, Sizing & Discovery
+    # ------------------------------------------------------------------
+
+    async def get_input_list(self) -> List[Dict[str, Any]]:
+        """Return all OBS inputs tagged with `is_camera` for Companion picker & auto-discovery."""
+        if not self._connected:
+            return []
+        try:
+            data = await self.request("GetInputList", timeout=2.0)
+        except Exception:
+            return []
+        out: List[Dict[str, Any]] = []
+        for item in data.get("inputs") or []:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("inputName") or "").strip()
+            kind = str(item.get("inputKind") or item.get("unversionedInputKind") or "").strip()
+            if not name:
+                continue
+            out.append(
+                {
+                    "name": name,
+                    "kind": kind,
+                    "is_camera": is_camera_obs_input(name, kind),
+                }
+            )
+        return out
+
+    async def discover_camera_source(
+        self, preferred: str = "", *, exclude: Tuple[str, ...] = ()
+    ) -> Optional[str]:
+        """Resolve an OBS camera input: exact preferred match first, else first dshow/webcam input."""
+        inputs = await self.get_input_list()
+        if not inputs:
+            return preferred.strip() or None
+        excl = {e.strip().lower() for e in exclude if e}
+        pref = str(preferred or "").strip()
+        if pref:
+            for inp in inputs:
+                if inp["name"].lower() == pref.lower():
+                    return inp["name"]
+        # Prefer native hardware webcam inputs (dshow_input / av_capture_input / v4l2_input)
+        for inp in inputs:
+            if inp["name"].lower() in excl:
+                continue
+            if inp["kind"].lower() in CAMERA_INPUT_KINDS:
+                return inp["name"]
+        # Secondary fallback: any input whose name looks like a webcam/camera
+        for inp in inputs:
+            if inp["name"].lower() in excl:
+                continue
+            if inp["is_camera"]:
+                return inp["name"]
+        return None
+
+    async def get_scene_item_list(self, scene_name: str) -> List[Dict[str, Any]]:
+        if not self._connected:
+            return []
+        try:
+            data = await self.request("GetSceneItemList", {"sceneName": scene_name}, timeout=2.0)
+            return list(data.get("sceneItems") or [])
+        except Exception:
+            return []
+
+    async def ensure_scene_item_below_overlay(
+        self, scene_name: str, source_name: str, overlay_name: str
+    ) -> Optional[int]:
+        """Ensure `source_name` exists in `scene_name` and is layered below `overlay_name`."""
+        if not self._connected or not source_name:
+            return None
+        items = await self.get_scene_item_list(scene_name)
+        item_id: Optional[int] = None
+        src_idx: Optional[int] = None
+        ov_idx: Optional[int] = None
+        for idx, it in enumerate(items):
+            sname = str(it.get("sourceName") or "")
+            if sname == source_name:
+                item_id = int(it.get("sceneItemId"))
+                src_idx = idx
+            elif sname == overlay_name:
+                ov_idx = idx
+        if item_id is None:
+            try:
+                created = await self.request(
+                    "CreateSceneItem",
+                    {
+                        "sceneName": scene_name,
+                        "sourceName": source_name,
+                        "sceneItemEnabled": False,
+                    },
+                    timeout=2.0,
+                )
+                item_id = int(created.get("sceneItemId"))
+                # Newly created scene items sit on top -> move below overlay immediately
+                await self.request(
+                    "SetSceneItemIndex",
+                    {"sceneName": scene_name, "sceneItemId": item_id, "sceneItemIndex": 0},
+                    timeout=2.0,
+                )
+            except Exception:
+                return None
+        elif ov_idx is not None and src_idx is not None and src_idx >= ov_idx:
+            # OBS sceneItemIndex 0 is bottom-most; ensure camera sits strictly below Overlay_*
+            try:
+                await self.request(
+                    "SetSceneItemIndex",
+                    {"sceneName": scene_name, "sceneItemId": item_id, "sceneItemIndex": 0},
+                    timeout=2.0,
+                )
+            except Exception:
+                pass
+        return item_id
+
+    async def set_scene_item_transform(
+        self,
+        scene_name: str,
+        scene_item_id: int,
+        *,
+        x: float,
+        y: float,
+        w: float,
+        h: float,
+    ) -> None:
+        await self.request(
+            "SetSceneItemTransform",
+            {
+                "sceneName": scene_name,
+                "sceneItemId": int(scene_item_id),
+                "sceneItemTransform": {
+                    "positionX": float(x),
+                    "positionY": float(y),
+                    "boundsType": "OBS_BOUNDS_SCALE_OUTER",
+                    "boundsAlignment": 0,
+                    "boundsWidth": float(w),
+                    "boundsHeight": float(h),
+                    "cropLeft": 0,
+                    "cropRight": 0,
+                    "cropTop": 0,
+                    "cropBottom": 0,
+                },
+            },
+            timeout=2.0,
+        )
+
+    async def set_scene_item_enabled(
+        self, scene_name: str, scene_item_id: int, enabled: bool
+    ) -> None:
+        await self.request(
+            "SetSceneItemEnabled",
+            {
+                "sceneName": scene_name,
+                "sceneItemId": int(scene_item_id),
+                "sceneItemEnabled": bool(enabled),
+            },
+            timeout=2.0,
+        )
+
+    async def align_cameras_for_layout(
+        self,
+        *,
+        camera_count: int,
+        caster1_source: str = "",
+        caster2_source: str = "VDO_CoCaster_Cam",
+        show_cams_in_draft: bool = True,
+        show_cams_in_breakdown: bool = True,
+        caster_cameras_enabled: bool = True,
+        pregame_spotlight: str = "desk",
+        active_phase: str = "pregame",
+        vdo_co_caster_url: Optional[str] = None,
+        layouts: Optional[Dict[str, Dict[str, List[Dict[str, Any]]]]] = None,
+    ) -> Dict[str, Any]:
+        """Automatically position, size, and toggle Caster 1 & Caster 2 cameras across OBS scenes."""
+        if not self._connected:
+            return {"ok": False, "reason": "obs_disconnected", "aligned": []}
+
+        from broadcast.config.match_config import CAMERA_CUTOUT_LAYOUTS
+
+        layout_map = layouts or CAMERA_CUTOUT_LAYOUTS
+        cam2_name = str(caster2_source or "VDO_CoCaster_Cam").strip() or "VDO_CoCaster_Cam"
+        cam1_name = await self.discover_camera_source(caster1_source, exclude=(cam2_name,))
+
+        # Keep VDO_CoCaster_Cam browser URL in sync with Companion's vdo_ninja_room
+        if vdo_co_caster_url:
+            try:
+                await self.set_input_settings(cam2_name, {"url": str(vdo_co_caster_url)})
+            except Exception:
+                pass
+
+        eff_count = max(0, min(2, int(camera_count))) if caster_cameras_enabled else 0
+        key = "2_cam" if eff_count >= 2 else ("1_cam" if eff_count == 1 else "0_cam")
+
+        # Determine active layout for Scene_PostGame based on current post-game sub-phase
+        pg_layout_key = (
+            active_phase
+            if active_phase in ("postgame_debrief", "postgame_breakdown", "awaiting_next_draft")
+            else "postgame_debrief"
+        )
+        pg_show = eff_count > 0 and not (
+            active_phase == "postgame_breakdown" and not show_cams_in_breakdown
+        )
+
+        scene_specs = [
+            (
+                self.config.scene_pregame,
+                "Overlay_PreGame",
+                "pregame",
+                eff_count > 0 and str(pregame_spotlight or "desk") == "desk",
+            ),
+            (
+                self.config.scene_draft,
+                "Overlay_Draft",
+                "draft",
+                eff_count > 0 and bool(show_cams_in_draft),
+            ),
+            (
+                self.config.scene_postgame,
+                "Overlay_PostGame",
+                pg_layout_key,
+                pg_show,
+            ),
+        ]
+
+        aligned: List[Dict[str, Any]] = []
+        for scene_name, overlay_name, layout_key, scene_cams_visible in scene_specs:
+            boxes = list((layout_map.get(layout_key) or {}).get(key) or []) if scene_cams_visible else []
+            slots = [
+                (0, cam1_name),
+                (1, cam2_name),
+            ]
+            for slot_idx, src_name in slots:
+                if not src_name:
+                    continue
+                box = next((b for b in boxes if int(b.get("caster_index", -1)) == slot_idx), None)
+                item_id = await self.ensure_scene_item_below_overlay(scene_name, src_name, overlay_name)
+                if item_id is None:
+                    continue
+                if box is not None:
+                    try:
+                        await self.set_scene_item_transform(
+                            scene_name,
+                            item_id,
+                            x=float(box["x"]),
+                            y=float(box["y"]),
+                            w=float(box["w"]),
+                            h=float(box["h"]),
+                        )
+                        await self.set_scene_item_enabled(scene_name, item_id, True)
+                        aligned.append(
+                            {
+                                "scene": scene_name,
+                                "source": src_name,
+                                "enabled": True,
+                                "x": box["x"],
+                                "y": box["y"],
+                                "w": box["w"],
+                                "h": box["h"],
+                            }
+                        )
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        await self.set_scene_item_enabled(scene_name, item_id, False)
+                        aligned.append({"scene": scene_name, "source": src_name, "enabled": False})
+                    except Exception:
+                        pass
+
+        return {
+            "ok": True,
+            "caster1_source": cam1_name,
+            "caster2_source": cam2_name,
+            "aligned": aligned,
+        }
 
     async def switch_scene(self, scene_name: str, *, use_stinger: bool = True) -> None:
         if self._current_scene and scene_name == self._current_scene:

@@ -760,21 +760,21 @@ body.transparent-bg .center-stage-box {
   color: var(--gold);
 }
 
-/* Optional 1- or 2-Caster Camera Cutout Inset in Draft Center Stage */
+/* Optional 1- or 2-Caster Camera Cutout Inset in Draft Center Stage
+   Exact 1920x1080 global coords (synced 1:1 with OBS CAMERA_CUTOUT_LAYOUTS):
+     - .center-stage-box content origin = (425, 151)
+     - 1_cam: (600, 203, 720, 405) -> local left: 175px, top: 52px
+     - 2_cam: (454, 265, 496, 279) -> local left: 29px, top: 114px
+              (970, 265, 496, 279) -> local left: 545px, top: 114px */
 .draft-cams-dock {
   display: none;
-  position: relative;
+  position: absolute;
+  inset: 0;
   z-index: 2;
-  width: 100%;
-  height: 100%;
-  padding: 20px 24px;
-  align-items: center;
-  justify-content: center;
-  gap: 20px;
   transition: opacity 180ms var(--ease-broadcast);
 }
 .draft-canvas.show-draft-cams .draft-cams-dock {
-  display: flex;
+  display: block;
 }
 .draft-canvas.burst-active .draft-cams-dock {
   opacity: 0;
@@ -795,23 +795,32 @@ body.preview-mode .draft-canvas.show-draft-cams {
 }
 
 .draft-cam-box {
-  position: relative;
+  position: absolute;
   background: transparent;
   border: 2px solid var(--border-gold);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.65);
   overflow: hidden;
   display: flex;
   align-items: flex-end;
-  flex-shrink: 0;
 }
 .draft-cams-dock.cams-1 .draft-cam-box.cam-1 {
+  left: 175px;
+  top: 52px;
   width: 720px;
   height: 405px;
 }
 .draft-cams-dock.cams-1 .draft-cam-box.cam-2 {
   display: none;
 }
-.draft-cams-dock.cams-2 .draft-cam-box {
+.draft-cams-dock.cams-2 .draft-cam-box.cam-1 {
+  left: 29px;
+  top: 114px;
+  width: 496px;
+  height: 279px;
+}
+.draft-cams-dock.cams-2 .draft-cam-box.cam-2 {
+  left: 545px;
+  top: 114px;
   width: 496px;
   height: 279px;
 }

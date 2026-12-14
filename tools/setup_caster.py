@@ -15,8 +15,10 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
+import stat
 import sys
 from pathlib import Path
 from typing import List, Optional, Set
@@ -123,24 +125,51 @@ def _upsert_ini_section(raw: str, section: str, values: dict[str, str]) -> tuple
     return "\n".join(merged) + "\n", changes
 
 
-def ensure_enable_replay_api() -> str:
-    """Configure Riot ``game.cfg`` with EnableReplayApi=1 and clean Worlds [Replay] defaults."""
-    cfg = find_riot_game_cfg()
-    if cfg is None:
+def ensure_enable_replay_api(cfg_path: Optional[Path] = None) -> str:
+    """Configure Riot ``game.cfg`` with EnableReplayApi=1, MinimapScaleSpectator=1.0000 & clean [Replay] defaults.
+
+    Safely handles read-only ``game.cfg`` files (common for League players who lock their
+    settings): temporarily clears the read-only bit, writes a ``.cfg.bak`` backup + the
+    updated settings, and restores the caster's original read-only protection afterward.
+    """
+    cfg = cfg_path if cfg_path is not None else find_riot_game_cfg()
+    if cfg is None or not cfg.is_file():
         return "NOT_FOUND (Set EnableReplayApi=1 manually in League of Legends\\Config\\game.cfg)"
+    was_readonly = False
+    orig_mode: Optional[int] = None
     try:
+        st = cfg.stat()
+        orig_mode = st.st_mode
+        was_readonly = not bool(st.st_mode & stat.S_IWRITE)
         raw = cfg.read_text(encoding="utf-8", errors="ignore")
         updated, c1 = _upsert_ini_section(raw, "General", BROADCAST_GENERAL_SETTINGS)
         updated, c2 = _upsert_ini_section(updated, "HUD", BROADCAST_HUD_SETTINGS)
         updated, c3 = _upsert_ini_section(updated, "Replay", BROADCAST_REPLAY_SETTINGS)
         total_changes = c1 + c2 + c3
         if total_changes == 0:
-            return f"ALREADY_CONFIGURED ({cfg})"
+            ro_tag = " [read-only locked OK]" if was_readonly else ""
+            return f"ALREADY_CONFIGURED ({cfg}){ro_tag}"
+        if was_readonly:
+            os.chmod(cfg, orig_mode | stat.S_IWRITE)
         bak = cfg.with_suffix(".cfg.bak")
         if not bak.exists():
             shutil.copy2(cfg, bak)
         cfg.write_text(updated, encoding="utf-8")
+        if was_readonly and orig_mode is not None:
+            try:
+                os.chmod(cfg, orig_mode)
+            except Exception:
+                pass
+            return (
+                f"UPDATED {total_changes} setting(s) in {cfg} "
+                f"(unlocked read-only, backed up to {bak.name}, and restored read-only protection)"
+            )
         return f"UPDATED {total_changes} setting(s) in {cfg} (backup saved to {bak.name})"
+    except PermissionError as exc:
+        return (
+            f"READ_ONLY_WARNING ({cfg}: {exc}) — Right-click game.cfg -> Properties -> "
+            "uncheck 'Read-only' (or run 1_SETUP.bat as Administrator), then re-run."
+        )
     except Exception as exc:
         return f"WARNING ({cfg}: {exc})"
 

@@ -146,7 +146,7 @@ class InstantReplayController:
         # MockOBSClient virtual clip path (e.g. C:/Broadcast/Replays/replay_001.mkv)
         return raw.replace("\\", "/")
 
-    def reset(self) -> None:
+    def reset(self, *, clear_archive: bool = False) -> None:
         self.state = ReplayState()
         self._queued: Optional[_QueuedClip] = None
         self._last_saved_clip: Optional[_QueuedClip] = None
@@ -163,8 +163,21 @@ class InstantReplayController:
         self._finishing: bool = False
         self._last_obs_saved_path: Optional[str] = None
         self._last_obs_saved_wall: float = 0.0
+        self._last_archive_save_wall: float = 0.0
         self._obs_saved_evt: Optional[asyncio.Event] = None
         self._play_hp_hist: Deque[Tuple[float, Dict[int, float]]] = collections.deque()
+        if clear_archive:
+            self.archived_clips.clear()
+
+    async def capture_highlight_clip(
+        self, fight_id: str, *, min_cooldown_s: float = 10.0
+    ) -> Optional[str]:
+        """Save & archive a replay-buffer clip for post-game montage without switching OBS scenes."""
+        now = time.monotonic()
+        if (now - self._last_archive_save_wall) < max(2.0, float(min_cooldown_s)):
+            return self.archived_clips.get(fight_id)
+        self._last_archive_save_wall = now
+        return await self._save_and_wait_clip_path(fight_id)
 
     def _count_sides_taking_damage(self, t: float, players: List[PlayerFrame]) -> Tuple[int, int]:
         """Count alive blue & red champions taking >= 5% HP drop within a rolling 2.0s window."""
@@ -326,6 +339,9 @@ class InstantReplayController:
     async def _save_and_wait_clip_path(self, fight_id: str) -> Optional[str]:
         """Request SaveReplayBuffer and wait cleanly for OBS to finish flushing the NEW MP4."""
         is_real_obs = hasattr(self.obs, "request")
+        if is_real_obs and not getattr(self.obs, "connected", False):
+            logger.warning("SaveReplayBuffer skipped: OBS WebSocket is not connected")
+            return None
         prev_path = getattr(self.obs, "_last_saved_path", None)
         if is_real_obs:
             # Query OBS's current last replay path BEFORE saving so we NEVER confuse a stale

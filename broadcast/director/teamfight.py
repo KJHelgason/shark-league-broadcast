@@ -365,6 +365,10 @@ class TeamfightDetector:
         events = events or []
         emitted: List[FightEvent] = []
 
+        # Handle backward time jump (new Game 2/3/4/5 or replay rewind) with a clean full reset
+        if self._last_t > -100.0 and (t + 20.0) < self._last_t:
+            self.reset()
+
         # Handle large forward time gap (e.g. chapter skip in simulation) cleanly
         if self._last_t > -100.0 and (t - self._last_t) > 20.0:
             if self.state in ("TEAMFIGHT_ACTIVE", "FIGHT_COOLDOWN"):

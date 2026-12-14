@@ -43,12 +43,12 @@ BreakdownSlideKind = Literal[
 class TeamIdentity(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    tag: str = "WHK"
-    name: str = "Whisky"
+    tag: str = "BLUE"
+    name: str = "Blue Team"
     logo_url: Optional[str] = None
     series_score: int = 0
     roster: List[str] = Field(
-        default_factory=lambda: ["Baunadós", "Icelandic", "Sigginn", "Meoki", "CatManiac"]
+        default_factory=lambda: ["Top", "Jungle", "Mid", "Bot", "Support"]
     )
     color: str = "#2B7FFF"
 
@@ -75,6 +75,8 @@ class CasterSetupConfig(BaseModel):
     )
     show_cams_in_draft: bool = True
     show_cams_in_breakdown: bool = True
+    caster1_obs_source: str = ""
+    caster2_obs_source: str = "VDO_CoCaster_Cam"
 
 
 class PostGameTimingConfig(BaseModel):
@@ -185,17 +187,17 @@ class MatchConfig(BaseModel):
     series_format: Literal["BO1", "BO3", "BO5"] = "BO3"
     game_number: int = 2
     hard_fearless: bool = True
-    featured_team: str = "Whisky"
-    featured_player: str = "SigginnV2"
+    featured_team: str = ""
+    featured_player: str = ""
     featured_player_blue: str = ""
     featured_player_red: str = ""
     blue_team: TeamIdentity = Field(default_factory=TeamIdentity)
     red_team: TeamIdentity = Field(
         default_factory=lambda: TeamIdentity(
-            tag="MAJ",
-            name="Majestics",
+            tag="RED",
+            name="Red Team",
             series_score=0,
-            roster=["Kragh", "Nox", "Vester", "Zvenni", "Lykke"],
+            roster=["Top", "Jungle", "Mid", "Bot", "Support"],
             color="#EE3E54",
         )
     )
@@ -426,8 +428,8 @@ class TelemetryFrame(BaseModel):
     t_game_s: float = 0.0
     t_wall_ms: int = 0
     game_phase: Literal["DRAFT", "EARLY", "MID", "LATE", "POST"] = "EARLY"
-    blue: TeamFrame = Field(default_factory=lambda: TeamFrame(side="blue", tag="WHK", name="Whisky"))
-    red: TeamFrame = Field(default_factory=lambda: TeamFrame(side="red", tag="MAJ", name="Majestics"))
+    blue: TeamFrame = Field(default_factory=lambda: TeamFrame(side="blue", tag="BLUE", name="Blue Team"))
+    red: TeamFrame = Field(default_factory=lambda: TeamFrame(side="red", tag="RED", name="Red Team"))
     players: List[PlayerFrame] = Field(default_factory=list)
     objectives: ObjectiveState = Field(default_factory=ObjectiveState)
     win_prob_blue: float = 0.5
@@ -519,6 +521,7 @@ class HighlightMoment(BaseModel):
     score: float = 0.75
     duration_s: float = 12.0
     video_clip_path: Optional[str] = None
+    video_url: Optional[str] = None
     comms_audio_url: Optional[str] = None
     comms_speakers: List[str] = Field(default_factory=list)
     comms_transcript: str = ""
@@ -550,6 +553,7 @@ class PostGamePlayerRow(BaseModel):
     role_quest_done: bool = False
     build_wpa_pp: float = 0.0
     keystone_wpa_pp: float = 0.0
+    damage_estimated: bool = False
     is_mvp: bool = False
 
 
@@ -558,7 +562,8 @@ class PostGameSummary(BaseModel):
 
     game_number: int = 1
     winner_side: Literal["blue", "red"] = "blue"
-    winner_tag: str = "WHK"
+    winner_tag: str = "BLUE"
+    stats_source: Literal["live", "sim"] = "sim"
     duration_s: float = 0.0
     blue_kills: int = 0
     red_kills: int = 0
@@ -589,6 +594,7 @@ class ShowFlowState(BaseModel):
     timer_paused: bool = False
     montage_status: Literal["idle", "building", "ready", "playing", "done"] = "idle"
     montage_video_url: Optional[str] = None
+    montage_clips: List[Dict[str, Any]] = Field(default_factory=list)
     montage_active_index: int = 0
     montage_clip_elapsed_s: float = 0.0
     breakdown_slide_index: int = 0
@@ -768,6 +774,7 @@ class BroadcastState(BaseModel):
     director_metrics: DirectorMetrics = Field(default_factory=DirectorMetrics)
     camera: CameraDirectorState = Field(default_factory=CameraDirectorState)
     music: MusicState = Field(default_factory=MusicState)
+    draft_status: Dict[str, Any] = Field(default_factory=dict)
     health: Dict[str, Any] = Field(default_factory=dict)
     obs_status: OBSStatus = Field(default_factory=OBSStatus)
     sim_status: SimStatus = Field(default_factory=SimStatus)
@@ -803,6 +810,8 @@ class CasterCommand(BaseModel):
         "camera_mode",
         "camera_riot_directed",
         "music_control",
+        "auto_align_obs_cameras",
+        "start_replay_buffer",
         "load_team_preset",
         "set_pregame_spotlight",
     ]

@@ -57,6 +57,40 @@ ROLE_LOWER_TO_UPPER: Dict[str, Literal["TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTI
     "support": "UTILITY",
 }
 
+# Friendly display names for Riot internal champion keys (prevents "MonkeyKing" on Draft/Loading!)
+CHAMP_DISPLAY_OVERRIDES: Dict[str, str] = {
+    "MonkeyKing": "Wukong",
+    "AurelionSol": "Aurelion Sol",
+    "Belveth": "Bel'Veth",
+    "Chogath": "Cho'Gath",
+    "DrMundo": "Dr. Mundo",
+    "JarvanIV": "Jarvan IV",
+    "Kaisa": "Kai'Sa",
+    "Khazix": "Kha'Zix",
+    "KogMaw": "Kog'Maw",
+    "KSante": "K'Sante",
+    "LeeSin": "Lee Sin",
+    "MasterYi": "Master Yi",
+    "MissFortune": "Miss Fortune",
+    "Nunu": "Nunu & Willump",
+    "RekSai": "Rek'Sai",
+    "Renata": "Renata Glasc",
+    "TahmKench": "Tahm Kench",
+    "TwistedFate": "Twisted Fate",
+    "Velkoz": "Vel'Koz",
+    "XinZhao": "Xin Zhao",
+}
+
+
+def _display_champ_name(raw: str, cid: str) -> str:
+    """Convert internal DDragon champion keys (e.g. MonkeyKing) into clean broadcast names (Wukong)."""
+    if cid in CHAMP_DISPLAY_OVERRIDES:
+        return CHAMP_DISPLAY_OVERRIDES[cid]
+    txt = str(raw or "").strip()
+    if txt in CHAMP_DISPLAY_OVERRIDES:
+        return CHAMP_DISPLAY_OVERRIDES[txt]
+    return txt or cid
+
 DraftSourceMode = Literal["auto", "drafter_lol", "in_game_lcu", "manual"]
 
 # Standard Pro / Tournament Draft 20-step sequence (side relative to first_pick_side)
@@ -284,17 +318,28 @@ class DrafterLolConnector:
         self.series_slug: Optional[str] = None
         self.requested_game: Optional[int] = None
         self.active_draft_id: Optional[str] = None
+        self.active_game_index: Optional[int] = None
+        self.total_games: int = 0
         self.series_games: List[Dict[str, Any]] = []
+        self.series_team1_name: Optional[str] = None
+        self.series_team2_name: Optional[str] = None
+        self.detected_blue_name: Optional[str] = None
+        self.detected_red_name: Optional[str] = None
 
         self._lock = threading.Lock()
         self._live_payload: Optional[Dict[str, Any]] = None
         self._live_payload_seq: int = 0
         self._room_closed: bool = False
+        self._ws_connected: bool = False
+        self._last_ws_msg_ts: float = 0.0
+        self._last_http_poll_ts: float = 0.0
         self._last_discovery_ts: float = 0.0
         self._stop_event = threading.Event()
         self._ws_thread: Optional[threading.Thread] = None
         self._ws_draft_id: Optional[str] = None
         self._lock_seq: int = 0
+        self._prev_committed_sig: Tuple[Tuple[str, ...], Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]] = ((), (), (), ())
+        self._last_lock_in: Optional[ActiveDraftSlot] = None
 
     def close(self) -> None:
         """Stop any background Socket.IO reader thread cleanly."""
@@ -316,22 +361,107 @@ class DrafterLolConnector:
         self.series_slug = None
         self.requested_game = None
         self.active_draft_id = None
+        self.active_game_index = None
+        self.total_games = 0
         self.series_games = []
+        self.series_team1_name = None
+        self.series_team2_name = None
+        self.detected_blue_name = None
+        self.detected_red_name = None
         with self._lock:
             self._live_payload = None
             self._live_payload_seq = 0
             self._room_closed = False
+            self._ws_connected = False
+            self._last_ws_msg_ts = 0.0
+            self._last_http_poll_ts = 0.0
         self._last_discovery_ts = 0.0
+        self._prev_committed_sig = ((), (), (), ())
+        self._last_lock_in = None
+
+    def advance_to_game(self, game_number: Optional[int] = None) -> None:
+        """Clear cached previous-game draft state and advance discovery to Game N (Bo3/Bo5)."""
+        self.close()
+        if game_number is not None and int(game_number) >= 1:
+            self.requested_game = int(game_number)
+        self.active_draft_id = None
+        self.detected_blue_name = None
+        self.detected_red_name = None
+        with self._lock:
+            self._live_payload = None
+            self._live_payload_seq = 0
+            self._room_closed = False
+            self._ws_connected = False
+            self._last_ws_msg_ts = 0.0
+            self._last_http_poll_ts = 0.0
+        self._last_discovery_ts = 0.0
+        self._prev_committed_sig = ((), (), (), ())
+        self._last_lock_in = None
+
+    def status(self) -> Dict[str, Any]:
+        """Structured connection & series status for Companion Deck / server health."""
+        with self._lock:
+            ws_ok = self._ws_connected
+            room_done = self._room_closed or bool((self._live_payload or {}).get("done"))
+        return {
+            "connected": bool(self.connected),
+            "series_slug": self.series_slug,
+            "active_draft_id": self.active_draft_id,
+            "active_game_index": self.active_game_index,
+            "total_games": self.total_games,
+            "ws_connected": ws_ok,
+            "room_done": room_done,
+            "blue_name": self.detected_blue_name,
+            "red_name": self.detected_red_name,
+            "team1_name": self.series_team1_name,
+            "team2_name": self.series_team2_name,
+            "last_error": self.last_error,
+        }
+
+    def detect_side_swap(self, config: MatchConfig) -> bool:
+        """Return True when drafter.lol's live blueName/redName are swapped relative to config."""
+        bn = (self.detected_blue_name or "").strip().lower()
+        rn = (self.detected_red_name or "").strip().lower()
+        if not bn and not rn:
+            return False
+
+        def _matches_team(raw: str, name: str, tag: str) -> bool:
+            if not raw:
+                return False
+            n = (name or "").strip().lower()
+            t = (tag or "").strip().lower()
+            return bool(
+                (n and (raw == n or raw in n or n in raw))
+                or (t and len(t) >= 2 and (raw == t or re.search(rf"\b{re.escape(t)}\b", raw)))
+            )
+
+        b_is_cfg_red = _matches_team(bn, config.red_team.name, config.red_team.tag)
+        r_is_cfg_blue = _matches_team(rn, config.blue_team.name, config.blue_team.tag)
+        b_is_cfg_blue = _matches_team(bn, config.blue_team.name, config.blue_team.tag)
+        r_is_cfg_red = _matches_team(rn, config.red_team.name, config.red_team.tag)
+        if b_is_cfg_blue or r_is_cfg_red:
+            return False
+        return bool((b_is_cfg_red and r_is_cfg_blue) or (b_is_cfg_red and not rn) or (r_is_cfg_blue and not bn))
 
     @staticmethod
     def _parse_drafter_lol_url(url: str) -> Optional[Tuple[str, Optional[int]]]:
-        m = re.search(r"drafter\.lol/(?:draft|room)/([A-Za-z0-9_-]+)", url)
+        raw = (url or "").strip()
+        if not raw:
+            return None
+        # Support bare slug (e.g., "u-jcPjza" or "u-jcPjza?game=2")
+        m_bare = re.fullmatch(r"([A-Za-z0-9_-]{5,24})(?:\?game=(\d+))?/?", raw)
+        if m_bare and "." not in raw and "/" not in raw.rstrip("/"):
+            req_g = int(m_bare.group(2)) if m_bare.group(2) and int(m_bare.group(2)) >= 1 else None
+            return m_bare.group(1), req_g
+
+        m = re.search(r"(?:https?://)?(?:www\.)?drafter\.lol/(?:(?:draft|room|series)/)?([A-Za-z0-9_-]+)", raw, flags=re.IGNORECASE)
         if not m:
             return None
         slug = m.group(1)
         req_game: Optional[int] = None
         try:
-            qs = parse_qs(urlparse(url).query)
+            parse_target = raw if "://" in raw else f"https://{raw}"
+            qs = parse_qs(urlparse(parse_target).query)
             if "game" in qs and qs["game"]:
                 g = int(qs["game"][0])
                 if g >= 1:
@@ -358,7 +488,12 @@ class DrafterLolConnector:
         slug: str,
         requested_game: Optional[int] = None,
     ) -> Optional[Dict[str, Any]]:
-        """Fetch series game list from drafter.lol Next.js RSC stream and pick active game."""
+        """Fetch series game list from drafter.lol Next.js RSC stream and pick active game.
+
+        Critical Bo3/Bo5 behavior: if the caster pasted ``?game=1`` (or requested_game=1),
+        once Game 1 has ``done=True`` and Game 2+ has ``done=False``, automatically advance
+        to the first unfinished game instead of staying stuck on archived Game 1!
+        """
         url = f"https://drafter.lol/draft/{slug}"
         resp = requests.get(
             url,
@@ -373,13 +508,33 @@ class DrafterLolConnector:
             self.last_error = "drafter.lol RSC payload did not contain drafts[]"
             return None
         self.series_games = drafts
+        self.total_games = len(drafts)
         self._last_discovery_ts = time.monotonic()
 
+        # Extract series-level team1Name / team2Name if present in RSC stream
+        m_t1 = re.search(r'"team1Name":"([^"]+)"', resp.text)
+        m_t2 = re.search(r'"team2Name":"([^"]+)"', resp.text)
+        if m_t1:
+            self.series_team1_name = m_t1.group(1).strip()
+        if m_t2:
+            self.series_team2_name = m_t2.group(1).strip()
+
+        # 1. If explicitly requested game is still live (done=False), use it
         if requested_game is not None and 1 <= requested_game <= len(drafts):
-            return drafts[requested_game - 1]
-        for g in drafts:
+            cand = drafts[requested_game - 1]
+            if not cand.get("done"):
+                self.active_game_index = requested_game
+                return cand
+        # 2. Otherwise auto-advance to the first live unfinished game in the Bo3/Bo5!
+        for idx, g in enumerate(drafts, start=1):
             if not g.get("done"):
+                self.active_game_index = idx
                 return g
+        # 3. All games finished: return requested game (if valid) or latest game
+        if requested_game is not None and 1 <= requested_game <= len(drafts):
+            self.active_game_index = requested_game
+            return drafts[requested_game - 1]
+        self.active_game_index = len(drafts)
         return drafts[-1]
 
     def _fetch_socketio_polling_snapshot(self, draft_id: str) -> Optional[Dict[str, Any]]:
@@ -487,28 +642,40 @@ class DrafterLolConnector:
                             break
                         if msg == "2":
                             ws.send("3")
+                            with self._lock:
+                                self._ws_connected = True
+                                self._last_ws_msg_ts = time.monotonic()
                             continue
                         if msg.startswith("40/guest") and not joined:
                             ws.send("42/guest," + json.dumps(["join-room", draft_id]))
                             joined = True
+                            with self._lock:
+                                self._ws_connected = True
+                                self._last_ws_msg_ts = time.monotonic()
                             continue
                         if msg.startswith("42/guest,"):
                             if "manual-disconnect" in msg:
                                 with self._lock:
                                     self._room_closed = True
+                                    self._ws_connected = False
                                 return
                             payload = self._decode_socketio_guest_packet(msg)
                             if payload is not None:
                                 with self._lock:
                                     self._live_payload = payload
                                     self._live_payload_seq += 1
+                                    self._ws_connected = True
+                                    self._last_ws_msg_ts = time.monotonic()
                                     self.connected = True
                                     self.last_error = None
                                 if payload.get("done"):
                                     with self._lock:
                                         self._room_closed = True
+                                        self._ws_connected = False
                                     return
                 except Exception as exc:
+                    with self._lock:
+                        self._ws_connected = False
                     self.last_error = f"drafter.lol socket: {type(exc).__name__}"
                 finally:
                     if ws is not None:
@@ -563,28 +730,49 @@ class DrafterLolConnector:
         models: BroadcastModels,
     ) -> Optional[DraftState]:
         self.series_slug = slug
-        self.requested_game = requested_game
+        # Prefer explicit advance_to_game() override if already set higher than URL ?game=1
+        eff_requested_game = self.requested_game if (self.requested_game and (requested_game is None or self.requested_game > requested_game)) else requested_game
+        self.requested_game = eff_requested_game
         now = time.monotonic()
 
         with self._lock:
             cached = self._live_payload
             room_closed = self._room_closed
+            ws_ok = self._ws_connected
+            last_ws_ts = self._last_ws_msg_ts
 
         # Fast path: live WS stream is active and receiving updates
         if cached is not None and not room_closed and self.active_draft_id:
+            # Resilient fallback: if WS isn't connected or hasn't heard from server in >=4s,
+            # refresh via HTTP Engine.IO polling every 2.0s so draft updates NEVER freeze!
+            if (not ws_ok or (now - last_ws_ts) >= 4.0) and (now - self._last_http_poll_ts) >= 2.0:
+                self._last_http_poll_ts = now
+                try:
+                    snap = self._fetch_socketio_polling_snapshot(self.active_draft_id)
+                    if snap is not None:
+                        with self._lock:
+                            self._live_payload = snap
+                            self._live_payload_seq += 1
+                            if snap.get("done"):
+                                self._room_closed = True
+                        cached = snap
+                except Exception:
+                    pass
+                if self._ws_thread is None or not self._ws_thread.is_alive():
+                    self._ensure_ws_stream(self.active_draft_id)
             self.connected = True
             self.last_error = None
             return self.parse_payload(cached, config, models)
 
-        # Discover (or re-discover if room finished and next game may have opened)
+        # Discover (or re-discover if room finished and next Bo3/Bo5 game may have opened)
         should_discover = (
             self.active_draft_id is None
-            or (room_closed and (now - self._last_discovery_ts) >= 5.0)
+            or (room_closed and (now - self._last_discovery_ts) >= 4.0)
         )
         target_game: Optional[Dict[str, Any]] = None
         if should_discover:
             try:
-                target_game = self._discover_drafter_lol_series(slug, requested_game)
+                target_game = self._discover_drafter_lol_series(slug, eff_requested_game)
             except Exception as exc:
                 self.last_error = f"drafter.lol RSC error: {type(exc).__name__}: {exc}"
                 target_game = None
@@ -666,8 +854,10 @@ class DrafterLolConnector:
         pick_obj = draft_obj.get("pick") or {}
 
         drafter_meta = data.get("drafter") or {}
-        red_po = str((drafter_meta.get("red") or {}).get("pickOrder") or "").lower()
-        blue_po = str((drafter_meta.get("blue") or {}).get("pickOrder") or "").lower()
+        blue_meta = drafter_meta.get("blue") if isinstance(drafter_meta.get("blue"), dict) else {}
+        red_meta = drafter_meta.get("red") if isinstance(drafter_meta.get("red"), dict) else {}
+        red_po = str(red_meta.get("pickOrder") or "").lower()
+        blue_po = str(blue_meta.get("pickOrder") or "").lower()
         if red_po == "first":
             first_pick_side: Literal["blue", "red"] = "red"
         elif blue_po == "first":
@@ -675,15 +865,28 @@ class DrafterLolConnector:
         else:
             first_pick_side = config.first_pick_side
 
+        # Track live blueName / redName for Bo3/Bo5 side-swap detection
+        b_name = str(data.get("blueName") or blue_meta.get("team") or "").strip()
+        r_name = str(data.get("redName") or red_meta.get("team") or "").strip()
+        if b_name and b_name.lower() != "blue":
+            self.detected_blue_name = b_name
+        if r_name and r_name.lower() != "red":
+            self.detected_red_name = r_name
+        if data.get("team1Name"):
+            self.series_team1_name = str(data["team1Name"]).strip()
+        if data.get("team2Name"):
+            self.series_team2_name = str(data["team2Name"]).strip()
+
         step = str(data.get("step") or "").strip()
+        step_low = step.lower()
         done = bool(data.get("done"))
         timer_s = float(data.get("currentTime") or 0.0)
 
-        # Determine active step ("draft.ban.blue.2" | "draft.pick.red.3" | "roleConfirm" | "end" | "")
+        # Determine active step ("draft.ban.blue.2" | "ban.blue.2" | "draft.pick.red.3" | "roleConfirm" | "end" | "")
         active_kind: Optional[Literal["ban", "pick"]] = None
         active_side: Optional[Literal["blue", "red"]] = None
         active_num: Optional[int] = None
-        m_step = re.match(r"^draft\.(ban|pick)\.(blue|red)\.(\d+)$", step)
+        m_step = re.match(r"^(?:draft\.)?(ban|pick)\.(blue|red)\.(\d+)$", step_low)
         if m_step:
             active_kind = m_step.group(1)  # type: ignore[assignment]
             active_side = m_step.group(2)  # type: ignore[assignment]
@@ -726,18 +929,19 @@ class DrafterLolConnector:
                 if not raw_c:
                     continue
                 cid = models.canonical_champion_id(raw_c) or raw_c
+                disp_c = _display_champ_name(raw_c, cid)
                 is_hover = (
                     active_kind == "pick"
                     and active_side == side_name
                     and active_num == num
                     and not done
                 )
-                plist[idx].champion = raw_c
+                plist[idx].champion = disp_c
                 plist[idx].champion_key = cid
                 plist[idx].hovering = is_hover
                 plist[idx].locked = not is_hover
                 if is_hover:
-                    hovered_champ = raw_c
+                    hovered_champ = disp_c
 
         active_slot: Optional[ActiveDraftSlot] = None
         if active_kind and active_side and active_num and not done:
@@ -753,12 +957,42 @@ class DrafterLolConnector:
                 lock_seq=self._lock_seq,
             )
 
+        # Track new ban/pick lock-ins so Draft overlay fires lock-in animations smoothly
+        cur_sig = (
+            tuple(bans_b),
+            tuple(bans_r),
+            tuple(p.champion_key or "" for p in picks_b if p.locked),
+            tuple(p.champion_key or "" for p in picks_r if p.locked),
+        )
+        if cur_sig != self._prev_committed_sig:
+            prev_bb, prev_br, prev_pb, prev_pr = self._prev_committed_sig
+            if len(cur_sig[0]) > len(prev_bb):
+                self._lock_seq += 1
+                ck = cur_sig[0][-1]
+                self._last_lock_in = ActiveDraftSlot(side="blue", action_type="ban", index=len(cur_sig[0]) - 1, champion=ck, champion_key=ck, lock_seq=self._lock_seq)
+            elif len(cur_sig[1]) > len(prev_br):
+                self._lock_seq += 1
+                ck = cur_sig[1][-1]
+                self._last_lock_in = ActiveDraftSlot(side="red", action_type="ban", index=len(cur_sig[1]) - 1, champion=ck, champion_key=ck, lock_seq=self._lock_seq)
+            elif len(cur_sig[2]) > len(prev_pb):
+                self._lock_seq += 1
+                idx_l = len(cur_sig[2]) - 1
+                pk = next((p for p in reversed(picks_b) if p.locked), None)
+                if pk:
+                    self._last_lock_in = ActiveDraftSlot(side="blue", action_type="pick", index=pk.slot_idx, champion=pk.champion, champion_key=pk.champion_key, player_name=pk.player_name, lock_seq=self._lock_seq)
+            elif len(cur_sig[3]) > len(prev_pr):
+                self._lock_seq += 1
+                pk = next((p for p in reversed(picks_r) if p.locked), None)
+                if pk:
+                    self._last_lock_in = ActiveDraftSlot(side="red", action_type="pick", index=pk.slot_idx, champion=pk.champion, champion_key=pk.champion_key, player_name=pk.player_name, lock_seq=self._lock_seq)
+            self._prev_committed_sig = cur_sig
+
         # Phase mapping from real drafter.lol step
         n_locked = sum(1 for p in picks_b + picks_r if p.locked)
         n_bans = len(bans_b) + len(bans_r)
-        if done or step == "end":
+        if done or step_low == "end":
             phase: Any = "COMPLETE"
-        elif step == "roleConfirm":
+        elif step_low in ("roleconfirm", "roleconfirmation"):
             phase = "FINALIZATION"
         elif active_kind == "ban":
             phase = "BAN_PHASE_1" if (active_num or 1) <= 3 else "BAN_PHASE_2"
@@ -823,6 +1057,7 @@ class DrafterLolConnector:
             picks_blue=picks_b,
             picks_red=picks_r,
             active_slot=active_slot,
+            last_lock_in=self._last_lock_in,
             roles_confirmed=roles_confirmed,
         )
 
@@ -848,15 +1083,17 @@ class DrafterLolConnector:
         for i in range(1, 6):
             cb = str(data.get(f"bluePick{i}") or "").strip()
             if cb and cb.lower() != "none":
+                cid_b = models.canonical_champion_id(cb) or cb
                 picks_b[i - 1].pick_order = i
-                picks_b[i - 1].champion = cb
-                picks_b[i - 1].champion_key = models.canonical_champion_id(cb) or cb
+                picks_b[i - 1].champion = _display_champ_name(cb, cid_b)
+                picks_b[i - 1].champion_key = cid_b
                 picks_b[i - 1].locked = True
             cr = str(data.get(f"redPick{i}") or "").strip()
             if cr and cr.lower() != "none":
+                cid_r = models.canonical_champion_id(cr) or cr
                 picks_r[i - 1].pick_order = i
-                picks_r[i - 1].champion = cr
-                picks_r[i - 1].champion_key = models.canonical_champion_id(cr) or cr
+                picks_r[i - 1].champion = _display_champ_name(cr, cid_r)
+                picks_r[i - 1].champion_key = cid_r
                 picks_r[i - 1].locked = True
 
         n_locked = sum(1 for p in picks_b + picks_r if p.locked)
@@ -1449,7 +1686,7 @@ class DraftWaterfall:
         game_number: int,
         burned_champions: Optional[Sequence[str]] = None,
     ) -> DraftState:
-        """Reset draft state for the next game in a series, preserving/appending Fearless burned pool."""
+        """Reset draft state for the next game in a series, advancing drafter.lol & preserving Fearless pool."""
         self.config.game_number = int(game_number)
         if burned_champions is not None:
             seen: set[str] = set()
@@ -1460,12 +1697,37 @@ class DraftWaterfall:
                     seen.add(cid)
                     merged.append(cid)
             self.config.fearless_burned = merged
+        # Advance drafter.lol connector to Game N (never stay stuck on archived Game 1!)
+        if self.tier1.room_url:
+            self.tier1.advance_to_game(int(game_number))
         self._last_plan_sig = None
         self._cached_plan = None
         self._cached_verdict = {}
         self._last_polled_state = None
         st = self.tier3.reset(self.config)
         return self._enrich(st)
+
+    def status(self) -> Dict[str, Any]:
+        """Unified draft auto-sync status for Companion Deck & BroadcastState.draft_status."""
+        t1 = self.tier1.status()
+        return {
+            "connected": bool(t1["connected"] if self.source_mode in ("auto", "drafter_lol") and self.tier1.room_url else (self.tier2.connected if self.active_tier == "lcu" else False)),
+            "active_tier": self.active_tier,
+            "source_mode": self.source_mode,
+            "room_url": self.tier1.room_url,
+            "series_slug": t1["series_slug"],
+            "active_draft_id": t1["active_draft_id"],
+            "active_game_index": t1["active_game_index"],
+            "total_games": t1["total_games"],
+            "ws_connected": t1["ws_connected"],
+            "room_done": t1["room_done"],
+            "blue_name": t1["blue_name"],
+            "red_name": t1["red_name"],
+            "team1_name": t1["team1_name"],
+            "team2_name": t1["team2_name"],
+            "side_swap_detected": self.tier1.detect_side_swap(self.config),
+            "last_error": t1["last_error"] or (self.tier2.last_error if self.source_mode == "in_game_lcu" else None),
+        }
 
     def poll_next_draft_started(self) -> bool:
         """Return True when the configured next-game draft source shows an active champ select."""
@@ -1551,10 +1813,10 @@ class DraftWaterfall:
             )
         st.xelo_preview = self._cached_xelo
 
-        # Ensure roles are confirmed once all 10 picks are locked
+        # Ensure roles are confirmed once all 10 picks are locked (both FINALIZATION & COMPLETE)
         b_locked = [p.champion_key for p in st.picks_blue if p.locked and p.champion_key]
         r_locked = [p.champion_key for p in st.picks_red if p.locked and p.champion_key]
-        if st.phase == "COMPLETE" and not st.roles_confirmed and len(b_locked) == 5 and len(r_locked) == 5:
+        if st.phase in ("COMPLETE", "FINALIZATION") and not st.roles_confirmed and len(b_locked) == 5 and len(r_locked) == 5:
             st.picks_blue = _reorder_picks_by_roles(
                 st.picks_blue,
                 self.models.infer_roles(self.config.blue_team.name, b_locked),
@@ -1567,7 +1829,8 @@ class DraftWaterfall:
                 self.config.red_team.roster,
                 self.models,
             )
-            st.roles_confirmed = True
+            if st.phase == "COMPLETE":
+                st.roles_confirmed = True
 
         bp = {norm_role(p.role): p.champion_key for p in st.picks_blue if p.champion_key}
         rp = {norm_role(p.role): p.champion_key for p in st.picks_red if p.champion_key}

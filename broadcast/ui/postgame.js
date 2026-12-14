@@ -52,10 +52,29 @@ let pendingPhaseTimer = null;
 let activeAudioUrl = null;
 let activeVideoUrl = null;
 let lastMontageClipKey = null;
+let lastServerMontageIdx = -1;
+let localPlaylistOffset = 0;
+let lastMontageCount = 0;
+let videoPlayActive = false;
 let waveformInitialized = false;
 let lastSlideKind = null;
 let lastSlideDataSig = null;
 let slideChangedAtMs = performance.now();
+
+function isSafeMediaUrl(raw) {
+  const s = String(raw || '').trim();
+  return Boolean(s && /^(\/|https?:\/\/)/i.test(s));
+}
+
+function hasRealDamage(p) {
+  return Boolean(p && Number(p.damage_dealt || 0) > 0 && !p.damage_estimated);
+}
+
+function hasRealWpa(val, pg) {
+  if (val == null || Number.isNaN(Number(val))) return false;
+  if (pg?.stats_source === 'live' && Number(val) === 0) return false;
+  return true;
+}
 
 function setText(node, text) {
   if (!node) return;
@@ -108,43 +127,51 @@ function renderBurnedTile(champ) {
 
 function buildFallbackPostgame(state) {
   const frame = state.frame || {};
-  const blue = frame.blue || { tag: 'WHK', kills: 0, gold: 2500, towers: 0, drakes: [], barons: 0 };
-  const red = frame.red || { tag: 'MAJ', kills: 0, gold: 2500, towers: 0, drakes: [], barons: 0 };
-  const durS = Math.max(60, Number(frame.t_game_s || 1800));
-  const durMin = durS / 60;
+  const cfg = state.config || {};
+  const blueTag = frame.blue?.tag || cfg.blue_team?.tag || 'BLU';
+  const redTag = frame.red?.tag || cfg.red_team?.tag || 'RED';
+  const blue = frame.blue || { tag: blueTag, kills: 0, gold: 0, towers: 0, drakes: [], barons: 0 };
+  const red = frame.red || { tag: redTag, kills: 0, gold: 0, towers: 0, drakes: [], barons: 0 };
+  const durS = Math.max(0, Number(frame.t_game_s || 0));
+  const durMin = Math.max(1, durS / 60);
   const players = (frame.players || []).map((p, idx) => {
-    const teamKills = Math.max(1, p.team === 'blue' ? blue.kills : red.kills);
-    const dmg = Math.round((p.kills * 1800 + p.assists * 650 + p.cs * 42 + 2500));
+    const teamKills = Math.max(1, p.team === 'blue' ? (blue.kills || 0) : (red.kills || 0));
+    const k = Number(p.kills || 0);
+    const d = Number(p.deaths || 0);
+    const a = Number(p.assists || 0);
+    const cs = Number(p.cs || 0);
     return {
       slot: p.slot ?? idx,
       team: p.team,
       role: p.role,
       riot_id: p.display_name || p.riot_id || `Player ${idx + 1}`,
-      champ: p.champion || 'Jax',
+      champ: p.champion || '',
       champion_key: p.champion_key || '',
-      level: p.level || 14,
-      kda: `${p.kills || 0}/${p.deaths || 0}/${p.assists || 0}`,
-      cs: p.cs || 0,
-      cs_per_min: Number(((p.cs || 0) / durMin).toFixed(1)),
-      gold: p.gold_est || 8000,
-      damage_dealt: dmg,
-      dpm: Math.round(dmg / durMin),
-      damage_share: 0.2,
-      damage_taken: Math.round(dmg * 0.9),
-      kp_pct: Math.min(100, Math.round(((p.kills + p.assists) / teamKills) * 100)),
-      vision_score: Math.round(p.ward_score || 24),
+      level: p.level || 1,
+      kda: `${k}/${d}/${a}`,
+      cs,
+      cs_per_min: durS > 0 ? Number((cs / durMin).toFixed(1)) : 0,
+      gold: Number(p.gold_est || 0),
+      damage_dealt: 0,
+      dpm: 0,
+      damage_share: 0,
+      damage_taken: 0,
+      damage_estimated: true,
+      kp_pct: (blue.kills || red.kills) ? Math.min(100, Math.round(((k + a) / teamKills) * 100)) : 0,
+      vision_score: Math.round(Number(p.ward_score || 0)),
       items: p.items || [],
       role_quest_done: Boolean(p.role_quest_done),
-      build_wpa_pp: idx % 2 === 0 ? 1.4 : -0.4,
-      keystone_wpa_pp: 0.6,
-      is_mvp: idx === 2,
+      build_wpa_pp: null,
+      keystone_wpa_pp: null,
+      is_mvp: false,
     };
   });
   const winnerSide = (blue.gold || 0) >= (red.gold || 0) ? 'blue' : 'red';
   return {
-    game_number: state.config?.game_number || 2,
+    game_number: cfg.game_number || 1,
+    stats_source: 'live',
     winner_side: winnerSide,
-    winner_tag: winnerSide === 'blue' ? blue.tag : red.tag,
+    winner_tag: winnerSide === 'blue' ? blueTag : redTag,
     duration_s: durS,
     blue_kills: blue.kills || 0,
     red_kills: red.kills || 0,
@@ -156,33 +183,18 @@ function buildFallbackPostgame(state) {
     red_drakes: red.drakes || [],
     blue_barons: blue.barons || 0,
     red_barons: red.barons || 0,
-    mvp: players.find((p) => p.is_mvp) || players[0] || null,
+    mvp: null,
     players,
     gold_history: state.gold_history || [],
     wp_history: state.wp_history || [],
     turning_points: [],
     series_update: {
-      blue_wins: (state.config?.blue_team?.series_score || 0) + (winnerSide === 'blue' ? 1 : 0),
-      red_wins: (state.config?.red_team?.series_score || 0) + (winnerSide === 'red' ? 1 : 0),
-      next_game_number: (state.config?.game_number || 2) + 1,
+      blue_wins: Number(cfg.blue_team?.series_score || 0),
+      red_wins: Number(cfg.red_team?.series_score || 0),
+      next_game_number: (cfg.game_number || 1) + 1,
       fearless_burned_next: state.draft?.fearless_burned || [],
     },
-    highlights: [
-      {
-        moment_id: 'preview_hl_1',
-        t_start_s: 1320,
-        t_end_s: 1332,
-        kind: 'teamfight',
-        title: 'DRAGON SOUL TEAMFIGHT',
-        subtitle: 'Preview highlight — decisive 4-for-1 fight around Dragon pit (+2.4K gold swing)',
-        score: 0.92,
-        duration_s: 12,
-        comms_audio_url: null,
-        comms_speakers: ['Sigginn', 'Baunadós', 'Meoki'],
-        comms_transcript: '"PLAY SLOW, PLAY SLOW — NOW! TURN ON CARRY! HUGE ULT!"',
-        waveform_peaks: Array.from({ length: 64 }, (_, i) => 0.25 + 0.65 * Math.abs(Math.sin(i * 0.35))),
-      },
-    ],
+    highlights: [],
   };
 }
 
@@ -212,16 +224,17 @@ function updateCasterNameplates(casterSetup) {
    ========================================================================== */
 function renderMiniGoldSvg(svgEl, history, blueTag, redTag, wpHistory = null, turningPoints = [], animate = false) {
   if (!svgEl) return;
-  const pts = Array.isArray(history) && history.length >= 2
-    ? history
-    : [
-        { t: 0, diff: 0 },
-        { t: 1800, diff: 3200 },
-      ];
-
   const vb = (svgEl.getAttribute('viewBox') || '0 0 680 156').split(' ').map(Number);
   const W = vb[2] || 680;
   const H = vb[3] || 156;
+  if (!Array.isArray(history) || history.length < 2) {
+    svgEl.innerHTML = `
+      <line x1="40" y1="${(H / 2).toFixed(1)}" x2="${W - 24}" y2="${(H / 2).toFixed(1)}" stroke="rgba(255,255,255,0.16)" stroke-dasharray="5 5"/>
+      <text x="${(W / 2).toFixed(1)}" y="${(H / 2 + 4).toFixed(1)}" text-anchor="middle" fill="#7D889F" font-size="12" font-weight="700" font-family="Inter, sans-serif">NO GOLD TIMELINE RECORDED FOR THIS GAME</text>
+    `;
+    return;
+  }
+  const pts = history;
   const isLarge = W >= 900;
   const padL = isLarge ? 58 : 46;
   const padR = isLarge && Array.isArray(wpHistory) && wpHistory.length >= 2 ? 52 : 16;
@@ -362,12 +375,12 @@ function renderMiniGoldSvg(svgEl, history, blueTag, redTag, wpHistory = null, tu
    PHASE 1: POST-GAME DEBRIEF (Signature-Cached, Real Logos, Pluralized Grammar)
    ========================================================================== */
 function renderDebrief(pg, showFlow, config) {
-  const blueTeam = config.blue_team || { tag: 'WHK', name: 'Whisky' };
-  const redTeam = config.red_team || { tag: 'MAJ', name: 'Majestics' };
-  const blueTag = blueTeam.tag || 'WHK';
-  const redTag = redTeam.tag || 'MAJ';
-  const blueName = blueTeam.name || 'Whisky';
-  const redName = redTeam.name || 'Majestics';
+  const blueTeam = config.blue_team || { tag: 'BLU', name: 'Blue Team' };
+  const redTeam = config.red_team || { tag: 'RED', name: 'Red Team' };
+  const blueTag = blueTeam.tag || 'BLU';
+  const redTag = redTeam.tag || 'RED';
+  const blueName = blueTeam.name || 'Blue Team';
+  const redName = redTeam.name || 'Red Team';
   const winSide = pg.winner_side === 'red' ? 'red' : 'blue';
   const winTeam = winSide === 'blue' ? blueTeam : redTeam;
   const winName = winTeam.name || (winSide === 'blue' ? blueName : redName);
@@ -450,18 +463,22 @@ function renderDebrief(pg, showFlow, config) {
   ]);
 
   setHtmlCached(el('dbStatsBody'), tableSig, () => {
-    const maxDmg = Math.max(1000, ...players.map((p) => Number(p.damage_dealt || 0)));
+    const anyRealDmg = players.some((p) => hasRealDamage(p));
+    const maxDmg = Math.max(1000, ...players.map((p) => (hasRealDamage(p) ? Number(p.damage_dealt || 0) : 0)));
     const renderRows = (side) =>
       players
         .filter((p) => p.team === side)
         .map((p) => {
-          const pct = Math.max(4, Math.min(100, (Number(p.damage_dealt || 0) / maxDmg) * 100));
+          const realDmg = hasRealDamage(p);
+          const pct = realDmg ? Math.max(4, Math.min(100, (Number(p.damage_dealt || 0) / maxDmg) * 100)) : 0;
           const itemsHtml = (p.items || [])
             .slice(0, 6)
             .map((id) => `<div class="pgr-item">${safeImgHtml(itemIconUrl(id), String(id), '')}</div>`)
             .join('');
-          const wpa = Number(p.build_wpa_pp || 0);
-          const wpaTxt = `${wpa >= 0 ? '+' : ''}${wpa.toFixed(1)}pp`;
+          const wpaValid = hasRealWpa(p.build_wpa_pp, pg);
+          const wpa = wpaValid ? Number(p.build_wpa_pp) : 0;
+          const wpaTxt = wpaValid ? `${wpa >= 0 ? '+' : ''}${wpa.toFixed(1)}pp` : '—';
+          const wpaCls = !wpaValid ? 'neutral' : wpa >= 0 ? 'pos' : 'neg';
           return `
             <div class="pg-player-row ${p.is_mvp ? 'mvp' : ''}">
               <div class="pgr-champ">
@@ -476,14 +493,14 @@ function renderDebrief(pg, showFlow, config) {
               </div>
               <div class="tabular">${escapeHtml(p.kda)}</div>
               <div class="tabular">${p.cs} <span style="color:var(--text-muted);font-size:11px;">(${Number(p.cs_per_min || 0).toFixed(1)})</span></div>
-              <div class="tabular" style="color:var(--text-cream);">${fmtGold(p.gold)}</div>
+              <div class="tabular" style="color:var(--text-cream);">${Number(p.gold || 0) > 0 ? fmtGold(p.gold) : '—'}</div>
               <div class="pgr-dmg-bar-wrap">
-                <div class="pgr-dmg-track"><div class="pgr-dmg-fill ${side}" style="width:${pct.toFixed(1)}%;"></div></div>
-                <span class="pgr-dmg-val tabular">${fmtGold(p.damage_dealt)}</span>
+                <div class="pgr-dmg-track">${realDmg ? `<div class="pgr-dmg-fill ${side}" style="width:${pct.toFixed(1)}%;"></div>` : ''}</div>
+                <span class="pgr-dmg-val tabular" style="${realDmg ? '' : 'color:var(--text-muted);'}">${realDmg ? fmtGold(p.damage_dealt) : (anyRealDmg ? '0' : '—')}</span>
               </div>
               <div class="pgr-kp-val tabular">${Math.round(p.kp_pct || 0)}%</div>
               <div class="pgr-items">${itemsHtml}</div>
-              <div class="wpa-pill tabular ${wpa >= 0 ? 'pos' : 'neg'}">${wpaTxt}</div>
+              <div class="wpa-pill tabular ${wpaCls}">${wpaTxt}</div>
             </div>
           `;
         })
@@ -546,17 +563,20 @@ function renderDebrief(pg, showFlow, config) {
   // MVP Card (signature-cached)
   const mvp = pg.mvp || players.find((p) => p.is_mvp) || players[0];
   if (mvp) {
-    const mvpSig = JSON.stringify([mvp.riot_id, mvp.champ, mvp.kda, mvp.dpm, mvp.kp_pct]);
+    const mvpDpmStr = hasRealDamage(mvp) && Number(mvp.dpm || 0) > 0 ? `${fmtInt(mvp.dpm)} DPM` : `${mvp.cs || 0} CS`;
+    const mvpSig = JSON.stringify([mvp.riot_id, mvp.champ, mvp.kda, mvpDpmStr, mvp.kp_pct]);
     setHtmlCached(el('dbMvpCard'), mvpSig, () => `
       <div class="mvp-port">${safeImgHtml(champIconUrl(mvp.champ, mvp.champion_key), mvp.champ)}</div>
       <div style="min-width:0;">
         <div class="eyebrow" style="color:var(--gold-bright);">★ PLAYER OF THE GAME</div>
         <div class="display" style="font-size:30px;color:#fff;line-height:1;">${escapeHtml(cleanRiotName(mvp.riot_id))}</div>
         <div style="font-size:13px;color:var(--text-secondary);font-weight:700;margin-top:3px;" class="tabular">
-          ${escapeHtml(mvp.champ)} · ${escapeHtml(mvp.kda)} · ${fmtInt(mvp.dpm)} DPM · ${Math.round(mvp.kp_pct || 0)}% KP
+          ${escapeHtml(mvp.champ)} · ${escapeHtml(mvp.kda)} · ${escapeHtml(mvpDpmStr)} · ${Math.round(mvp.kp_pct || 0)}% KP
         </div>
       </div>
     `);
+  } else {
+    setHtmlCached(el('dbMvpCard'), 'empty', () => '');
   }
 }
 
@@ -577,15 +597,26 @@ function ensureWaveformDom() {
 function stopMontageMedia() {
   const audio = el('montageAudio');
   const video = el('montageVideo');
+  const hero = el('montageHero');
+  const unmuteBtn = el('btnUnmuteComms');
   if (audio && !audio.paused) {
     audio.pause();
     audio.currentTime = 0;
   }
-  if (video && !video.paused) {
-    video.pause();
+  if (video) {
+    video.classList.remove('has-src');
+    try { video.pause(); } catch {}
+    video.removeAttribute('src');
+  }
+  if (hero) hero.classList.remove('video-playing');
+  if (unmuteBtn) {
+    unmuteBtn.classList.remove('visible', 'video-unmute-needed');
   }
   activeAudioUrl = null;
   activeVideoUrl = null;
+  videoPlayActive = false;
+  localPlaylistOffset = 0;
+  lastServerMontageIdx = -1;
 }
 
 function resolveClipChampion(clip, pg, clipIndex) {
@@ -642,7 +673,7 @@ function findMatchingTurningPoint(clip, pg) {
 function buildClipTelemetryBadges(clip, pg, config) {
   const badges = [];
   const tp = findMatchingTurningPoint(clip, pg);
-  const blueTag = config.blue_team?.tag || 'WHK';
+  const blueTag = config.blue_team?.tag || 'BLU';
   const sub = String(clip.subtitle || '');
 
   // Timestamp badge
@@ -705,26 +736,161 @@ function renderMontage(pg, showFlow, config) {
       : 'WORLDS POST-GAME HIGHLIGHT STAGE · KEY FIGHTS & OUTPLAYS'
   );
 
-  const highlights = pg.highlights || [];
-  const idx = Math.max(0, Math.min(Math.max(0, highlights.length - 1), Number(showFlow.montage_active_index || 0)));
+  // Merge showFlow.montage_clips (real HTTP /api/clips/... entries from ReplayClipRecorder) with pg.highlights
+  const sfClips = Array.isArray(showFlow.montage_clips) ? showFlow.montage_clips : [];
+  const rawHighlights = Array.isArray(pg.highlights) ? pg.highlights : [];
+  let highlights = [];
+  if (rawHighlights.length) {
+    const sfById = new Map(sfClips.filter((c) => c && c.moment_id).map((c) => [c.moment_id, c]));
+    highlights = rawHighlights.map((h, i) => {
+      const matched = (h.moment_id && sfById.get(h.moment_id)) || sfClips[i] || null;
+      const resolvedUrl =
+        (isSafeMediaUrl(h.video_url) && h.video_url) ||
+        (matched && isSafeMediaUrl(matched.url) && matched.url) ||
+        (matched && isSafeMediaUrl(matched.video_url) && matched.video_url) ||
+        (isSafeMediaUrl(h.video_clip_path) && h.video_clip_path) ||
+        null;
+      return {
+        ...h,
+        video_url: resolvedUrl,
+        comms_audio_url: h.comms_audio_url || matched?.comms_audio_url || null,
+      };
+    });
+  } else if (sfClips.length) {
+    highlights = sfClips.map((c, i) => ({
+      moment_id: c.moment_id || `clip_${i + 1}`,
+      title: c.title || `HIGHLIGHT CLIP ${i + 1}`,
+      subtitle: c.subtitle || '',
+      t_start_s: Number(c.t_start_s || 0),
+      duration_s: Math.max(1, Number(c.duration_s || 12)),
+      kind: c.kind || 'teamfight',
+      video_url: isSafeMediaUrl(c.url || c.video_url) ? (c.url || c.video_url) : null,
+      comms_audio_url: c.comms_audio_url || null,
+      score: c.score,
+    }));
+  }
+
+  const stitchedUrl = isSafeMediaUrl(showFlow.montage_video_url) ? String(showFlow.montage_video_url).trim() : null;
+  const serverIdx = Number(showFlow.montage_active_index || 0);
+  if (serverIdx !== lastServerMontageIdx) {
+    lastServerMontageIdx = serverIdx;
+    localPlaylistOffset = 0;
+  }
+  lastMontageCount = highlights.length;
+
+  const rawIdx = highlights.length
+    ? (serverIdx + localPlaylistOffset) % highlights.length
+    : 0;
+  const idx = Math.max(0, Math.min(Math.max(0, highlights.length - 1), rawIdx));
   const clip = highlights[idx] || null;
 
   setText(el('mtClipCounter'), `${highlights.length ? idx + 1 : 0} / ${highlights.length}`);
   setText(el('mtPlaylistTotal'), `${plural(highlights.length, 'CLIP')}`);
 
-  if (!clip) {
-    setText(el('mtTitle'), commsOn ? 'PREPARING VOICE COMMS REEL' : 'PREPARING TOP PLAYS REEL');
-    setText(el('mtSub'), 'Awaiting compiled gameplay highlights.');
+  if (!clip && !stitchedUrl) {
+    setText(el('mtTitle'), commsOn ? 'NO VOICE COMMS CLIPS RECORDED' : 'NO VIDEO HIGHLIGHTS RECORDED');
+    setText(el('mtSub'), 'Enable OBS Replay Buffer before game start to record real gameplay highlights.');
+    setText(el('mtAudioStatus'), '● VISUAL RECAP · NO VIDEO CLIPS RECORDED');
+    el('montageHero')?.classList.remove('video-playing');
+    el('mtPlaylistItems').innerHTML = '';
     return;
   }
 
-  const dur = Math.max(1, Number(clip.duration_s || 12));
-  const elapsed = Math.max(0, Math.min(dur, Number(showFlow.montage_clip_elapsed_s || 0)));
+  const activeClip = clip || {
+    moment_id: 'stitched_montage',
+    title: `GAME ${pg.game_number || 1} HIGHLIGHTS`,
+    subtitle: 'Compiled post-game gameplay highlight reel',
+    t_start_s: 0,
+    duration_s: 30,
+    kind: 'teamfight',
+    video_url: stitchedUrl,
+  };
+
+  // Optional MP4 montage video playback (per-clip HTTP /api/clips/... or stitched montage URL)
+  const video = el('montageVideo');
+  const heroEl = el('montageHero');
+  const unmuteBtn = el('btnUnmuteComms');
+  const clipVideoUrl = isSafeMediaUrl(activeClip.video_url)
+    ? String(activeClip.video_url).trim()
+    : stitchedUrl;
+
+  if (video) {
+    if (video.dataset.bound !== '1') {
+      video.dataset.bound = '1';
+      video.playsInline = true;
+      video.loop = false;
+      video.onerror = () => {
+        videoPlayActive = false;
+        video.classList.remove('has-src');
+        heroEl?.classList.remove('video-playing');
+        try { video.pause(); } catch {}
+        video.removeAttribute('src');
+        if (lastMontageCount > 1) {
+          localPlaylistOffset = (localPlaylistOffset + 1) % lastMontageCount;
+        }
+      };
+      video.onended = () => {
+        if (lastMontageCount > 1 && !stitchedUrl) {
+          localPlaylistOffset = (localPlaylistOffset + 1) % lastMontageCount;
+          activeVideoUrl = null;
+        } else {
+          try { video.pause(); } catch {}
+        }
+      };
+    }
+
+    if (clipVideoUrl && clipVideoUrl !== activeVideoUrl) {
+      activeVideoUrl = clipVideoUrl;
+      videoPlayActive = true;
+      video.muted = false;
+      video.volume = 0.9;
+      video.src = clipVideoUrl;
+      video.currentTime = 0;
+      video.classList.add('has-src');
+      heroEl?.classList.add('video-playing');
+      const vp = video.play();
+      if (vp && typeof vp.catch === 'function') {
+        vp.then(() => {
+          if (unmuteBtn && !commsOn) unmuteBtn.classList.remove('visible', 'video-unmute-needed');
+        }).catch(() => {
+          // Browser autoplay blocked unmuted video — gracefully retry muted & show unmute button
+          video.muted = true;
+          video.play().then(() => {
+            if (unmuteBtn && !commsOn) {
+              unmuteBtn.textContent = '🔊 CLICK TO UNMUTE CLIP';
+              unmuteBtn.classList.add('visible', 'video-unmute-needed');
+            }
+          }).catch(() => {
+            videoPlayActive = false;
+            video.classList.remove('has-src');
+            heroEl?.classList.remove('video-playing');
+          });
+        });
+      }
+    } else if (!clipVideoUrl && activeVideoUrl !== null) {
+      activeVideoUrl = null;
+      videoPlayActive = false;
+      video.classList.remove('has-src');
+      heroEl?.classList.remove('video-playing');
+      try { video.pause(); } catch {}
+      video.removeAttribute('src');
+    } else if (!clipVideoUrl) {
+      videoPlayActive = false;
+      video.classList.remove('has-src');
+      heroEl?.classList.remove('video-playing');
+    }
+  }
+
+  const hasLiveVideoTime = Boolean(video && videoPlayActive && Number.isFinite(video.duration) && video.duration > 0.5);
+  const dur = hasLiveVideoTime ? video.duration : Math.max(1, Number(activeClip.duration_s || 12));
+  const elapsed = hasLiveVideoTime
+    ? Math.max(0, Math.min(dur, video.currentTime || 0))
+    : Math.max(0, Math.min(dur, Number(showFlow.montage_clip_elapsed_s || 0)));
   const rem = Math.max(0, dur - elapsed);
   const progressPct = Math.max(0, Math.min(100, (elapsed / dur) * 100));
 
   // Lightweight 10 Hz clock & scrub updates
-  setText(el('mtClipTimestamp'), `@ ${fmtClock(clip.t_start_s || 0)}`);
+  setText(el('mtClipTimestamp'), `@ ${fmtClock(activeClip.t_start_s || 0)}`);
   setText(el('mtClipTimer'), fmtClock(rem));
   setText(el('mtProgressTxt'), `${elapsed.toFixed(1)}s / ${dur.toFixed(1)}s`);
   setText(el('mtScrubClock'), `${elapsed.toFixed(1)}s / ${dur.toFixed(1)}s`);
@@ -732,14 +898,13 @@ function renderMontage(pg, showFlow, config) {
   if (el('mtScrubDot')) el('mtScrubDot').style.left = `${progressPct.toFixed(1)}%`;
 
   // Smooth clip cross-fade + zoom ONLY when active clip changes!
-  const clipKey = `${pg.game_number}|${idx}|${clip.moment_id || clip.title}|${commsOn ? 1 : 0}`;
+  const clipKey = `${pg.game_number}|${idx}|${activeClip.moment_id || activeClip.title}|${commsOn ? 1 : 0}|${clipVideoUrl || 'splash'}`;
   if (clipKey !== lastMontageClipKey) {
     lastMontageClipKey = clipKey;
-    const hero = el('montageHero');
-    if (hero) {
-      hero.classList.remove('clip-entering');
-      void hero.offsetWidth;
-      hero.classList.add('clip-entering');
+    if (heroEl && !videoPlayActive) {
+      heroEl.classList.remove('clip-entering');
+      void heroEl.offsetWidth;
+      heroEl.classList.add('clip-entering');
     }
 
     const kindLabels = {
@@ -751,11 +916,11 @@ function renderMontage(pg, showFlow, config) {
       baron: 'BARON CALL & FIGHT',
     };
     const kp = el('mtKindPill');
-    kp.className = `moment-kind-pill ${clip.kind || 'teamfight'}`;
-    kp.innerHTML = `<span>${escapeHtml(kindLabels[clip.kind] || String(clip.kind || 'HIGHLIGHT').toUpperCase())}</span>`;
+    kp.className = `moment-kind-pill ${activeClip.kind || 'teamfight'}`;
+    kp.innerHTML = `<span>${escapeHtml(kindLabels[activeClip.kind] || String(activeClip.kind || 'HIGHLIGHT').toUpperCase())}</span>`;
 
-    // Spotlight Champion Splash Art (with safe icon fallback)
-    const spot = resolveClipChampion(clip, pg, idx);
+    // Spotlight Champion Splash Art (used as fallback ONLY when no real video clip is playing)
+    const spot = resolveClipChampion(activeClip, pg, idx);
     const splashEl = el('mtSplashImg');
     if (splashEl) {
       const sUrl = splashUrl(spot.champ, spot.key);
@@ -787,12 +952,15 @@ function renderMontage(pg, showFlow, config) {
       `;
     }
 
-    setText(el('mtEyebrow'), `CLIP ${idx + 1} OF ${highlights.length} · @ ${fmtClock(clip.t_start_s || 0)} · ${Math.round(dur)}S REPLAY`);
-    setText(el('mtTitle'), String(clip.title || 'HIGHLIGHT MOMENT').toUpperCase());
-    setText(el('mtSub'), clip.subtitle || '');
-    el('mtTelemetryRow').innerHTML = buildClipTelemetryBadges(clip, pg, config);
-    setText(el('mtTranscript'), clip.comms_transcript || '"Voice comms audio active"');
-    el('mtSpeakers').innerHTML = (clip.comms_speakers || [])
+    setText(
+      el('mtEyebrow'),
+      `CLIP ${idx + 1} OF ${Math.max(1, highlights.length)} · @ ${fmtClock(activeClip.t_start_s || 0)} · ${Math.round(dur)}S ${videoPlayActive ? 'VIDEO REPLAY' : 'RECAP'}`
+    );
+    setText(el('mtTitle'), String(activeClip.title || 'HIGHLIGHT MOMENT').toUpperCase());
+    setText(el('mtSub'), activeClip.subtitle || '');
+    el('mtTelemetryRow').innerHTML = buildClipTelemetryBadges(activeClip, pg, config);
+    setText(el('mtTranscript'), activeClip.comms_transcript || '"Voice comms audio active"');
+    el('mtSpeakers').innerHTML = (activeClip.comms_speakers || [])
       .map((s) => `<span class="speaker-pill">🎙 ${escapeHtml(s)}</span>`)
       .join('');
 
@@ -804,73 +972,46 @@ function renderMontage(pg, showFlow, config) {
 
   // Sync real WAV audio playback only when discord_comms is enabled
   const audio = el('montageAudio');
-  const unmuteBtn = el('btnUnmuteComms');
   if (!commsOn) {
     if (audio && !audio.paused) audio.pause();
     if (audio && audio.src) audio.removeAttribute('src');
     activeAudioUrl = null;
-    unmuteBtn.classList.remove('visible');
-    setText(el('mtAudioStatus'), '● GAMEPLAY HIGHLIGHT REEL');
-  } else if (clip.comms_audio_url && clip.comms_audio_url !== activeAudioUrl) {
-    activeAudioUrl = clip.comms_audio_url;
-    audio.src = clip.comms_audio_url;
+    if (unmuteBtn && !unmuteBtn.classList.contains('video-unmute-needed')) {
+      unmuteBtn.classList.remove('visible');
+    }
+    setText(
+      el('mtAudioStatus'),
+      videoPlayActive
+        ? '● PLAYING RECORDED HIGHLIGHT VIDEO'
+        : '● VISUAL RECAP · NO VIDEO CLIPS RECORDED'
+    );
+  } else if (activeClip.comms_audio_url && activeClip.comms_audio_url !== activeAudioUrl) {
+    activeAudioUrl = activeClip.comms_audio_url;
+    audio.src = activeClip.comms_audio_url;
     audio.volume = 0.92;
     const playPromise = audio.play();
     if (playPromise && typeof playPromise.catch === 'function') {
       playPromise
         .then(() => {
-          unmuteBtn.classList.remove('visible');
+          unmuteBtn.classList.remove('visible', 'video-unmute-needed');
           setText(el('mtAudioStatus'), '● DISCORD COMMS PLAYING');
         })
         .catch(() => {
+          unmuteBtn.textContent = '🔊 CLICK TO ENABLE COMMS AUDIO';
           unmuteBtn.classList.add('visible');
           setText(el('mtAudioStatus'), '● AUDIO READY (CLICK UNMUTE)');
         });
     }
-  } else if (!clip.comms_audio_url) {
-    setText(el('mtAudioStatus'), '● VISUAL REEL MODE');
-  }
-
-  // Optional MP4 montage video (safe HTTP/relative URL only, zero 10Hz .src churn, clean error/end handling)
-  const video = el('montageVideo');
-  if (video) {
-    if (video.dataset.bound !== '1') {
-      video.dataset.bound = '1';
-      video.playsInline = true;
-      video.loop = false;
-      video.onerror = () => {
-        video.classList.remove('has-src');
-        try { video.pause(); } catch {}
-        video.removeAttribute('src');
-        // Keep activeVideoUrl set so 10Hz ticks don't re-attempt a broken clip URL
-      };
-      video.onended = () => {
-        try { video.pause(); } catch {}
-      };
-    }
-    const rawVUrl = clip.video_clip_path || showFlow.montage_video_url || null;
-    const vUrl = rawVUrl && /^(\/|https?:\/\/)/i.test(String(rawVUrl).trim()) ? String(rawVUrl).trim() : null;
-    if (vUrl && vUrl !== activeVideoUrl) {
-      activeVideoUrl = vUrl;
-      video.src = vUrl;
-      video.currentTime = 0;
-      video.classList.add('has-src');
-      video.play().catch(() => {
-        video.classList.remove('has-src');
-      });
-    } else if (!vUrl && activeVideoUrl !== null) {
-      activeVideoUrl = null;
-      video.classList.remove('has-src');
-      try { video.pause(); } catch {}
-      video.removeAttribute('src');
-    } else if (!vUrl) {
-      video.classList.remove('has-src');
-    }
+  } else if (!activeClip.comms_audio_url) {
+    setText(
+      el('mtAudioStatus'),
+      videoPlayActive ? '● PLAYING RECORDED HIGHLIGHT VIDEO' : '● VISUAL RECAP · NO VIDEO CLIPS RECORDED'
+    );
   }
 
   // Animate 64-bar waveform synced to clip progress (only when comms enabled)
   if (commsOn) {
-    const peaks = Array.isArray(clip.waveform_peaks) && clip.waveform_peaks.length ? clip.waveform_peaks : null;
+    const peaks = Array.isArray(activeClip.waveform_peaks) && activeClip.waveform_peaks.length ? activeClip.waveform_peaks : null;
     const headIdx = Math.floor((elapsed / dur) * 64);
     for (let i = 0; i < 64; i += 1) {
       const bar = document.querySelector(`[data-wf-idx="${i}"]`);
@@ -914,12 +1055,13 @@ function renderMontage(pg, showFlow, config) {
    PHASE 3: AUTO-CYCLING 4 DEEP BREAKDOWN SLIDES (Directional Slide + Progress)
    ========================================================================== */
 function renderBreakdownSnapshot(pg, config) {
-  const blueTeam = config.blue_team || { tag: 'WHK', name: 'Whisky', series_score: 0 };
-  const redTeam = config.red_team || { tag: 'MAJ', name: 'Majestics', series_score: 0 };
+  const blueTeam = config.blue_team || { tag: 'BLU', name: 'Blue Team', series_score: 0 };
+  const redTeam = config.red_team || { tag: 'RED', name: 'Red Team', series_score: 0 };
   const su = pg.series_update || {};
   const bWins = su.blue_wins ?? blueTeam.series_score ?? 0;
   const rWins = su.red_wins ?? redTeam.series_score ?? 0;
   const mvp = pg.mvp || (pg.players || []).find((p) => p.is_mvp) || (pg.players || [])[0];
+  const mvpMetric = mvp && hasRealDamage(mvp) && Number(mvp.dpm || 0) > 0 ? `${fmtInt(mvp.dpm)} DPM` : mvp ? `${mvp.cs || 0} CS` : '';
 
   const sig = JSON.stringify([
     blueTeam.tag,
@@ -934,7 +1076,7 @@ function renderBreakdownSnapshot(pg, config) {
     mvp?.riot_id,
     mvp?.champ,
     mvp?.kda,
-    mvp?.dpm,
+    mvpMetric,
   ]);
 
   setHtmlCached(el('bdSnapshotCard'), sig, () => `
@@ -945,13 +1087,13 @@ function renderBreakdownSnapshot(pg, config) {
     <div class="bd-snap-score-row">
       <div class="bd-snap-team">
         <div class="bd-snap-logo">${renderTeamLogoMarkup(blueTeam, 'blue')}</div>
-        <span class="display" style="font-size:24px;color:var(--blue-bright);">${escapeHtml(blueTeam.tag)}</span>
+        <span class="display" style="font-size:24px;color:var(--blue-bright);">${escapeHtml(blueTeam.tag || 'BLU')}</span>
       </div>
       <div class="display tabular" style="font-size:34px;color:#fff;line-height:1;">
         ${bWins} <span style="color:var(--text-muted);font-size:22px;">—</span> ${rWins}
       </div>
       <div class="bd-snap-team">
-        <span class="display" style="font-size:24px;color:var(--red-bright);">${escapeHtml(redTeam.tag)}</span>
+        <span class="display" style="font-size:24px;color:var(--red-bright);">${escapeHtml(redTeam.tag || 'RED')}</span>
         <div class="bd-snap-logo">${renderTeamLogoMarkup(redTeam, 'red')}</div>
       </div>
     </div>
@@ -962,7 +1104,7 @@ function renderBreakdownSnapshot(pg, config) {
             <div style="min-width:0;flex:1;">
               <div class="eyebrow" style="font-size:10px;color:var(--gold-bright);">★ GAME ${pg.game_number} MVP</div>
               <div class="display" style="font-size:24px;color:#fff;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(cleanRiotName(mvp.riot_id))}</div>
-              <div style="font-size:12px;color:var(--text-secondary);font-weight:700;" class="tabular">${escapeHtml(mvp.champ)} · ${escapeHtml(mvp.kda)} · ${fmtInt(mvp.dpm)} DPM</div>
+              <div style="font-size:12px;color:var(--text-secondary);font-weight:700;" class="tabular">${escapeHtml(mvp.champ)} · ${escapeHtml(mvp.kda)} · ${escapeHtml(mvpMetric)}</div>
             </div>
           </div>`
         : ''
@@ -972,35 +1114,37 @@ function renderBreakdownSnapshot(pg, config) {
 
 function buildCombatShareSlideHtml(pg, config) {
   const players = pg.players || [];
-  const blueTag = config.blue_team?.tag || 'WHK';
-  const redTag = config.red_team?.tag || 'MAJ';
-  const maxDmg = Math.max(1000, ...players.map((p) => Number(p.damage_dealt || 0)));
-  const maxTaken = Math.max(1000, ...players.map((p) => Number(p.damage_taken || 0)));
+  const blueTag = config.blue_team?.tag || 'BLU';
+  const redTag = config.red_team?.tag || 'RED';
+  const anyRealDmg = players.some((p) => hasRealDamage(p));
+  const maxDmg = Math.max(1000, ...players.map((p) => (hasRealDamage(p) ? Number(p.damage_dealt || 0) : 0)));
+  const maxTaken = Math.max(1000, ...players.map((p) => (hasRealDamage(p) ? Number(p.damage_taken || 0) : 0)));
 
   // Global DPM rank (#1..#10)
   const dpmSorted = [...players].sort((a, b) => Number(b.dpm || 0) - Number(a.dpm || 0));
   const dpmRankMap = new Map();
   dpmSorted.forEach((p, i) => dpmRankMap.set(`${p.team}|${p.riot_id}|${p.champ}`, i + 1));
 
-  const blueTotal = players.filter((p) => p.team === 'blue').reduce((s, p) => s + Number(p.damage_dealt || 0), 0);
-  const redTotal = players.filter((p) => p.team === 'red').reduce((s, p) => s + Number(p.damage_dealt || 0), 0);
+  const blueTotal = anyRealDmg ? players.filter((p) => p.team === 'blue').reduce((s, p) => s + Number(p.damage_dealt || 0), 0) : 0;
+  const redTotal = anyRealDmg ? players.filter((p) => p.team === 'red').reduce((s, p) => s + Number(p.damage_dealt || 0), 0) : 0;
   const sumTot = Math.max(1, blueTotal + redTotal);
-  const blueTotPct = Math.round((blueTotal / sumTot) * 100);
+  const blueTotPct = anyRealDmg ? Math.round((blueTotal / sumTot) * 100) : 50;
 
   const renderCol = (side, tag) => `
     <div class="cs-col ${side}">
       <div style="display:flex;justify-content:space-between;align-items:center;padding:0 2px;">
-        <span class="eyebrow" style="color:${side === 'blue' ? 'var(--blue-bright)' : 'var(--red-bright)'};">${escapeHtml(tag)} · DAMAGE DEALT &amp; TAKEN</span>
-        <span class="eyebrow tabular">${fmtGold(side === 'blue' ? blueTotal : redTotal)} TOTAL</span>
+        <span class="eyebrow" style="color:${side === 'blue' ? 'var(--blue-bright)' : 'var(--red-bright)'};">${escapeHtml(tag)} · ${anyRealDmg ? 'DAMAGE DEALT &amp; TAKEN' : 'COMBAT CONTRIBUTION (LIVE STATS)'}</span>
+        <span class="eyebrow tabular">${anyRealDmg ? `${fmtGold(side === 'blue' ? blueTotal : redTotal)} TOTAL` : 'DMG N/A IN LIVE API'}</span>
       </div>
       ${players
         .filter((p) => p.team === side)
-        .sort((a, b) => Number(b.damage_dealt || 0) - Number(a.damage_dealt || 0))
+        .sort((a, b) => (anyRealDmg ? Number(b.damage_dealt || 0) - Number(a.damage_dealt || 0) : Number(b.kp_pct || 0) - Number(a.kp_pct || 0)))
         .map((p) => {
-          const wDealt = Math.max(4, Math.min(100, (Number(p.damage_dealt || 0) / maxDmg) * 100));
-          const wTaken = Math.max(4, Math.min(100, (Number(p.damage_taken || 0) / maxTaken) * 100));
+          const realDmg = hasRealDamage(p);
+          const wDealt = realDmg ? Math.max(4, Math.min(100, (Number(p.damage_dealt || 0) / maxDmg) * 100)) : 0;
+          const wTaken = realDmg && Number(p.damage_taken || 0) > 0 ? Math.max(4, Math.min(100, (Number(p.damage_taken || 0) / maxTaken) * 100)) : 0;
           const rank = dpmRankMap.get(`${p.team}|${p.riot_id}|${p.champ}`) || 10;
-          const rankCls = rank === 1 ? 'top1' : rank <= 3 ? 'top3' : '';
+          const rankCls = realDmg ? (rank === 1 ? 'top1' : rank <= 3 ? 'top3' : '') : '';
           return `
             <div class="cs-row">
               <div class="cs-row-head">
@@ -1012,20 +1156,20 @@ function buildCombatShareSlideHtml(pg, config) {
                   </div>
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;">
-                  <span class="dpm-rank-badge ${rankCls} tabular">#${rank} DPM · ${fmtInt(p.dpm)}</span>
-                  <span class="tabular" style="font-size:12px;font-weight:800;color:var(--text-secondary);">${Math.round((p.damage_share || 0) * 100)}% · ${Math.round(p.kp_pct || 0)}% KP</span>
+                  <span class="dpm-rank-badge ${rankCls} tabular">${realDmg ? `#${rank} DPM · ${fmtInt(p.dpm)}` : `${escapeHtml(p.kda)} · ${p.cs || 0} CS`}</span>
+                  <span class="tabular" style="font-size:12px;font-weight:800;color:var(--text-secondary);">${realDmg ? `${Math.round((p.damage_share || 0) * 100)}% · ` : ''}${Math.round(p.kp_pct || 0)}% KP</span>
                 </div>
               </div>
               <div class="cs-dual-bars">
                 <div class="cs-bar-line">
                   <span class="cs-bar-lbl">DEALT</span>
-                  <div class="cs-bar-track"><div class="cs-bar-fill dealt-${side}" style="width:${wDealt.toFixed(1)}%;"></div></div>
-                  <span class="cs-bar-num tabular" style="color:var(--text-cream);">${fmtGold(p.damage_dealt)}</span>
+                  <div class="cs-bar-track">${realDmg ? `<div class="cs-bar-fill dealt-${side}" style="width:${wDealt.toFixed(1)}%;"></div>` : ''}</div>
+                  <span class="cs-bar-num tabular" style="color:${realDmg ? 'var(--text-cream)' : 'var(--text-muted)'};">${realDmg ? fmtGold(p.damage_dealt) : '—'}</span>
                 </div>
                 <div class="cs-bar-line">
                   <span class="cs-bar-lbl">TAKEN</span>
-                  <div class="cs-bar-track taken"><div class="cs-bar-fill taken-fill" style="width:${wTaken.toFixed(1)}%;"></div></div>
-                  <span class="cs-bar-num tabular">${fmtGold(p.damage_taken)}</span>
+                  <div class="cs-bar-track taken">${wTaken > 0 ? `<div class="cs-bar-fill taken-fill" style="width:${wTaken.toFixed(1)}%;"></div>` : ''}</div>
+                  <span class="cs-bar-num tabular">${wTaken > 0 ? fmtGold(p.damage_taken) : '—'}</span>
                 </div>
               </div>
             </div>
@@ -1038,16 +1182,16 @@ function buildCombatShareSlideHtml(pg, config) {
   return `
     <div class="cs-team-totals">
       <div>
-        <div class="eyebrow" style="color:var(--blue-bright);">${escapeHtml(blueTag)} TOTAL DAMAGE</div>
-        <div class="display tabular" style="font-size:28px;color:#fff;line-height:1;">${fmtInt(blueTotal)} (${blueTotPct}%)</div>
+        <div class="eyebrow" style="color:var(--blue-bright);">${escapeHtml(blueTag)} ${anyRealDmg ? 'TOTAL DAMAGE' : 'KILLS / GOLD'}</div>
+        <div class="display tabular" style="font-size:28px;color:#fff;line-height:1;">${anyRealDmg ? `${fmtInt(blueTotal)} (${blueTotPct}%)` : `${pg.blue_kills || 0}K · ${fmtGold(pg.blue_gold)}`}</div>
       </div>
       <div style="width:340px;">
-        <div class="eyebrow" style="text-align:center;">TEAM COMBAT SHARE SPLIT</div>
+        <div class="eyebrow" style="text-align:center;">${anyRealDmg ? 'TEAM COMBAT SHARE SPLIT' : 'POST-GAME DAMAGE NOT PROVIDED BY LIVE API'}</div>
         <div class="cs-tot-bar-wrap"><div class="cs-tot-bar-blue" style="width:${blueTotPct}%;"></div></div>
       </div>
       <div style="text-align:right;">
-        <div class="eyebrow" style="color:var(--red-bright);">${escapeHtml(redTag)} TOTAL DAMAGE</div>
-        <div class="display tabular" style="font-size:28px;color:#fff;line-height:1;">${fmtInt(redTotal)} (${100 - blueTotPct}%)</div>
+        <div class="eyebrow" style="color:var(--red-bright);">${escapeHtml(redTag)} ${anyRealDmg ? 'TOTAL DAMAGE' : 'KILLS / GOLD'}</div>
+        <div class="display tabular" style="font-size:28px;color:#fff;line-height:1;">${anyRealDmg ? `${fmtInt(redTotal)} (${100 - blueTotPct}%)` : `${pg.red_kills || 0}K · ${fmtGold(pg.red_gold)}`}</div>
       </div>
     </div>
     <div class="combat-share-grid">${renderCol('blue', blueTag)}${renderCol('red', redTag)}</div>
@@ -1055,11 +1199,11 @@ function buildCombatShareSlideHtml(pg, config) {
 }
 
 function buildGoldWpStorySlideHtml(pg, config) {
-  const blueTag = config.blue_team?.tag || 'WHK';
+  const blueTag = config.blue_team?.tag || 'BLU';
   const tps = (pg.turning_points || []).slice(0, 4);
   const cards = tps.length
     ? tps
-    : [{ t_s: Math.round((pg.duration_s || 1800) * 0.5), label: 'Mid-Game Skirmish', detail: 'Key momentum swing' }];
+    : [{ t_s: 0, clock: '—', label: 'No Key Swings Logged', detail: 'Turning points appear automatically when major gold or win-probability swings occur.' }];
 
   return `
     <div style="display:flex;justify-content:space-between;align-items:center;flex-shrink:0;">
@@ -1108,7 +1252,7 @@ function buildPlayerWpaSlideHtml(pg, config) {
       ? 'red'
       : 'blue';
   const rosterRows = players.filter((p) => p.team === featuredSide).slice(0, 5);
-  const teamLabel = featuredSide === 'red' ? (config.red_team?.name || 'RED') : (config.blue_team?.name || 'WHISKY');
+  const teamLabel = featuredSide === 'red' ? (config.red_team?.name || 'RED TEAM') : (config.blue_team?.name || 'BLUE TEAM');
 
   return `
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-shrink:0;">
@@ -1118,8 +1262,11 @@ function buildPlayerWpaSlideHtml(pg, config) {
     <div class="wpa-cards-grid">
       ${rosterRows
         .map((p) => {
-          const bwpa = Number(p.build_wpa_pp || 0);
-          const kwpa = Number(p.keystone_wpa_pp || 0);
+          const bwpaValid = hasRealWpa(p.build_wpa_pp, pg);
+          const kwpaValid = hasRealWpa(p.keystone_wpa_pp, pg);
+          const bwpa = bwpaValid ? Number(p.build_wpa_pp) : 0;
+          const kwpa = kwpaValid ? Number(p.keystone_wpa_pp) : 0;
+          const realDmg = hasRealDamage(p);
           const sUrl = splashUrl(p.champ, p.champion_key);
           const iUrl = champIconUrl(p.champ, p.champion_key);
           const items = (p.items || []).slice(0, 6);
@@ -1137,7 +1284,7 @@ function buildPlayerWpaSlideHtml(pg, config) {
                 ${p.is_mvp ? '<span class="wpa-mvp-ribbon">★ MVP</span>' : ''}
                 <div class="wpa-splash-identity">
                   <div class="wpa-player-name">${escapeHtml(cleanRiotName(p.riot_id))}</div>
-                  <div class="wpa-player-champ">${escapeHtml(p.champ)} · LVL ${p.level || 14}</div>
+                  <div class="wpa-player-champ">${escapeHtml(p.champ)} · LVL ${p.level || 1}</div>
                 </div>
               </div>
 
@@ -1153,8 +1300,8 @@ function buildPlayerWpaSlideHtml(pg, config) {
                     <div class="v tabular">${p.cs || 0} <span style="color:var(--text-muted);font-size:11px;">(${Number(p.cs_per_min || 0).toFixed(1)})</span></div>
                   </div>
                   <div class="wpa-mini-stat">
-                    <div class="k">DMG SHARE</div>
-                    <div class="v tabular" style="color:var(--gold-bright);">${dmgPct}% · ${fmtInt(p.dpm)}</div>
+                    <div class="k">${realDmg ? 'DMG SHARE' : 'GOLD'}</div>
+                    <div class="v tabular" style="color:var(--gold-bright);">${realDmg ? `${dmgPct}% · ${fmtInt(p.dpm)}` : (Number(p.gold || 0) > 0 ? fmtGold(p.gold) : '—')}</div>
                   </div>
                   <div class="wpa-mini-stat">
                     <div class="k">KILL PART.</div>
@@ -1170,13 +1317,13 @@ function buildPlayerWpaSlideHtml(pg, config) {
               </div>
 
               <div class="wpa-card-bottom">
-                <div class="wpa-grade-box ${bwpa >= 0 ? 'pos' : 'neg'}">
+                <div class="wpa-grade-box ${bwpaValid ? (bwpa >= 0 ? 'pos' : 'neg') : ''}">
                   <div class="eyebrow" style="font-size:9px;">BUILD WPA</div>
-                  <div class="wpa-grade-val tabular" style="color:${bwpa >= 0 ? 'var(--status-live)' : 'var(--red-bright)'};">${bwpa >= 0 ? '+' : ''}${bwpa.toFixed(1)}pp</div>
+                  <div class="wpa-grade-val tabular" style="color:${!bwpaValid ? 'var(--text-muted)' : bwpa >= 0 ? 'var(--status-live)' : 'var(--red-bright)'};">${bwpaValid ? `${bwpa >= 0 ? '+' : ''}${bwpa.toFixed(1)}pp` : '—'}</div>
                 </div>
-                <div class="wpa-grade-box ${kwpa >= 0 ? 'ks-pos' : 'neg'}">
+                <div class="wpa-grade-box ${kwpaValid ? (kwpa >= 0 ? 'ks-pos' : 'neg') : ''}">
                   <div class="eyebrow" style="font-size:9px;">KEYSTONE</div>
-                  <div class="wpa-grade-val tabular" style="color:${kwpa >= 0 ? 'var(--blue-bright)' : 'var(--red-bright)'};">${kwpa >= 0 ? '+' : ''}${kwpa.toFixed(1)}pp</div>
+                  <div class="wpa-grade-val tabular" style="color:${!kwpaValid ? 'var(--text-muted)' : kwpa >= 0 ? 'var(--blue-bright)' : 'var(--red-bright)'};">${kwpaValid ? `${kwpa >= 0 ? '+' : ''}${kwpa.toFixed(1)}pp` : '—'}</div>
                 </div>
               </div>
             </div>
@@ -1188,10 +1335,10 @@ function buildPlayerWpaSlideHtml(pg, config) {
 }
 
 function buildSeriesFearlessSlideHtml(pg, showFlow, config) {
-  const blueTeam = config.blue_team || { tag: 'WHK', name: 'Whisky', series_score: 0 };
-  const redTeam = config.red_team || { tag: 'MAJ', name: 'Majestics', series_score: 0 };
-  const blueTag = blueTeam.tag || 'WHK';
-  const redTag = redTeam.tag || 'MAJ';
+  const blueTeam = config.blue_team || { tag: 'BLU', name: 'Blue Team', series_score: 0 };
+  const redTeam = config.red_team || { tag: 'RED', name: 'Red Team', series_score: 0 };
+  const blueTag = blueTeam.tag || 'BLU';
+  const redTag = redTeam.tag || 'RED';
   const su = pg.series_update || {};
   const bWins = su.blue_wins ?? blueTeam.series_score ?? 0;
   const rWins = su.red_wins ?? redTeam.series_score ?? 0;
@@ -1306,7 +1453,7 @@ function renderBreakdown(pg, showFlow, config) {
   const labels = {
     combat_share: 'SLIDE 1 / 4 · COMBAT & DAMAGE SHARE',
     gold_wp_story: 'SLIDE 2 / 4 · GOLD & WIN PROBABILITY STORY',
-    player_wpa: `SLIDE 3 / 4 · ${String(config.featured_team || 'WHISKY').toUpperCase()} WPA GRADES & MVP`,
+    player_wpa: `SLIDE 3 / 4 · ${String(config.featured_team || config.blue_team?.name || 'ROSTER').toUpperCase()} WPA GRADES & MVP`,
     series_fearless: 'SLIDE 4 / 4 · SERIES ODDS & HARD-FEARLESS POOL',
   };
   setText(el('bdSlideLabel'), labels[slideKind] || `SLIDE ${slideIdx + 1} / 4`);
@@ -1396,8 +1543,8 @@ function renderBreakdown(pg, showFlow, config) {
     renderMiniGoldSvg(
       svgEl,
       pg.gold_history,
-      config.blue_team?.tag || 'WHK',
-      config.red_team?.tag || 'MAJ',
+      config.blue_team?.tag || 'BLU',
+      config.red_team?.tag || 'RED',
       pg.wp_history,
       pg.turning_points,
       true
@@ -1409,8 +1556,8 @@ function renderBreakdown(pg, showFlow, config) {
    PHASE 4: AWAITING NEXT DRAFT STANDBY SCREEN
    ========================================================================== */
 function renderAwait(pg, showFlow, config) {
-  const blueTeam = config.blue_team || { tag: 'WHK', name: 'Whisky', series_score: 0 };
-  const redTeam = config.red_team || { tag: 'MAJ', name: 'Majestics', series_score: 0 };
+  const blueTeam = config.blue_team || { tag: 'BLU', name: 'Blue Team', series_score: 0 };
+  const redTeam = config.red_team || { tag: 'RED', name: 'Red Team', series_score: 0 };
   const nextGame = showFlow.next_game_number || (pg.game_number || 1) + 1;
   const su = pg.series_update || {};
   const bWins = su.blue_wins ?? blueTeam.series_score ?? 0;
@@ -1427,7 +1574,7 @@ function renderAwait(pg, showFlow, config) {
   );
 
   setText(el('awHeadline'), seriesOver ? 'SERIES COMPLETE · POST-MATCH DESK' : `NEXT GAME READY · GAME ${nextGame}`);
-  setText(el('awSeriesScore'), `${blueTeam.tag || 'WHK'} ${bWins} — ${rWins} ${redTeam.tag || 'MAJ'}`);
+  setText(el('awSeriesScore'), `${blueTeam.tag || 'BLU'} ${bWins} — ${rWins} ${redTeam.tag || 'RED'}`);
   setHtmlCached(el('awSourceBadge'), srcMode, () => `<div class="ptb-label">DRAFT SOURCE: ${escapeHtml(String(srcMode).toUpperCase())}</div>`);
   setText(
     el('awListenText'),
@@ -1525,6 +1672,7 @@ function render(state) {
     canvas.classList.remove('cams-0', 'cams-1', 'cams-2');
     canvas.classList.add(camCls);
   }
+  canvas.classList.toggle('hide-bd-cams', casterSetup.show_cams_in_breakdown === false);
   updateCasterNameplates(casterSetup);
 
   // Handle server-triggered stingers cleanly before phase transition check
@@ -1566,11 +1714,23 @@ function render(state) {
 }
 
 el('btnUnmuteComms').addEventListener('click', () => {
+  const btn = el('btnUnmuteComms');
+  if (btn.classList.contains('video-unmute-needed')) {
+    const video = el('montageVideo');
+    if (video) {
+      video.muted = false;
+      video.volume = 0.9;
+      video.play().catch(() => {});
+    }
+    btn.classList.remove('visible', 'video-unmute-needed');
+    setText(el('mtAudioStatus'), '● PLAYING RECORDED HIGHLIGHT VIDEO');
+    return;
+  }
   const audio = el('montageAudio');
   audio
     .play()
     .then(() => {
-      el('btnUnmuteComms').classList.remove('visible');
+      btn.classList.remove('visible');
       setText(el('mtAudioStatus'), '● DISCORD COMMS PLAYING');
     })
     .catch(() => {});

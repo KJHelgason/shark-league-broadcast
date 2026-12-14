@@ -100,6 +100,17 @@ def main() -> int:
     ]
 
     if args.mode == "live":
+        # Quietly keep Riot game.cfg (EnableReplayApi=1, MinimapScaleSpectator=1.0000) in sync
+        try:
+            if str(ROOT) not in sys.path:
+                sys.path.insert(0, str(ROOT))
+            from tools.setup_caster import ensure_enable_replay_api
+
+            cfg_msg = ensure_enable_replay_api()
+            if not cfg_msg.startswith("ALREADY_CONFIGURED"):
+                print(f"  [League Config] {cfg_msg}")
+        except Exception:
+            pass
         obs = _prompt_obs_config(reset=args.reset_obs)
         if args.no_cv:
             cmd.append("--no-cv")
@@ -113,6 +124,8 @@ def main() -> int:
                 str(obs.get("password") or ""),
             ])
         open_urls = [f"http://127.0.0.1:{args.port}/companion"]
+        print("  [Ready] Opening Companion Deck — follow the green NEXT STEP bar at the top!")
+        print("          Tip: In OBS, make sure 'Start Replay Buffer' is ON for Instant Replays & Montage.")
     else:
         cmd.extend(["--speed", "1.0"])
         open_urls = [

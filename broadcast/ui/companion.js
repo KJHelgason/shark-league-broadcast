@@ -72,7 +72,7 @@ const FEATURE_GROUPS = [
     items: [
       { key: 'win_prob_card', label: 'Win Prob & Macro Card' },
       { key: 'objective_setup_card', label: 'Objective Setup Card' },
-      { key: 'player_matchup_card', label: 'Whisky Matchup Card' },
+      { key: 'player_matchup_card', label: 'Featured Matchup Card' },
       { key: 'item_quest_toasts', label: 'Item & Quest Spike Toasts' },
       { key: 'major_event_toasts', label: 'Shutdown / Steal / Ace Toasts' },
     ],
@@ -107,6 +107,61 @@ let lastFallbackUrlSig = '';
 let volDebounceTimer = null;
 let div2Teams = [...FALLBACK_DIV2_TEAMS];
 let toastTimer = null;
+let lastObsConnected = null;
+let lastObsInputsSig = '';
+let nextStepPrimaryHandler = null;
+let nextStepSecondaryHandler = null;
+
+const DIRTY_TRACKED_IDS = [
+  'dsUrl',
+  'dsMode',
+  'cfgLeague',
+  'cfgFormat',
+  'cfgGameNum',
+  'cfgBlueName',
+  'cfgBlueTag',
+  'cfgRedName',
+  'cfgRedTag',
+  'cfgBlueScore',
+  'cfgRedScore',
+  'cfgFirstPick',
+  'cfgBlueRoster',
+  'cfgRedRoster',
+  'cfgDelayS',
+  'cfgDebriefS',
+  'cfgBreakdownS',
+  'cfgSlideS',
+  'cam1NameIn',
+  'cam1HandleIn',
+  'cam2NameIn',
+  'cam2HandleIn',
+  'vdoRoomIn',
+  'obsCam1Select',
+  'fbUrlBreak',
+  'fbUrlDraft',
+  'fbUrlPostgame',
+  'fbUrlSilver',
+];
+
+function bindDirtyTracking() {
+  for (const id of DIRTY_TRACKED_IDS) {
+    const node = el(id);
+    if (!node || node.dataset.dirtyBound === '1') continue;
+    node.dataset.dirtyBound = '1';
+    const mark = () => {
+      node.dataset.dirty = '1';
+    };
+    node.addEventListener('input', mark);
+    node.addEventListener('change', mark);
+  }
+}
+
+function clearDirty(ids) {
+  for (const id of ids) {
+    const node = el(id);
+    if (node) delete node.dataset.dirty;
+  }
+}
 
 function isFeatureEnabled(cfg, key) {
   const f = cfg && cfg.features;
@@ -624,8 +679,319 @@ function renderChapters(chapters) {
 
 function setInputSafe(id, val) {
   const node = el(id);
-  if (!node || document.activeElement === node) return;
-  node.value = val;
+  if (!node || document.activeElement === node || node.dataset.dirty === '1') return;
+  const nextVal = String(val ?? '');
+  if (node.value !== nextVal) node.value = nextVal;
+}
+
+async function refreshObsInputs(preferredSource = null) {
+  const sel = el('obsCam1Select');
+  if (!sel) return;
+  try {
+    const res = await fetch('/api/obs/inputs', { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    const inputs = Array.isArray(data.inputs) ? data.inputs : [];
+    const currentChoice =
+      preferredSource ||
+      (sel.dataset.dirty === '1' ? sel.value : '') ||
+      data.caster1_obs_source ||
+      sel.value ||
+      '';
+    const sorted = [...inputs].sort((a, b) => Number(Boolean(b.is_camera)) - Number(Boolean(a.is_camera)));
+    const sig = JSON.stringify([Boolean(data.connected), currentChoice, sorted.map((x) => [x.name, Boolean(x.is_camera)])]);
+    if (sig === lastObsInputsSig && sel.options.length > 1) return;
+    lastObsInputsSig = sig;
+
+    const opts = [];
+    if (!sorted.length) {
+      opts.push(`<option value="">${data.connected ? '— No OBS inputs found —' : '— Connect OBS to list cameras —'}</option>`);
+    } else {
+      opts.push('<option value="">— Select Caster 1 OBS Webcam —</option>');
+      for (const inp of sorted) {
+        const nm = String(inp.name || '').trim();
+        if (!nm) continue;
+        const prefix = inp.is_camera ? '📷 ' : '';
+        opts.push(`<option value="${escapeHtml(nm)}">${prefix}${escapeHtml(nm)}</option>`);
+      }
+    }
+    if (currentChoice && !sorted.some((x) => String(x.name || '') === currentChoice)) {
+      opts.push(`<option value="${escapeHtml(currentChoice)}">📷 ${escapeHtml(currentChoice)} (saved)</option>`);
+    }
+    sel.innerHTML = opts.join('');
+    if (currentChoice) sel.value = currentChoice;
+  } catch {
+    // Endpoint may not be up during early boot
+  }
+}
+
+function renderDraftSyncStatus(state) {
+  const badge = el('draftSyncBadge');
+  const errEl = el('draftSyncError');
+  if (!badge) return;
+
+  const cfg = state.config || {};
+  const ds = cfg.draft_source || {};
+  const status = state.draft_status || {};
+  const healthDrafter = state.health?.drafter || {};
+  const urlSet = Boolean(String(ds.drafter_lol_url || cfg.draft_url || '').trim());
+  const connected = Boolean(status.connected || healthDrafter.status === 'ok');
+  const lastErr = String(status.last_error || healthDrafter.error || '').trim();
+  const activeIdx = Number(status.active_game_index || 0);
+  const totalGames = Number(status.total_games || 0);
+  const tier = String(status.active_tier || '').trim();
+
+  if (connected) {
+    badge.className = 'draft-sync-badge ok';
+    const gameTxt = totalGames > 0 && activeIdx > 0 ? ` · GAME ${activeIdx}/${totalGames}` : '';
+    badge.textContent = `● SYNCED${gameTxt}`;
+    badge.title = [status.series_slug, tier ? `Tier: ${tier}` : ''].filter(Boolean).join(' · ') || 'Drafter.lol connected';
+  } else if (lastErr) {
+    badge.className = 'draft-sync-badge err';
+    badge.textContent = '✕ SYNC ERROR';
+    badge.title = lastErr;
+  } else if (urlSet) {
+    badge.className = 'draft-sync-badge warn';
+    badge.textContent = '◌ WAITING FOR DRAFT';
+    badge.title = ds.drafter_lol_url || '';
+  } else {
+    badge.className = 'draft-sync-badge idle';
+    badge.textContent = '○ NO LINK SET';
+    badge.title = 'Paste a drafter.lol series or room URL and click Sync Draft';
+  }
+
+  if (errEl) {
+    if (lastErr && !connected) {
+      errEl.style.display = 'block';
+      errEl.textContent = `Drafter.lol: ${lastErr}`;
+    } else {
+      errEl.style.display = 'none';
+      errEl.textContent = '';
+    }
+  }
+}
+
+function setNextStepBanner({ tone, badge, title, sub, primary, secondary }) {
+  const banner = el('nextStepBanner');
+  if (!banner) return;
+  banner.className = `next-step-banner tone-${tone || 'info'}`;
+  if (el('nextStepBadge')) el('nextStepBadge').textContent = badge || 'NEXT STEP';
+  if (el('nextStepTitle')) el('nextStepTitle').textContent = title || '';
+  if (el('nextStepSub')) el('nextStepSub').textContent = sub || '';
+
+  const pBtn = el('btnNextStepPrimary');
+  const sBtn = el('btnNextStepSecondary');
+  if (pBtn) {
+    if (primary && primary.label) {
+      pBtn.style.display = 'inline-flex';
+      pBtn.textContent = primary.label;
+      pBtn.className = `btn ${primary.cls || 'btn-primary'}`;
+      nextStepPrimaryHandler = primary.onClick;
+    } else {
+      pBtn.style.display = 'none';
+      nextStepPrimaryHandler = null;
+    }
+  }
+  if (sBtn) {
+    if (secondary && secondary.label) {
+      sBtn.style.display = 'inline-flex';
+      sBtn.textContent = secondary.label;
+      sBtn.className = `btn ${secondary.cls || 'btn-gold'}`;
+      nextStepSecondaryHandler = secondary.onClick;
+    } else {
+      sBtn.style.display = 'none';
+      nextStepSecondaryHandler = null;
+    }
+  }
+}
+
+function renderNextStepBanner(state) {
+  const cfg = state.config || {};
+  const showFlow = state.show_flow || {};
+  const obs = state.obs_status || {};
+  const draft = state.draft || {};
+  const draftStatus = state.draft_status || {};
+  const frame = state.frame || {};
+  const phase = String(showFlow.phase || 'pregame');
+  const gameNum = Number(cfg.game_number || 1);
+  const fmt = String(cfg.series_format || 'BO3').toUpperCase();
+  const need = fmt === 'BO5' ? 3 : fmt === 'BO1' ? 1 : 2;
+  const bTag = cfg.blue_team?.tag || 'BLU';
+  const rTag = cfg.red_team?.tag || 'RED';
+  const bScore = Number(cfg.blue_team?.series_score || 0);
+  const rScore = Number(cfg.red_team?.series_score || 0);
+  const seriesOver = bScore >= need || rScore >= need;
+  const urlSet = Boolean(String(cfg.draft_source?.drafter_lol_url || cfg.draft_url || '').trim());
+  const draftConnected = Boolean(draftStatus.connected);
+  const replaysOn = isFeatureEnabled(cfg, 'instant_replays');
+
+  // 1. Live mode with OBS disconnected
+  if (state.mode === 'live' && !obs.connected && !obs.mock) {
+    setNextStepBanner({
+      tone: 'warn',
+      badge: 'OBS OFFLINE',
+      title: 'Open OBS Studio & Enable WebSocket',
+      sub: 'OBS is disconnected — open OBS (Tools → WebSocket Server Settings) so scenes, cameras, and replays run automatically.',
+      primary: { label: '↻ Check OBS', cls: 'btn-gold', onClick: () => refreshObsInputs() },
+    });
+    return;
+  }
+
+  // 2. OBS connected but Replay Buffer OFF (needed for real video replays & montage clips)
+  if (
+    obs.connected &&
+    obs.replay_buffer_active === false &&
+    replaysOn &&
+    ['pregame', 'draft', 'loading', 'live'].includes(phase)
+  ) {
+    setNextStepBanner({
+      tone: 'warn',
+      badge: 'REPLAY BUFFER OFF',
+      title: 'Start OBS Replay Buffer for Video Highlights & Replays',
+      sub: 'Replay Buffer is currently stopped — start it with one click so Instant Replays and Post-Game Montage play real MP4 clips.',
+      primary: {
+        label: '● Start Replay Buffer',
+        cls: 'btn-gold',
+        onClick: () => cmd('start_replay_buffer', {}, 'Started OBS Replay Buffer ✓'),
+      },
+    });
+    return;
+  }
+
+  // 3. Phase-specific guided guidance
+  if (phase === 'pregame') {
+    setNextStepBanner({
+      tone: 'info',
+      badge: `PRE-GAME · GAME ${gameNum}`,
+      title: draftConnected
+        ? `Drafter.lol Synced — Ready for Game ${gameNum} Draft`
+        : `Paste Drafter.lol Link & Sync Draft for Game ${gameNum}`,
+      sub: draftConnected
+        ? `${bTag} vs ${rTag} (${fmt}) · Overlay auto-cuts when picks/bans begin, or click Start Draft now.`
+        : 'Select Blue/Red teams below, paste your Drafter.lol link & click Sync Draft — or click Go to Draft manually.',
+      primary: {
+        label: `▶ Go to Game ${gameNum} Draft`,
+        cls: 'btn-primary',
+        onClick: () => cmd('set_show_phase', { phase: 'draft' }, `Switched to Game ${gameNum} Draft`),
+      },
+    });
+    return;
+  }
+
+  if (phase === 'awaiting_next_draft') {
+    const nextG = Number(showFlow.next_game_number || gameNum + 1);
+    setNextStepBanner({
+      tone: 'info',
+      badge: seriesOver ? 'SERIES COMPLETE' : `UP NEXT · GAME ${nextG}`,
+      title: seriesOver
+        ? `Series Complete (${bTag} ${bScore}–${rScore} ${rTag})`
+        : draftConnected
+        ? `Listening for Game ${nextG} Draft on Drafter.lol`
+        : `Ready for Game ${nextG} — Paste Next Draft Link or Start Draft`,
+      sub: seriesOver
+        ? 'Wrap up on the Post-Match Desk or switch to Break when finished.'
+        : 'Overlay auto-transitions when the next draft room begins, or click Start Next Draft now.',
+      primary: seriesOver
+        ? { label: '☕ Switch to Break', cls: 'btn-gold', onClick: () => cmd('set_show_phase', { phase: 'break' }, 'Switched to Break') }
+        : { label: `▶ Start Game ${nextG} Draft`, cls: 'btn-primary', onClick: () => cmd('start_next_draft', {}, `Started Game ${nextG} Draft`) },
+      secondary: seriesOver ? null : { label: '☕ Start Break', cls: 'btn-gold', onClick: () => cmd('set_show_phase', { phase: 'break' }, 'Break Active · Mics Muted') },
+    });
+    return;
+  }
+
+  if (phase === 'draft') {
+    if (draft.phase === 'COMPLETE') {
+      setNextStepBanner({
+        tone: 'auto',
+        badge: 'DRAFT COMPLETE',
+        title: 'All 10 Champions Locked — Moving to Loading Screen',
+        sub: 'Auto-advances to Loading screen for spectator delay, or click Go to Loading now.',
+        primary: { label: '▶ Go to Loading', cls: 'btn-primary', onClick: () => cmd('set_show_phase', { phase: 'loading' }, 'Switched to Loading Screen') },
+      });
+    } else if (draftStatus.last_error && !draftConnected) {
+      setNextStepBanner({
+        tone: 'warn',
+        badge: 'DRAFT SYNC ERROR',
+        title: 'Drafter.lol Could Not Sync — Re-Paste Link or Use Manual Draft',
+        sub: String(draftStatus.last_error),
+        primary: {
+          label: '🔄 Retry Draft Sync',
+          cls: 'btn-gold',
+          onClick: () =>
+            cmd(
+              'set_draft_source',
+              { mode: el('dsMode')?.value || 'auto', drafter_lol_url: el('dsUrl')?.value.trim() || '' },
+              'Retrying Drafter.lol Sync'
+            ),
+        },
+      });
+    } else {
+      setNextStepBanner({
+        tone: draftConnected ? 'auto' : 'info',
+        badge: draftConnected ? `DRAFT AUTO-SYNC · G${gameNum}` : `DRAFT · GAME ${gameNum}`,
+        title: draftConnected ? 'ALL SYSTEMS AUTO — CAST THE DRAFT' : 'Draft Active — Paste Drafter.lol Link for Live Sync',
+        sub: draftConnected
+          ? `Connected to Drafter.lol (${bTag} vs ${rTag}) · Picks, bans & fearless pool update automatically.`
+          : urlSet
+          ? 'Waiting for Drafter.lol room activity (or League Client champ select).'
+          : 'Paste your Drafter.lol link below & click Sync Draft, or open Advanced → Manual Draft.',
+        primary: draftConnected
+          ? null
+          : { label: '▶ Go to Loading', cls: 'btn-primary', onClick: () => cmd('set_show_phase', { phase: 'loading' }, 'Switched to Loading Screen') },
+      });
+    }
+    return;
+  }
+
+  if (phase === 'loading') {
+    const remS = state.loading?.delay_remaining_s ?? showFlow.phase_remaining_s ?? 0;
+    setNextStepBanner({
+      tone: 'auto',
+      badge: 'LOADING · AUTO-LIVE',
+      title: `Waiting for Live Spectator Stream · ${fmtClock(remS)}`,
+      sub: `${bTag} vs ${rTag} (Game ${gameNum}) · Auto-cuts to Live overlay the moment Summoner’s Rift loads.`,
+      primary: { label: '▶ Cut to Live Now', cls: 'btn-primary', onClick: () => cmd('set_show_phase', { phase: 'live' }, 'Cut to Live Overlay') },
+    });
+    return;
+  }
+
+  if (phase === 'live') {
+    const clk = fmtClock(frame.t_game_s || 0);
+    setNextStepBanner({
+      tone: 'auto',
+      badge: `✓ LIVE · GAME ${gameNum}`,
+      title: 'ALL SYSTEMS AUTO — JUST CAST',
+      sub: `${bTag} ${bScore}–${rScore} ${rTag} (${fmt}) · Clock ${clk} · Hotkeys: F7 Auto-Cam · F9 Veto Replay · F10 Force Replay.`,
+      primary: null,
+    });
+    return;
+  }
+
+  if (phase === 'break') {
+    setNextStepBanner({
+      tone: 'warn',
+      badge: showFlow.break_mics_muted ? '☕ BREAK · MICS MUTED' : '☕ BREAK ACTIVE',
+      title: 'On Break — Stream Playing Creator-Safe Music (No Cams)',
+      sub: 'Click Resume Pre-Game Desk or Start Next Draft when you are back at your mic (auto-unmutes).',
+      primary: { label: '▶ Resume Desk', cls: 'btn-primary', onClick: () => cmd('set_show_phase', { phase: 'pregame' }, 'Resumed Pre-Game Desk') },
+      secondary: seriesOver ? null : { label: '▶ Start Next Draft', cls: 'btn-gold', onClick: () => cmd('start_next_draft', {}, 'Started Next Game Draft') },
+    });
+    return;
+  }
+
+  // Post-game phases (debrief / montage / breakdown)
+  const pgLabel = phase.replace('postgame_', '').toUpperCase();
+  const nextG = Number(showFlow.next_game_number || gameNum + 1);
+  setNextStepBanner({
+    tone: 'info',
+    badge: `POST-GAME · ${pgLabel}`,
+    title: seriesOver
+      ? `Post-Game ${pgLabel} Running — Series Decided (${bTag} ${bScore}–${rScore} ${rTag})`
+      : `Post-Game ${pgLabel} Auto-Running — Break or Prep Game ${nextG} Anytime`,
+    sub: 'Debrief → Highlights Montage → Breakdown Slides cycle automatically with timers.',
+    primary: { label: '☕ Start Break (Mute Mics)', cls: 'btn-gold', onClick: () => cmd('set_show_phase', { phase: 'break' }, 'Break Active · Mics Muted') },
+    secondary: seriesOver ? null : { label: `▶ Game ${nextG} Draft`, cls: 'btn-primary', onClick: () => cmd('start_next_draft', {}, `Started Game ${nextG} Draft`) },
+  });
 }
 
 function hydrateConfigForm(cfg) {
@@ -658,10 +1024,10 @@ function hydrateConfigForm(cfg) {
   setInputSafe('cfgLeague', cfg.league_name || '');
   setInputSafe('cfgFormat', cfg.series_format || 'BO3');
   setInputSafe('cfgGameNum', cfg.game_number ?? 1);
-  setInputSafe('cfgBlueName', cfg.blue_team?.name || 'Whisky');
-  setInputSafe('cfgBlueTag', cfg.blue_team?.tag || 'WHSK');
-  setInputSafe('cfgRedName', cfg.red_team?.name || 'AaB CDEFG');
-  setInputSafe('cfgRedTag', cfg.red_team?.tag || 'AaB');
+  setInputSafe('cfgBlueName', cfg.blue_team?.name || 'Blue Team');
+  setInputSafe('cfgBlueTag', cfg.blue_team?.tag || 'BLU');
+  setInputSafe('cfgRedName', cfg.red_team?.name || 'Red Team');
+  setInputSafe('cfgRedTag', cfg.red_team?.tag || 'RED');
   setInputSafe('cfgBlueScore', cfg.blue_team?.series_score ?? 0);
   setInputSafe('cfgRedScore', cfg.red_team?.series_score ?? 0);
   setInputSafe('cfgFirstPick', cfg.first_pick_side || 'blue');
@@ -690,16 +1056,23 @@ function hydrateConfigForm(cfg) {
   const cs = cfg.caster_setup || {};
   const casters = Array.isArray(cs.casters) ? cs.casters : [];
   setInputSafe('cam1NameIn', casters[0]?.name || 'Caster 1');
-  setInputSafe('cam1HandleIn', casters[0]?.handle || '@whiskycast');
+  setInputSafe('cam1HandleIn', casters[0]?.handle || '');
   setInputSafe('cam2NameIn', casters[1]?.name || 'Co-Caster');
   setInputSafe('cam2HandleIn', casters[1]?.handle || '@cocaster');
-  setInputSafe('vdoRoomIn', cs.vdo_ninja_room || 'whisky-dk-cast');
+  setInputSafe('vdoRoomIn', cs.vdo_ninja_room || 'shark-dk-cast');
+  if (cs.caster1_obs_source) setInputSafe('obsCam1Select', cs.caster1_obs_source);
   if (document.activeElement !== el('chkDraftCams')) {
     el('chkDraftCams').checked = cs.show_cams_in_draft !== false;
   }
+  if (el('chkBreakdownCams') && document.activeElement !== el('chkBreakdownCams')) {
+    el('chkBreakdownCams').checked = cs.show_cams_in_breakdown !== false;
+  }
 
   populateTeamPresetSelects(cfg);
-  if (firstRun) refreshVdoLinks();
+  if (firstRun) {
+    refreshVdoLinks();
+    refreshObsInputs(cs.caster1_obs_source || null);
+  }
 }
 
 /* ==========================================================================
@@ -814,7 +1187,7 @@ function render(state) {
   lastTimerPaused = Boolean(showFlow.timer_paused);
   lastGameTimeS = Number(frame.t_game_s || 0);
 
-  el('deckSubtitle').textContent = `${cfg.league_name || 'Shark Gaming-Ligaen'} · ${cfg.blue_team?.tag || 'WHSK'} vs ${cfg.red_team?.tag || 'AaB'} · Patch ${cfg.patch || '26.22'}`;
+  el('deckSubtitle').textContent = `${cfg.league_name || 'Shark Gaming-Ligaen'} · ${cfg.blue_team?.tag || 'BLU'} vs ${cfg.red_team?.tag || 'RED'} · Patch ${cfg.patch || '26.22'}`;
   el('pillModeTxt').textContent = state.mode === 'live' ? 'LIVE SPECTATOR' : 'SIM MODE';
   el('pillClock').textContent = fmtClock(frame.t_game_s || 0);
 
@@ -825,6 +1198,16 @@ function render(state) {
     : obs.mock
     ? `OBS MOCK (${obs.current_scene || 'Scene_Live'})`
     : 'OBS OFFLINE';
+
+  const obsConnNow = Boolean(obs.connected);
+  if (lastObsConnected !== obsConnNow) {
+    lastObsConnected = obsConnNow;
+    refreshObsInputs(cfg.caster_setup?.caster1_obs_source || null);
+  }
+
+  // Guided "NEXT STEP" Banner & Drafter.lol Auto-Sync Status Badge
+  renderNextStepBanner(state);
+  renderDraftSyncStatus(state);
 
   // Show Flow Phase Pills & Break / Mics-Muted Banner
   const isBreakPhase = showFlow.phase === 'break';
@@ -1052,6 +1435,7 @@ el('btnMusicRescan')?.addEventListener('click', () => {
   cmd('music_control', { rescan: true }, 'Rescanned music/ Folders');
 });
 el('btnSaveMusicUrls')?.addEventListener('click', () => {
+  clearDirty(['fbUrlBreak', 'fbUrlDraft', 'fbUrlPostgame', 'fbUrlSilver']);
   cmd(
     'music_control',
     {
@@ -1076,6 +1460,7 @@ el('btnTimerPause').addEventListener('click', () => {
 });
 el('btnTimerSkip').addEventListener('click', () => cmd('adjust_timer', { skip: true }, 'Skipped to Next Phase'));
 el('btnSaveTimings').addEventListener('click', () => {
+  clearDirty(['cfgDelayS', 'cfgDebriefS', 'cfgBreakdownS', 'cfgSlideS']);
   const delayVal = Number(el('cfgDelayS').value);
   cmd(
     'adjust_timer',
@@ -1100,12 +1485,51 @@ el('btnMarkFunny').addEventListener('click', () => {
 });
 el('btnCommsStart').addEventListener('click', () => cmd('comms_control', { op: 'start' }, 'Discord Comms Recording Armed'));
 el('btnCommsStop').addEventListener('click', () => cmd('comms_control', { op: 'stop' }, 'Discord Comms Recording Stopped'));
-el('btnSaveDraftSource').addEventListener('click', () => {
+function submitDraftSource() {
+  clearDirty(['dsUrl', 'dsMode']);
   cmd(
     'set_draft_source',
     { mode: el('dsMode').value, drafter_lol_url: el('dsUrl').value.trim() },
-    `Draft Source → ${el('dsMode').value}`
+    `Draft Synced (${el('dsMode').value})`
   );
+}
+el('btnSaveDraftSource').addEventListener('click', submitDraftSource);
+el('dsUrl')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    submitDraftSource();
+  }
+});
+
+// Guided "NEXT STEP" Banner Action Buttons
+el('btnNextStepPrimary')?.addEventListener('click', () => {
+  if (typeof nextStepPrimaryHandler === 'function') nextStepPrimaryHandler();
+});
+el('btnNextStepSecondary')?.addEventListener('click', () => {
+  if (typeof nextStepSecondaryHandler === 'function') nextStepSecondaryHandler();
+});
+
+// OBS Camera Auto-Align Controls
+el('btnRefreshObsInputs')?.addEventListener('click', async () => {
+  lastObsInputsSig = '';
+  await refreshObsInputs();
+  showToast('Refreshed OBS Camera List ✓');
+});
+el('obsCam1Select')?.addEventListener('change', () => {
+  const src = el('obsCam1Select').value.trim();
+  clearDirty(['obsCam1Select']);
+  if (src) {
+    cmd('set_caster_cams', { caster1_obs_source: src }, `Caster 1 Webcam → ${src}`);
+  }
+});
+el('btnAutoAlignCams')?.addEventListener('click', async () => {
+  const src = el('obsCam1Select')?.value.trim() || '';
+  clearDirty(['obsCam1Select']);
+  const payload = src ? { caster1_obs_source: src } : {};
+  const res = await cmd('auto_align_obs_cameras', payload, '📐 Auto-Aligned OBS Cameras!');
+  if (res && res.ok === false && res.error) {
+    showToast(`Auto-Align: ${res.error}`);
+  }
 });
 
 // Pre-Game Team Spotlight (Desk <-> Blue Team <-> Red Team)
@@ -1125,11 +1549,15 @@ document.querySelectorAll('[data-cam-count]').forEach((btn) => {
   });
 });
 el('btnSaveCams').addEventListener('click', async () => {
+  clearDirty(['vdoRoomIn', 'cam1NameIn', 'cam1HandleIn', 'cam2NameIn', 'cam2HandleIn', 'obsCam1Select']);
+  const cam1Src = el('obsCam1Select')?.value.trim() || '';
   await cmd(
     'set_caster_cams',
     {
-      vdo_ninja_room: el('vdoRoomIn').value.trim() || 'whisky-dk-cast',
+      vdo_ninja_room: el('vdoRoomIn').value.trim() || 'shark-dk-cast',
       show_cams_in_draft: el('chkDraftCams').checked,
+      show_cams_in_breakdown: el('chkBreakdownCams') ? el('chkBreakdownCams').checked : true,
+      ...(cam1Src ? { caster1_obs_source: cam1Src } : {}),
       casters: [
         { name: el('cam1NameIn').value.trim() || 'Caster 1', handle: el('cam1HandleIn').value.trim(), role: 'Play-by-Play', vdo_push_id: 'caster1' },
         { name: el('cam2NameIn').value.trim() || 'Co-Caster', handle: el('cam2HandleIn').value.trim(), role: 'Color Analyst', vdo_push_id: 'caster2' },
@@ -1213,6 +1641,20 @@ document.querySelectorAll('[data-draft-phase]').forEach((btn) => {
 });
 
 el('btnSaveConfig').addEventListener('click', () => {
+  clearDirty([
+    'cfgLeague',
+    'cfgFormat',
+    'cfgGameNum',
+    'cfgFirstPick',
+    'cfgBlueName',
+    'cfgBlueTag',
+    'cfgBlueScore',
+    'cfgBlueRoster',
+    'cfgRedName',
+    'cfgRedTag',
+    'cfgRedScore',
+    'cfgRedRoster',
+  ]);
   const splitRoster = (s) =>
     String(s || '')
       .split(',')
@@ -1314,7 +1756,9 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+bindDirtyTracking();
 buildFeatureTogglesDom();
 renderChapters(DEFAULT_CHAPTERS);
 fetchDiv2Teams();
+refreshObsInputs();
 client.start();

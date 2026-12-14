@@ -58,6 +58,36 @@ const SPELL_KEY_MAP = {
   clarity: 'SummonerMana',
 };
 
+const DISPLAY_CHAMP_NAMES = {
+  monkeyking: 'Wukong',
+  ksante: "K'Sante",
+  kaisa: "Kai'Sa",
+  khazix: "Kha'Zix",
+  reksai: "Rek'Sai",
+  chogath: "Cho'Gath",
+  belveth: "Bel'Veth",
+  kogmaw: "Kog'Maw",
+  velkoz: "Vel'Koz",
+  drmundo: 'Dr. Mundo',
+  jarvaniv: 'Jarvan IV',
+  leesin: 'Lee Sin',
+  masteryi: 'Master Yi',
+  missfortune: 'Miss Fortune',
+  tahmkench: 'Tahm Kench',
+  twistedfate: 'Twisted Fate',
+  xinzhao: 'Xin Zhao',
+  aurelionsol: 'Aurelion Sol',
+  renata: 'Renata Glasc',
+  leblanc: 'LeBlanc',
+};
+
+export function champDisplayName(name) {
+  if (!name) return '';
+  const s = String(name).trim();
+  const compact = s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return DISPLAY_CHAMP_NAMES[compact] || s;
+}
+
 export function champKey(name, explicitKey = null) {
   if (explicitKey && typeof explicitKey === 'string' && explicitKey.trim()) {
     return explicitKey.trim();

@@ -36,6 +36,21 @@
       </div>
     </header>
 
+    <!-- ==================== 1B. GUIDED "NEXT STEP" BANNER ==================== -->
+    <section id="nextStepBanner" class="next-step-banner tone-info">
+      <div class="next-step-left">
+        <span id="nextStepBadge" class="next-step-badge">NEXT STEP</span>
+        <div class="next-step-copy">
+          <div id="nextStepTitle" class="next-step-title">Connecting to Broadcast Engine…</div>
+          <div id="nextStepSub" class="next-step-sub">Waiting for live show status, OBS connection, and Drafter.lol sync.</div>
+        </div>
+      </div>
+      <div id="nextStepActions" class="next-step-actions">
+        <button id="btnNextStepPrimary" class="btn btn-primary" type="button" style="display:none;">Continue</button>
+        <button id="btnNextStepSecondary" class="btn btn-gold" type="button" style="display:none;">Secondary</button>
+      </div>
+    </section>
+
     <!-- ==================== 2. SHOW FLOW & SCENE SWITCHER ==================== -->
     <section class="showflow-bar">
       <div class="phase-pills">
@@ -123,22 +138,41 @@
             </div>
           </div>
 
-          <!-- Paste drafter.lol URL right at the top -->
-          <div class="form-grid" style="grid-template-columns:1fr 145px auto;align-items:end;">
-            <div class="field">
-              <label for="dsUrl" style="color:var(--gold-bright);">Paste drafter.lol Room Link (Auto-Syncs Draft)</label>
-              <input id="dsUrl" type="text" placeholder="https://drafter.lol/draft/...">
+          <!-- Paste drafter.lol URL right at the top + Live Auto-Sync Badge -->
+          <div class="draft-sync-block">
+            <div class="draft-sync-head">
+              <label for="dsUrl" class="draft-sync-lbl">Paste drafter.lol Room / Series Link (Auto-Syncs Bo1/Bo3/Bo5)</label>
+              <span id="draftSyncBadge" class="draft-sync-badge idle">○ NO LINK SET</span>
             </div>
-            <div class="field">
-              <label for="dsMode">Draft Source</label>
-              <select id="dsMode">
-                <option value="auto">Auto (Both)</option>
-                <option value="drafter_lol">drafter.lol</option>
-                <option value="in_game_lcu">In-Game Client</option>
-                <option value="manual">Manual</option>
-              </select>
+            <div class="form-grid" style="grid-template-columns:1fr 140px auto;align-items:end;">
+              <div class="field">
+                <input id="dsUrl" type="text" placeholder="https://drafter.lol/draft/..." autocomplete="off">
+              </div>
+              <div class="field">
+                <select id="dsMode" aria-label="Draft Source Mode">
+                  <option value="auto">Auto (Both)</option>
+                  <option value="drafter_lol">drafter.lol</option>
+                  <option value="in_game_lcu">In-Game Client</option>
+                  <option value="manual">Manual</option>
+                </select>
+              </div>
+              <button id="btnSaveDraftSource" class="btn btn-primary" type="button">Sync Draft</button>
             </div>
-            <button id="btnSaveDraftSource" class="btn btn-primary" type="button">Sync Draft</button>
+            <div id="draftSyncError" class="draft-sync-error" style="display:none;"></div>
+          </div>
+
+          <!-- 1-Click OBS Camera Auto-Align Strip -->
+          <div class="obs-align-box">
+            <div class="field" style="flex:1;min-width:190px;">
+              <label for="obsCam1Select">Caster 1 OBS Webcam Source</label>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <select id="obsCam1Select" style="flex:1;">
+                  <option value="">— Connect OBS to list cameras —</option>
+                </select>
+                <button id="btnRefreshObsInputs" class="btn btn-compact" type="button" title="Refresh OBS camera source list">↻</button>
+              </div>
+            </div>
+            <button id="btnAutoAlignCams" class="btn btn-gold" type="button" title="Snap Caster 1 &amp; Co-Caster OBS cameras to exact pixel cutouts across Pre-Game, Draft &amp; Post-Game">📐 Auto-Align Cameras Now</button>
           </div>
         </section>
 
@@ -311,7 +345,7 @@
                 </div>
                 <div class="field">
                   <label for="cam1HandleIn">Caster 1 Handle / Role</label>
-                  <input id="cam1HandleIn" type="text" placeholder="@whiskycast">
+                  <input id="cam1HandleIn" type="text" placeholder="@casterhandle">
                 </div>
                 <div class="field">
                   <label for="cam2NameIn">Co-Caster Name</label>
@@ -323,12 +357,16 @@
                 </div>
                 <div class="field">
                   <label for="vdoRoomIn">VDO.Ninja Room ID</label>
-                  <input id="vdoRoomIn" type="text" placeholder="whisky-dk-cast">
+                  <input id="vdoRoomIn" type="text" placeholder="shark-dk-cast">
                 </div>
                 <div class="field" style="justify-content:flex-end;">
                   <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
                     <input id="chkDraftCams" type="checkbox" checked style="width:auto;">
                     Show Cams in Draft Overlay
+                  </label>
+                  <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:4px;">
+                    <input id="chkBreakdownCams" type="checkbox" checked style="width:auto;">
+                    Show Cams in Breakdown Slides
                   </label>
                   <button id="btnSaveCams" class="btn btn-primary" type="button" style="margin-top:6px;">Save Cameras &amp; Refresh Links</button>
                 </div>

@@ -754,11 +754,11 @@ function render(state) {
     league_logo_url: '/assets/teams/shark_crest.png',
     patch: '26.22',
     series_format: 'BO3',
-    game_number: 2,
+    game_number: 1,
     hard_fearless: true,
     first_pick_side: 'blue',
-    blue_team: { tag: 'WHK', name: 'Whisky', series_score: 1, roster: [] },
-    red_team: { tag: 'MAJ', name: 'Majestics', series_score: 0, roster: [] },
+    blue_team: { tag: 'BLU', name: 'Blue Team', series_score: 0, roster: [] },
+    red_team: { tag: 'RED', name: 'Red Team', series_score: 0, roster: [] },
   };
   const draft = state.draft || {};
   const slots = state.slots || {};
@@ -887,5 +887,6 @@ function render(state) {
   }
 }
 
+ensureFrameDom();
 const client = new BroadcastClient({ onState: render });
 client.start();

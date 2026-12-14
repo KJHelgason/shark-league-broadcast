@@ -472,8 +472,8 @@ function renderIntelCard(cfg, blue, red, draft) {
 function render(state) {
   lastStateCache = state;
   const cfg = state.config || {};
-  const blue = cfg.blue_team || { tag: 'WHSK', name: 'Whisky', series_score: 0, roster: [] };
-  const red = cfg.red_team || { tag: 'MAJ', name: 'Majestics', series_score: 0, roster: [] };
+  const blue = cfg.blue_team || { tag: 'BLU', name: 'Blue Team', series_score: 0, roster: [] };
+  const red = cfg.red_team || { tag: 'RED', name: 'Red Team', series_score: 0, roster: [] };
   const draft = state.draft || {};
   const slots = state.slots || {};
   const casterSetup = cfg.caster_setup || {};

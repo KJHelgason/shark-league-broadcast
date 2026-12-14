@@ -19,7 +19,7 @@ Zero-stress, 100% Vanguard-safe Worlds-level League of Legends broadcast suite f
 Double-click **`1_SETUP.bat`** inside the extracted folder. It automatically:
 - Installs lightweight Python packages (~5 seconds; auto-installs Python 3.12 via `winget` if missing).
 - Includes a prebuilt native **Rust CV accelerator** (`_cv_native.pyd`, Windows x64, Python 3.10–3.14, `<1%` CPU — zero Rust compiler needed) for live HP/Mana bars, Ult/Summoner cooldowns, and 10-champion minimap tracking.
-- Configures your League of Legends `Config\game.cfg` automatically (creating a `.cfg.bak` backup first):
+- Configures your League of Legends `Config\game.cfg` automatically (creating a `.cfg.bak` backup first — even if your `game.cfg` is set to **Read-only**, setup temporarily unlocks it, applies the settings, and restores your read-only lock afterward!):
   - Enables `EnableReplayApi=1`
   - Sets clean `[Replay]` defaults (`ShowReplayTimeControls=0`, `ShowReplayScoreboard=0`, `EnableDirectedCamera=0`, `EnableHelpTip=0`, borderless opaque minimap)
   - Locks `MinimapScaleSpectator=1.0000` so Riot's minimap fits our overlay frame to the exact pixel.
@@ -31,7 +31,7 @@ Double-click **`1_SETUP.bat`** inside the extracted folder. It automatically:
 3. Click **`Scene Collection`** again and select **`Shark Gaming-Ligaen Broadcast`**.
    - All **8 scenes** (`Scene_PreGame`, `Scene_Draft`, `Scene_Loading`, `Scene_Live`, `Scene_Replay`, `Scene_PostGame`, `Scene_Montage`, `Scene_Break`) are pre-built and pre-wired to `http://127.0.0.1:8787/...`.
    - *(Already imported the older 7-scene collection? Either re-import `obs\Shark_Gaming_Ligaen_OBS_Scenes.json` or manually add 1 scene named **`Scene_Break`** containing a single `1920×1080` Browser Source pointing to `http://127.0.0.1:8787/break` with no webcams.)*
-4. Add your webcam source **under** the `Overlay_*` Browser Source in `Scene_PreGame`, `Scene_Draft`, and `Scene_PostGame` (drag it below the overlay in the Sources list so it shines through the gold cutout).
+4. Add your webcam source in OBS once (or pick it from the Companion Deck's **OBS Camera Auto-Align** dropdown): OBS automatically positions, crops (`SCALE_OUTER`), and sizes both caster cameras into the exact gold cutouts across `Scene_PreGame`, `Scene_Draft`, and `Scene_PostGame` whenever you switch `0 / 1 / 2 Cams` or scenes!
 
 ### Step C — Enable OBS WebSocket & Replay Buffer
 1. In OBS: **`Tools → WebSocket Server Settings`** → check **Enable WebSocket Server** (Port **`4455`**) → click **Apply → OK** → click **Show Connect Info** and copy the **Server Password**.
@@ -58,7 +58,7 @@ Almost the entire Bo3 series runs **hands-free**. Here are the **only** manual c
 | When | What You Click (Companion Deck) | What Happens Automatically |
 |---|---|---|
 | **Before Game 1 (Pre-Game Desk)** | 1. Pick **`0 / 1 / 2 Cams`**<br>2. Confirm **Blue / Red Teams** & **Players to Watch** dropdowns → **Save Match Info**<br>3. *(Optional)* Click **`Blue Roster`** / **`Red Roster`** / **`Desk Cameras`** while introducing teams | OBS sits on `Scene_PreGame` with live team stats, records, and player pools. |
-| **Start of Draft** | 1. Paste the **`drafter.lol`** room URL → click **Sync Draft**<br>2. Click **`2. DRAFT`** at the top of Companion when ready to leave the Pre-Game desk | OBS switches to `Scene_Draft`; all picks, bans, hovers, Fearless pool, and post-draft role swaps animate automatically in real time. |
+| **Start of Draft** | 1. Paste the **`drafter.lol`** series link or bare room slug once (e.g. `u-jcPjza` or `https://drafter.lol/draft/u-jcPjza?game=1`) → click **Sync Draft**<br>2. Click **`2. DRAFT`** at the top of Companion when ready to leave the Pre-Game desk | OBS switches to `Scene_Draft`; all picks, bans, hovers, Fearless pool, and post-draft role swaps animate automatically in real time — and the **same series link auto-advances across Games 1–5** in Bo3/Bo5! |
 | **Draft Ends → Game Starts** | **Nothing!** Just open League Spectator at **`1920×1080` Borderless** on Monitor 1 | All 10 picks lock → OBS auto-cuts to **`Scene_Loading`** (3:00 countdown) → the second League Spectator connects, OBS auto-cuts to **`Scene_Live`**, hides Riot's duplicate top/bottom HUD automatically, and starts the Worlds Auto-Camera. |
 | **During Live Game** | **Nothing!** (100% hands-free) | Top scorebar, bottom scoreboard (HP/Mana/items/gold), Selected Champion Stats, 30s rotating player-cam cards, Teamfight strip, Post-Fight damage chart, Gold Graph, Win Probability, Instant Replays, and 60–240 FPS Auto-Camera all run automatically. |
 | **Game Ends (Post-Game)** | **Nothing!** *(Optional: `+30s` / `-30s` / `Skip Phase` to adjust talk time)* | Nexus explodes → OBS auto-cuts to **`Scene_PostGame`** (Debrief → Highlight Montage if clips saved → Stats Breakdown), **automatically updates the series score** and **Hard-Fearless burned pool**. |

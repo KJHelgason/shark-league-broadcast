@@ -346,8 +346,11 @@ def test_draft_waterfall_and_sim_file_ingestor():
 def test_broadcast_server_http_and_websocket_e2e(tmp_path: Path):
     async def _run():
         # Copy config to tmp_path so update_config(persist=True) never modifies repo files
+        # and obs.enabled=False so tests never touch a caster's live OBS instance on :4455
         tmp_cfg = tmp_path / "test_match_config.json"
-        save_match_config(load_match_config(), tmp_cfg)
+        base_cfg = load_match_config()
+        base_cfg.obs.enabled = False
+        save_match_config(base_cfg, tmp_cfg)
 
         app = BroadcastServerApp(
             mode="sim",

@@ -7,6 +7,7 @@
 
 import {
   BroadcastClient,
+  champDisplayName,
   escapeHtml,
   featureOn,
   renderLeagueCrestHtml,
@@ -88,7 +89,8 @@ function resolveSidePlayers(state, side) {
       : null;
     const fp = rawFrame.find((p) => String(p?.role || '').toUpperCase() === role) || rawFrame[idx] || null;
 
-    const champ = ld?.champion || dp?.champion || fp?.champion || FALLBACK_CHAMPS[side][idx];
+    const rawChamp = ld?.champion || dp?.champion || fp?.champion || FALLBACK_CHAMPS[side][idx];
+    const champ = champDisplayName(rawChamp);
     const champKey = ld?.champion_key || dp?.champion_key || fp?.champion_key || '';
     const playerName = ld?.player_name || dp?.player_name || fp?.display_name || fp?.summoner_name || roster[idx] || `Player ${idx + 1}`;
     const gamesPlayed = Number(ld?.games_played ?? 0);
@@ -157,8 +159,8 @@ function buildPlayerCardHtml(p, idx) {
 
 function render(state) {
   const cfg = state.config || {};
-  const blue = cfg.blue_team || { tag: 'AaB', name: 'AaB CDEFG', series_score: 0, roster: [] };
-  const red = cfg.red_team || { tag: 'WHSK', name: 'Whisky', series_score: 0, roster: [] };
+  const blue = cfg.blue_team || { tag: 'BLU', name: 'Blue Team', series_score: 0, roster: [] };
+  const red = cfg.red_team || { tag: 'RED', name: 'Red Team', series_score: 0, roster: [] };
   const loading = state.loading || {};
   const showFlow = state.show_flow || {};
   const slots = state.slots || {};

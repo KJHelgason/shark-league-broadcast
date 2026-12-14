@@ -271,10 +271,15 @@ class ShowFlowController:
         mvp_row = next((r for r in summary.players if r.mvp), None)
         feat_side = self._featured_side()
         speakers = [r.display_name for r in summary.players if r.team == feat_side][:4]
+        feat_label = (
+            self.config.featured_team
+            or (self.config.red_team.name if feat_side == "red" else self.config.blue_team.name)
+            or "the squad"
+        )
         transcript = (
             f"\"{mvp_row.display_name} on {mvp_row.champion} carries the {title.lower()}!\""
             if mvp_row
-            else f"\"Huge {title.lower()} call from Whisky!\""
+            else f"\"Huge {title.lower()} call from {feat_label}!\""
         )
 
         moment = HighlightMoment(
@@ -454,6 +459,9 @@ class ShowFlowController:
 
         winner_tag = frame.blue.tag if winner_side == "blue" else frame.red.tag
 
+        is_live = getattr(engine_state, "mode", "sim") == "live"
+        stats_source: Literal["live", "sim"] = "live" if is_live else "sim"
+
         # Accumulate per-player fight damage & damage taken across completed fights
         fight_dmg: Dict[int, int] = {}
         fight_taken: Dict[int, int] = {}
@@ -462,22 +470,27 @@ class ShowFlowController:
                 fight_dmg[r.slot] = fight_dmg.get(r.slot, 0) + max(0, int(r.damage_value))
                 fight_taken[r.slot] = fight_taken.get(r.slot, 0) + max(0, int(r.hp_lost))
 
-        # Build 10 PostGamePlayerRows with realistic totals when live API lacks full damage
+        # In live mode NEVER fabricate damage/damage_taken from gold/KDA formulas.
+        # Only use real observed combat damage from completed fights (or 0 when unavailable).
         raw_dmg: Dict[int, int] = {}
         raw_taken: Dict[int, int] = {}
         for p in frame.players:
-            role_mult = {"TOP": 1.05, "JUNGLE": 0.92, "MIDDLE": 1.25, "BOTTOM": 1.38, "UTILITY": 0.42}.get(p.role, 1.0)
-            baseline_dmg = int(
-                (p.gold_est * 0.95 + p.kills * 1150 + p.assists * 480 + p.cs * 16) * role_mult
-            )
-            raw_dmg[p.slot] = max(baseline_dmg, fight_dmg.get(p.slot, 0) + int(baseline_dmg * 0.65))
-            tank_mult = {"TOP": 1.35, "JUNGLE": 1.25, "UTILITY": 1.15, "MIDDLE": 0.80, "BOTTOM": 0.72}.get(p.role, 1.0)
-            baseline_taken = int((p.max_hp_est * (3.2 + p.deaths * 1.4)) * tank_mult)
-            raw_taken[p.slot] = max(baseline_taken, fight_taken.get(p.slot, 0) + int(baseline_taken * 0.55))
+            if is_live:
+                raw_dmg[p.slot] = fight_dmg.get(p.slot, 0)
+                raw_taken[p.slot] = fight_taken.get(p.slot, 0)
+            else:
+                role_mult = {"TOP": 1.05, "JUNGLE": 0.92, "MIDDLE": 1.25, "BOTTOM": 1.38, "UTILITY": 0.42}.get(p.role, 1.0)
+                baseline_dmg = int(
+                    (p.gold_est * 0.95 + p.kills * 1150 + p.assists * 480 + p.cs * 16) * role_mult
+                )
+                raw_dmg[p.slot] = max(baseline_dmg, fight_dmg.get(p.slot, 0) + int(baseline_dmg * 0.65))
+                tank_mult = {"TOP": 1.35, "JUNGLE": 1.25, "UTILITY": 1.15, "MIDDLE": 0.80, "BOTTOM": 0.72}.get(p.role, 1.0)
+                baseline_taken = int((p.max_hp_est * (3.2 + p.deaths * 1.4)) * tank_mult)
+                raw_taken[p.slot] = max(baseline_taken, fight_taken.get(p.slot, 0) + int(baseline_taken * 0.55))
 
-        team_dmg = {
-            "blue": max(1, sum(raw_dmg[p.slot] for p in frame.players if p.team == "blue")),
-            "red": max(1, sum(raw_dmg[p.slot] for p in frame.players if p.team == "red")),
+        team_dmg_raw = {
+            "blue": sum(raw_dmg[p.slot] for p in frame.players if p.team == "blue"),
+            "red": sum(raw_dmg[p.slot] for p in frame.players if p.team == "red"),
         }
         team_kills = {
             "blue": max(1, frame.blue.kills or sum(p.kills for p in frame.players if p.team == "blue")),
@@ -488,6 +501,7 @@ class ShowFlowController:
         for p in frame.players:
             dmg = raw_dmg[p.slot]
             taken = raw_taken[p.slot]
+            dmg_share = round(dmg / team_dmg_raw[p.team], 3) if team_dmg_raw[p.team] > 0 else 0.0
             kp = min(100.0, round(100.0 * (p.kills + p.assists) / team_kills[p.team], 1))
             build_wpa, ks_wpa = self._lookup_player_wpa(p, frame.players, models)
             rows.append(
@@ -505,9 +519,10 @@ class ShowFlowController:
                     cs_per_min=round(p.cs / dur_min, 1),
                     gold=p.gold_est,
                     damage_dealt=dmg,
-                    dpm=round(dmg / dur_min, 1),
-                    damage_share=round(dmg / team_dmg[p.team], 3),
+                    dpm=round(dmg / dur_min, 1) if dmg > 0 else 0.0,
+                    damage_share=dmg_share,
                     damage_taken=taken,
+                    damage_estimated=(not is_live),
                     kp_pct=kp,
                     vision_score=round(p.ward_score, 1),
                     items=list(p.items),
@@ -534,7 +549,7 @@ class ShowFlowController:
         series_update = self._build_series_update(frame, winner_side, models)
 
         chosen_highlights = list(highlights) if highlights is not None else self.get_candidate_highlights(5)
-        if not chosen_highlights:
+        if not chosen_highlights and not is_live:
             chosen_highlights = self._fallback_highlights(frame)
 
         # Ensure gold_history ends with the exact final game-end gold diff
@@ -601,6 +616,7 @@ class ShowFlowController:
             turning_points=turning_points,
             series_update=series_update,
             highlights=chosen_highlights,
+            stats_source=stats_source,
         )
         self.postgame = summary
 
@@ -609,6 +625,8 @@ class ShowFlowController:
         self.state.montage_status = "building" if self.config.features.postgame_montage else "idle"
         self.state.montage_active_index = 0
         self.state.montage_clip_elapsed_s = 0.0
+        self.state.montage_video_url = None
+        self.state.montage_clips = []
         self.state.breakdown_slide_index = 0
         self.state.breakdown_slide_kind = BREAKDOWN_SLIDES[0]
         self.state.next_game_number = self.config.game_number + 1
@@ -635,11 +653,14 @@ class ShowFlowController:
         highlights: List[HighlightMoment],
         *,
         montage_video_url: Optional[str] = None,
+        montage_clips: Optional[List[Dict[str, Any]]] = None,
     ) -> Optional[ShowPhase]:
         if self.postgame is not None:
             self.postgame.highlights = list(highlights)
         self.state.montage_video_url = montage_video_url
-        if not highlights and not montage_video_url:
+        if montage_clips is not None:
+            self.state.montage_clips = [dict(c) for c in montage_clips]
+        if not highlights and not montage_video_url and not self.state.montage_clips:
             self.state.montage_status = "done"
             if self.state.phase == "postgame_montage":
                 return self._enter_breakdown()
@@ -880,6 +901,8 @@ class ShowFlowController:
         casters: Optional[List[Dict[str, Any]]] = None,
         show_cams_in_draft: Optional[bool] = None,
         show_cams_in_breakdown: Optional[bool] = None,
+        caster1_obs_source: Optional[str] = None,
+        caster2_obs_source: Optional[str] = None,
     ) -> Dict[str, Any]:
         cs = self.config.caster_setup
         if camera_count is not None:
@@ -892,6 +915,10 @@ class ShowFlowController:
             cs.show_cams_in_draft = bool(show_cams_in_draft)
         if show_cams_in_breakdown is not None:
             cs.show_cams_in_breakdown = bool(show_cams_in_breakdown)
+        if caster1_obs_source is not None:
+            cs.caster1_obs_source = str(caster1_obs_source).strip()
+        if caster2_obs_source is not None:
+            cs.caster2_obs_source = str(caster2_obs_source).strip() or "VDO_CoCaster_Cam"
         return cs.model_dump()
 
     def set_draft_source(
@@ -1123,6 +1150,11 @@ class ShowFlowController:
 
     def _fallback_highlights(self, frame: Any) -> List[HighlightMoment]:
         t = max(300.0, float(frame.t_game_s))
+        feat_tag = (
+            self.config.featured_team
+            or getattr(getattr(frame, "blue", None), "tag", "")
+            or "TEAM"
+        ).upper()
         return [
             HighlightMoment(
                 moment_id="hl_decider",
@@ -1134,7 +1166,7 @@ class ShowFlowController:
                 score=0.90,
                 duration_s=10.0,
                 comms_speakers=self._featured_roster()[:4],
-                comms_transcript="\"END THE GAME! END THE GAME! LET'S GO WHISKY!\"",
+                comms_transcript=f"\"END THE GAME! END THE GAME! LET'S GO {feat_tag}!\"",
                 waveform_peaks=self._default_waveform("hl_decider"),
             )
         ]
