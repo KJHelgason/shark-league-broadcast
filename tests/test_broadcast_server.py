@@ -1,0 +1,582 @@
+"""Comprehensive integration tests for BroadcastModels (real Demon_Drafter data),
+Vanguard-safe Ingestors (LiveClientPoller, ReconciledGoldEstimator, ReplayAPIClient,
+DraftWaterfall, SimFileIngestor), and BroadcastServerApp (live HTTP + WebSocket).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any, Dict, List
+
+import httpx
+import pytest
+import websockets
+
+from broadcast.config.match_config import (
+    apply_team_preset,
+    best_of_int,
+    extract_lineup,
+    load_league_teams,
+    load_match_config,
+    save_match_config,
+    update_match_config,
+)
+from broadcast.ingest.draft_connectors import (
+    CompanionDraftManager,
+    DrafterLolConnector,
+    DraftWaterfall,
+    LCUDraftConnector,
+)
+from broadcast.ingest.hybrid import SimFileIngestor
+from broadcast.ingest.live_client import LiveClientPoller, ReconciledGoldEstimator
+from broadcast.ingest.replay_api import ReplayAPIClient
+from broadcast.models.adapters import BroadcastModels
+from broadcast.schema import BroadcastState, MatchConfig
+from broadcast.server.app import BroadcastServerApp
+
+WORKTREE_ROOT = Path(__file__).resolve().parents[1]
+SIM_MATCH_PATH = WORKTREE_ROOT / "broadcast" / "sim" / "whisky_danish_match.jsonl"
+
+
+# ---------------------------------------------------------------------------
+# 1. Config & Real Linked Demon_Drafter Model Adapter Tests
+# ---------------------------------------------------------------------------
+
+
+def test_match_config_load_update_and_save(tmp_path: Path):
+    cfg = load_match_config()
+    assert cfg.blue_team.name == "AaB CDEFG"
+    assert cfg.blue_team.tag == "AaB"
+    assert cfg.red_team.name == "Whisky"
+    assert cfg.red_team.tag == "WHSK"
+    assert len(extract_lineup(cfg.blue_team)) == 5
+    assert len(extract_lineup(cfg.red_team)) == 5
+    assert best_of_int(cfg) == 3
+
+    updated = update_match_config(cfg, {"game_number": 3, "blue_team": {"series_score": 1}})
+    assert updated.game_number == 3
+    assert updated.blue_team.series_score == 1
+
+    saved_path = save_match_config(updated, tmp_path / "custom_match.json")
+    reloaded = load_match_config(saved_path)
+    assert reloaded.game_number == 3
+    assert reloaded.blue_team.series_score == 1
+
+
+def test_league_teams_loader_and_apply_team_preset():
+    reg = load_league_teams()
+    assert len(reg["teams"]) == 10
+    assert len(reg.get("whisky_schedule") or []) >= 1
+
+    cfg = load_match_config()
+    cfg_blue = apply_team_preset(cfg, "blue", "whsk")
+    assert cfg_blue.blue_team.tag == "WHSK"
+    assert cfg_blue.blue_team.name == "Whisky"
+    assert cfg_blue.blue_team.logo_url == "/assets/teams/whsk.png"
+    assert len(cfg_blue.blue_team.roster) == 5
+    assert cfg_blue.blue_team.color == "#2B7FFF"  # Preserves blue side color
+
+    cfg_red = apply_team_preset(cfg_blue, "red", "aab")
+    assert cfg_red.red_team.tag == "AaB"
+    assert cfg_red.red_team.name == "AaB CDEFG"
+    assert cfg_red.red_team.logo_url == "/assets/teams/aab_square.png"
+    assert len(cfg_red.red_team.roster) == 5
+    assert cfg_red.red_team.color == "#EE3E54"  # Preserves red side color
+
+    with pytest.raises(ValueError):
+        apply_team_preset(cfg, "blue", "UNKNOWN_TAG_XYZ")
+    with pytest.raises(ValueError):
+        apply_team_preset(cfg, "green", "WHSK")
+
+
+def test_broadcast_models_real_demon_drafter_integration():
+    models = BroadcastModels(worktree_root=WORKTREE_ROOT)
+    cfg = load_match_config()
+
+    # 1a. Real XElo for Whisky vs Majestics
+    xelo = models.pregame_xelo(
+        cfg.blue_team.name,
+        cfg.red_team.name,
+        bo=3,
+        lineup_blue=extract_lineup(cfg.blue_team),
+        lineup_red=extract_lineup(cfg.red_team),
+    )
+    assert xelo["source"] in ("xelo", "fallback")
+    assert 0.05 < xelo["p_game_blue"] < 0.95
+    assert isinstance(xelo["elo_gap"], int)
+
+    # 1b. Series Shape (pricing/series_shape.py or standalone binomial fallback)
+    shape = models.series_probabilities(xelo["p_series"], best_of=3, blue_wins=1, red_wins=0)
+    assert shape["source"] in ("series_shape", "fallback")
+    assert set(shape["score_dist"].keys()) == {"2-0", "2-1", "1-2"}
+    assert sum(shape["score_dist"].values()) == pytest.approx(1.0, abs=0.01)
+
+    # 1c. LiveV2 full 32-input win probability
+    models.reset_game(xelo_logit=xelo["xelo_logit"], pre_game_wp_blue=xelo["p_game_blue"])
+    players_mat = {
+        "blue": [
+            [13, 3, 1, 4, 9800, 195, 2200, 2200],
+            [12, 4, 1, 6, 8900, 140, 2000, 2000],
+            [13, 5, 0, 5, 10200, 210, 1750, 1750],
+            [12, 4, 1, 4, 9600, 205, 1600, 1600],
+            [10, 0, 2, 11, 5600, 32, 1850, 1850],
+        ],
+        "red": [
+            [12, 1, 3, 1, 7900, 170, 2100, 2100],
+            [11, 1, 4, 3, 7400, 128, 1900, 1900],
+            [12, 2, 3, 2, 8300, 188, 1680, 1680],
+            [11, 1, 3, 2, 7900, 180, 1520, 1520],
+            [9, 0, 3, 4, 4900, 28, 1700, 1700],
+        ],
+    }
+    wp = models.update_live_wp(
+        clock_s=1320.0,
+        blue_team={"gold": 44100, "kills": 16, "towers": 5, "inhib": 0, "barons": 1, "dragons": ["Infernal", "Ocean"]},
+        red_team={"gold": 36400, "kills": 5, "towers": 2, "inhib": 0, "barons": 0, "dragons": ["Mountain"]},
+        players=players_mat,
+    )
+    assert wp["version"].startswith(("win_model", "heuristic", "fallback"))
+    assert wp["wp_blue"] > 0.70
+    assert wp["driver"]
+
+    # 1d. Item spike & keystone matchup edge (graceful standalone fallback when CoachlessWPA absent)
+    spike = models.item_spike_info("Vi", "jungle", 3071)  # Black Cleaver
+    assert spike is not None
+    assert spike["item_id"] == 3071
+
+    ks = models.keystone_matchup_edge("Aatrox", "top", 8010, opponent="JarvanIV")
+    assert ks["champion"] == "Aatrox"
+    assert ks["source"] in ("matchup", "overall", "unavailable", "fallback")
+
+    # 1e. Champion resources (pricing/resources.py)
+    hp = models.estimate_max_hp("Ahri", level=11, items=[6655])
+    assert 1200.0 < hp < 2500.0
+    mana, res_type = models.estimate_max_mana("Ahri", level=11, items=[6655])
+    assert res_type == "mana" and (mana is None or mana > 500.0)
+
+    # 1f. 2026 Map Pit Zones (demon/definitions.py — NO Atakhan!)
+    assert models.pit_zone("dragon", 9866.0, 4414.0) == "pit"
+    assert models.pit_zone("baron", 5007.0, 10471.0) == "pit"
+    assert models.pit_zone("atakhan", 5007.0, 10471.0) is None
+
+    # 1g. Offline local asset resolver + traversal guard
+    jax_png = models.resolve_local_asset("champion/Jax.png")
+    assert jax_png is not None and jax_png.is_file()
+    assert models.resolve_local_asset("../../README.md") is None
+
+
+# ---------------------------------------------------------------------------
+# 2. Ingestor Unit Tests (LiveClientPoller, Gold Reconciliation, ReplayAPI, Draft, Sim)
+# ---------------------------------------------------------------------------
+
+
+def test_reconciled_gold_estimator_and_2026_role_quests():
+    est = ReconciledGoldEstimator()
+
+    # Track initial boots & jungle pet
+    est.detect_role_quest(1, "JUNGLE", 5, 45, [1102, 1001], 300.0)
+    est.detect_role_quest(2, "MIDDLE", 9, 95, [3020, 6655], 600.0)
+    est.detect_role_quest(3, "BOTTOM", 9, 100, [3006, 3031], 600.0)
+
+    # Trigger all 5 2026 Role Quests
+    assert est.detect_role_quest(0, "TOP", 19, 210, [3078], 1300.0) == (True, "TOP L20 + UNLEASHED TP")
+    assert est.detect_role_quest(1, "JUNGLE", 10, 90, [3071, 3111], 700.0) == (True, "PRIMAL SMITE 1400")
+    assert est.detect_role_quest(2, "MIDDLE", 13, 150, [6655, 3089], 960.0) == (True, "MID T3 BOOTS")
+    assert est.detect_role_quest(3, "BOTTOM", 13, 160, [3031, 3046], 960.0) == (True, "BOT 7TH-SLOT BOOTS")
+    assert est.detect_role_quest(4, "UTILITY", 9, 25, [3870], 660.0) == (True, "SUPPORT WARD UPGRADE")
+
+    # Exact OCR team gold reconciliation
+    roles = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
+    raw_players = [
+        {"slot": i, "role": roles[i % 5], "items_gold": 4000 + (i % 5) * 400, "cs": 120, "kills": 2, "assists": 3}
+        for i in range(10)
+    ]
+    golds, totals = est.estimate_players(960.0, raw_players, ocr_team_gold={"blue": 31250, "red": 28900})
+    assert sum(golds[:5]) == 31250
+    assert sum(golds[5:]) == 28900
+    assert totals == {"blue": 31250, "red": 28900}
+
+
+def test_live_client_poller_build_frame_and_synthetic_events():
+    models = BroadcastModels(worktree_root=WORKTREE_ROOT)
+    poller = LiveClientPoller(models=models)
+    cfg = load_match_config()
+
+    roles = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
+    blue_champs = ("Jax", "Vi", "Orianna", "Kai'Sa", "Rell")
+    red_champs = ("KSante", "Sejuani", "Azir", "Xayah", "Rakan")
+
+    def _plist(vi_items: List[Dict[str, Any]], sup_items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        out = []
+        for idx, role in enumerate(roles):
+            items = vi_items if idx == 1 else (sup_items if idx == 4 else [{"itemID": 1055, "price": 450, "slot": 0}])
+            out.append(
+                {
+                    "team": "ORDER",
+                    "position": role,
+                    "championName": blue_champs[idx],
+                    "riotId": f"{cfg.blue_team.roster[idx]}#DK",
+                    "riotIdGameName": cfg.blue_team.roster[idx],
+                    "level": 11,
+                    "isDead": False,
+                    "respawnTimer": 0.0,
+                    "scores": {"kills": 2, "deaths": 0, "assists": 3, "creepScore": 140, "wardScore": 20.0},
+                    "items": items + [{"itemID": 3340, "price": 0, "slot": 6}],
+                    "summonerSpells": {
+                        "summonerSpellOne": {"displayName": "Flash"},
+                        "summonerSpellTwo": {"displayName": "Smite" if idx == 1 else "Teleport"},
+                    },
+                    "runes": {"keystone": {"displayName": "Conqueror"}},
+                }
+            )
+            out.append(
+                {
+                    "team": "CHAOS",
+                    "position": role,
+                    "championName": red_champs[idx],
+                    "riotId": f"{cfg.red_team.roster[idx]}#DK",
+                    "riotIdGameName": cfg.red_team.roster[idx],
+                    "level": 10,
+                    "isDead": False,
+                    "respawnTimer": 0.0,
+                    "scores": {"kills": 0, "deaths": 2, "assists": 1, "creepScore": 120, "wardScore": 15.0},
+                    "items": [{"itemID": 1055, "price": 450, "slot": 0}],
+                    "summonerSpells": {
+                        "summonerSpellOne": {"displayName": "Flash"},
+                        "summonerSpellTwo": {"displayName": "Teleport"},
+                    },
+                    "runes": {"keystone": {"displayName": "Grasp of the Undying"}},
+                }
+            )
+        return out
+
+    # Tick 1: baseline + DragonKill & TurretKilled events
+    f1, evs1 = poller.build_frame(
+        gamestats={"gameTime": 680.0, "mapTerrain": "Fire"},
+        playerlist=_plist([{"itemID": 1102, "price": 450, "slot": 0}], [{"itemID": 3865, "price": 400, "slot": 0}]),
+        raw_events=[
+            {"EventID": 10, "EventName": "DragonKill", "EventTime": 675.0, "DragonType": "Fire", "KillerName": f"{cfg.blue_team.roster[1]}#DK"},
+            {"EventID": 11, "EventName": "TurretKilled", "EventTime": 678.0, "TurretKilled": "Turret_T2_C_05_A", "KillerName": f"{cfg.blue_team.roster[2]}#DK"},
+        ],
+        config=cfg,
+        ocr_team_gold={"blue": 21400, "red": 19200},
+    )
+    assert f1.blue.gold == 21400
+    assert f1.blue.towers == 1
+    assert f1.blue.drakes == ["Infernal"]
+    assert f1.objectives.top_pit_type == "GRUBS"
+
+    # Tick 2: Vi completes Black Cleaver (3071) & Support upgrades ward item (3870), plus duplicate EventID 11 ignored
+    f2, evs2 = poller.build_frame(
+        gamestats={"gameTime": 710.0, "mapTerrain": "Fire"},
+        playerlist=_plist(
+            [{"itemID": 3071, "price": 3000, "slot": 0}],
+            [{"itemID": 3870, "price": 400, "slot": 0}],
+        ),
+        raw_events=[
+            {"EventID": 11, "EventName": "TurretKilled", "EventTime": 678.0, "TurretKilled": "Turret_T2_C_05_A"},
+        ],
+        config=cfg,
+    )
+    ev_names = {e.event_name for e in evs2}
+    assert "TurretKilled" not in ev_names  # Incremental eventID dedupe
+    assert "ItemSpike" in ev_names
+    assert "RoleQuestComplete" in ev_names
+    assert "UTILITY" in f2.blue.role_quests_done
+
+
+def test_replay_api_client_live_seek_guard():
+    client = ReplayAPIClient(live_mode=True)
+    with pytest.raises(RuntimeError, match="refuses backward/manual playback seek"):
+        client.set_playback(time=120.0)
+
+
+def test_draft_waterfall_and_sim_file_ingestor():
+    cfg = load_match_config()
+    models = BroadcastModels(worktree_root=WORKTREE_ROOT)
+
+    # Tier 1 parser
+    t1 = DrafterLolConnector()
+    st1 = t1.parse_payload(
+        {
+            "blueBans": ["Rumble", "Skarner", "Corki"],
+            "redBans": ["Aurora", "Yone", "Ashe"],
+            "bluePicks": ["Jax", "Vi", "Orianna", "Kai'Sa", "Rell"],
+            "redPicks": ["KSante", "Sejuani", "Azir", "Xayah", "Rakan"],
+            "timer": 15,
+        },
+        cfg,
+        models,
+    )
+    assert st1.phase == "COMPLETE"
+    assert st1.picks_blue[3].champion_key == "Kaisa"
+
+    # Tier 3 Companion Draft Waterfall + XElo enrichment + undo
+    wf = DraftWaterfall(config=cfg, models=models)
+    st_hover = wf.apply_companion_action({"op": "hover", "champion": "Rumble"})
+    assert st_hover.active_slot is not None and st_hover.active_slot.champion == "Rumble"
+    st_ban = wf.apply_companion_action({"op": "lock", "champion": "Rumble"})
+    assert "Rumble" in st_ban.bans_blue
+    assert st_ban.xelo_preview is not None and st_ban.xelo_preview["source"] in ("xelo", "fallback")
+    st_undo = wf.apply_companion_action({"op": "undo"})
+    assert "Rumble" not in st_undo.bans_blue
+
+    # SimFileIngestor 9 chapters (incl. loading) + seek + pause/play/speed
+    ing = SimFileIngestor(SIM_MATCH_PATH, config=cfg, models=models, speed=2.0, autoplay=True)
+    chapters = ing.chapters()
+    assert len(chapters) == 9
+    ch_ids = {c["id"] for c in chapters}
+    assert {"draft", "loading", "early_lull", "dragon_teamfight", "baron_powerplay", "elder_finale"}.issubset(ch_ids)
+    assert ing.seek_chapter("dragon_teamfight") is True
+    f_tf, _, _ = ing.step(0.1)
+    assert f_tf.t_game_s >= 900.0
+    ing.pause()
+    assert ing.status().playing is False
+    ing.set_speed(4.0)
+    assert ing.status().speed == 4.0
+
+
+# ---------------------------------------------------------------------------
+# 3. Live BroadcastServerApp HTTP + WebSocket Integration Tests
+# ---------------------------------------------------------------------------
+
+
+def test_broadcast_server_http_and_websocket_e2e(tmp_path: Path):
+    async def _run():
+        # Copy config to tmp_path so update_config(persist=True) never modifies repo files
+        tmp_cfg = tmp_path / "test_match_config.json"
+        save_match_config(load_match_config(), tmp_cfg)
+
+        app = BroadcastServerApp(
+            mode="sim",
+            host="127.0.0.1",
+            port=0,
+            config_path=tmp_cfg,
+            sim_file=SIM_MATCH_PATH,
+            speed=2.0,
+            enable_cv=False,
+            tick_hz=10.0,
+        )
+        await app.start()
+        base = f"http://127.0.0.1:{app.bound_port}"
+        ws_url = f"ws://127.0.0.1:{app.bound_port}/ws/broadcast"
+
+        try:
+            async with httpx.AsyncClient(base_url=base, follow_redirects=False, timeout=5.0) as client:
+                # 1. Root redirect -> /companion
+                r_root = await client.get("/")
+                assert r_root.status_code == 302
+                assert r_root.headers["location"] == "/companion"
+
+                # 2. All 5 HTML routes (incl. /loading)
+                for route in ("/draft", "/loading", "/overlay", "/replay-hud", "/companion"):
+                    r = await client.get(route)
+                    assert r.status_code == 200, f"{route} returned {r.status_code}"
+                    assert "text/html" in r.headers["content-type"]
+
+                # 3. /ui/* static assets with no-store
+                for ui_path, ctype in (
+                    ("/ui/tokens.css", "text/css"),
+                    ("/ui/shared.js", "application/javascript"),
+                    ("/ui/overlay.js", "application/javascript"),
+                    ("/ui/draft.js", "application/javascript"),
+                    ("/ui/companion.js", "application/javascript"),
+                ):
+                    r = await client.get(ui_path)
+                    assert r.status_code == 200
+                    assert ctype in r.headers["content-type"]
+                    assert "no-store" in r.headers.get("cache-control", "")
+
+                # 4. Offline PNG bank + plural folder alias + traversal rejection
+                r_jax = await client.get("/assets/16.22.1/champion/Jax.png")
+                assert r_jax.status_code == 200
+                assert r_jax.headers["content-type"] == "image/png"
+                assert r_jax.content[:8] == b"\x89PNG\r\n\x1a\n"
+
+                r_alias = await client.get("/assets/16.22.1/champions/Jax.png")
+                assert r_alias.status_code == 200
+
+                for bad_path in (
+                    "/assets/16.22.1/../../README.md",
+                    "/assets/%2e%2e/%2e%2e/broadcast/schema.py",
+                    "/ui/../schema.py",
+                ):
+                    r_bad = await client.get(bad_path)
+                    assert r_bad.status_code in (403, 404), f"Traversal not rejected for {bad_path}: {r_bad.status_code}"
+
+                # 5. REST API endpoints (/api/state, /api/health, /api/chapters)
+                r_state = await client.get("/api/state")
+                assert r_state.status_code == 200
+                parsed_state = BroadcastState.model_validate(r_state.json())
+                assert parsed_state.mode == "sim"
+
+                r_health = await client.get("/api/health")
+                assert r_health.status_code == 200
+                assert r_health.json()["status"] == "ok"
+
+                r_chap = await client.get("/api/chapters")
+                assert r_chap.status_code == 200
+                assert len(r_chap.json()["chapters"]) == 9
+
+                # 5b. /api/teams + /assets/teams/* + /assets/splash/* + traversal guards
+                r_teams = await client.get("/api/teams")
+                assert r_teams.status_code == 200
+                teams_json = r_teams.json()
+                assert len(teams_json["teams"]) == 10
+                assert len(teams_json.get("whisky_schedule") or []) >= 1
+
+                r_whsk = await client.get("/assets/teams/whsk.png")
+                assert r_whsk.status_code == 200
+                assert r_whsk.headers["content-type"] == "image/png"
+                assert r_whsk.content[:8] == b"\x89PNG\r\n\x1a\n"
+
+                r_svg = await client.get("/assets/teams/nsw.svg")
+                assert r_svg.status_code == 200
+                assert r_svg.headers["content-type"] == "image/svg+xml"
+
+                r_splash = await client.get("/assets/splash/Jax.jpg")
+                assert r_splash.status_code == 200
+                assert r_splash.headers["content-type"] in ("image/jpeg", "image/png", "image/webp")
+
+                # Splash fallback when splash dir unavailable -> serves 16.22.1 champion PNG gracefully
+                orig_splash_dir = app.models._splash_dir
+                try:
+                    app.models._splash_dir = None
+                    r_splash_fb = await client.get("/assets/splash/Jax.jpg")
+                    assert r_splash_fb.status_code == 200
+                    assert r_splash_fb.headers["content-type"] in ("image/jpeg", "image/png", "image/webp")
+                finally:
+                    app.models._splash_dir = orig_splash_dir
+
+                for bad_asset in (
+                    "/assets/teams/%2e%2e/%2e%2e/schema.py",
+                    "/assets/teams/..%5cschema.py",
+                    "/assets/splash/%2e%2e/%2e%2e/schema.py",
+                    "/assets/splash/..%2fJax.jpg",
+                ):
+                    r_bad_a = await client.get(bad_asset)
+                    assert r_bad_a.status_code in (403, 404), f"Traversal not rejected for {bad_asset}: {r_bad_a.status_code}"
+
+                # 6. POST /api/command coverage
+                r_seek = await client.post(
+                    "/api/command",
+                    json={"action": "sim_control", "payload": {"op": "seek_chapter", "chapter": "dragon_teamfight"}},
+                )
+                assert r_seek.status_code == 200 and r_seek.json()["ok"] is True
+
+                r_slot = await client.post(
+                    "/api/command",
+                    json={"action": "force_slot", "payload": {"slot": "bottom_dock", "kind": "gold_graph"}},
+                )
+                assert r_slot.status_code == 200 and r_slot.json()["kind"] == "gold_graph"
+
+                r_clr = await client.post("/api/command", json={"action": "clear_override", "payload": {}})
+                assert r_clr.status_code == 200 and r_clr.json()["ok"] is True
+
+                r_skin = await client.post(
+                    "/api/command", json={"action": "set_draft_skin", "payload": {"skin": "bottom"}}
+                )
+                assert r_skin.status_code == 200 and r_skin.json()["skin"] == "bottom"
+
+                r_sting = await client.post(
+                    "/api/command", json={"action": "trigger_stinger", "payload": {"label": "WHISKY"}}
+                )
+                assert r_sting.status_code == 200 and r_sting.json()["stinger_seq"] >= 1
+
+                r_rep = await client.post("/api/command", json={"action": "force_replay", "payload": {}})
+                assert r_rep.status_code == 200 and r_rep.json()["replay_status"] == "playing"
+
+                r_veto = await client.post("/api/command", json={"action": "veto_replay", "payload": {}})
+                assert r_veto.status_code == 200 and r_veto.json()["replay_status"] in ("aborted", "idle")
+
+                r_draft = await client.post(
+                    "/api/command",
+                    json={"action": "draft_action", "payload": {"op": "ban", "side": "blue", "champion": "Rumble"}},
+                )
+                assert r_draft.status_code == 200 and r_draft.json()["ok"] is True
+
+                r_cfg = await client.post(
+                    "/api/command",
+                    json={"action": "update_config", "payload": {"game_number": 3, "persist": True}},
+                )
+                assert r_cfg.status_code == 200
+                cfg_resp = r_cfg.json()
+                assert cfg_resp["ok"] is True
+                assert cfg_resp["config"]["game_number"] == 3
+                assert cfg_resp.get("persisted") is True, f"Persist failed: {cfg_resp}"
+
+                # 6b. AutoCameraDirector virtual tracking (sim mode) + camera_control + set_features auto_camera
+                assert app._replay_api is None  # Sim mode never touches port 2999
+                assert app.camera_director is not None
+                st_live = (await client.get("/api/state")).json()
+                assert st_live["camera"]["enabled"] is True
+                assert st_live["camera"]["target_name"] is not None
+
+                r_cam = await client.post(
+                    "/api/command",
+                    json={
+                        "action": "camera_control",
+                        "payload": {"mode": "free_centroid", "focus_player": "Sigginn", "yield_now": True},
+                    },
+                )
+                assert r_cam.status_code == 200
+                cam_resp = r_cam.json()
+                assert cam_resp["ok"] is True
+                assert cam_resp["camera"]["mode"] == "manual_yield"
+                assert cam_resp["camera"]["yield_remaining_s"] > 0.0
+
+                r_cam_off = await client.post(
+                    "/api/command",
+                    json={"action": "camera_control", "payload": {"enabled": False}},
+                )
+                assert r_cam_off.status_code == 200
+                assert r_cam_off.json()["camera"]["enabled"] is False
+                assert app.config.features.auto_camera is False
+
+                r_feat_on = await client.post(
+                    "/api/command",
+                    json={"action": "set_features", "payload": {"features": {"auto_camera": True}, "persist": False}},
+                )
+                assert r_feat_on.status_code == 200
+                assert app.camera_director.enabled is True
+
+                # 6c. load_team_preset command (updates team, preserves side color, refreshes XElo & persists)
+                r_preset = await client.post(
+                    "/api/command",
+                    json={"action": "load_team_preset", "payload": {"side": "red", "tag": "AaB", "persist": True}},
+                )
+                assert r_preset.status_code == 200
+                p_resp = r_preset.json()
+                assert p_resp["ok"] is True
+                assert p_resp["tag"] == "AaB"
+                assert p_resp["team"]["name"] == "AaB CDEFG"
+                assert p_resp["team"]["color"] == "#EE3E54"
+                assert p_resp.get("persisted") is True
+                reloaded_preset = load_match_config(tmp_cfg)
+                assert reloaded_preset.red_team.tag == "AaB"
+                assert reloaded_preset.red_team.logo_url == "/assets/teams/aab_square.png"
+
+            # 7. Live /ws/broadcast WebSocket streaming & inbound command ack
+            async with websockets.connect(ws_url) as ws:
+                msg1 = json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0))
+                st1 = BroadcastState.model_validate(msg1)
+
+                msg2 = json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0))
+                st2 = BroadcastState.model_validate(msg2)
+                assert st2.seq > st1.seq
+
+                # Send inbound CasterCommand over WS and wait for command_ack
+                await ws.send(json.dumps({"action": "trigger_stinger", "payload": {"label": "WS TEST"}}))
+                ack = None
+                for _ in range(15):
+                    raw = json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0))
+                    if raw.get("type") == "command_ack":
+                        ack = raw
+                        break
+                assert ack is not None and ack.get("ok") is True
+        finally:
+            await app.stop()
+
+    asyncio.run(_run())

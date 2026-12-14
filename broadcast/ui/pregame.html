@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, initial-scale=1">
+  <title>Shark Gaming-Ligaen — Pre-Game Desk</title>
+  <link rel="stylesheet" href="/ui/tokens.css">
+  <link rel="stylesheet" href="/ui/pregame.css">
+</head>
+<body>
+  <div id="pregameCanvas" class="pregame-canvas cams-1">
+    <!-- ==================== TOP BROADCAST HEADER (1920 x 148) ==================== -->
+    <header class="pg-header">
+      <div class="pg-team blue">
+        <div id="pgBlueCrest" class="pg-logo-box blue"></div>
+        <div class="pg-team-meta">
+          <div class="pg-team-side-eyebrow">BLUE SIDE</div>
+          <div id="pgBlueName" class="pg-team-name">WHISKY</div>
+          <div id="pgBluePips" class="pg-pips"></div>
+        </div>
+      </div>
+
+      <div class="pg-center">
+        <div id="pgCenterBrand" class="pg-center-brand">
+          <div id="pgLeague" class="pg-league">SHARK GAMING-LIGAEN</div>
+        </div>
+        <div id="pgTitle" class="pg-title">PRE-GAME DESK · GAME 2</div>
+        <div id="pgStatus" class="pg-status-pill">HARD FEARLESS · PATCH 26.22 · UP NEXT: DRAFT</div>
+      </div>
+
+      <div class="pg-team red">
+        <div id="pgRedCrest" class="pg-logo-box red"></div>
+        <div class="pg-team-meta">
+          <div class="pg-team-side-eyebrow">RED SIDE</div>
+          <div id="pgRedName" class="pg-team-name">MAJESTICS</div>
+          <div id="pgRedPips" class="pg-pips"></div>
+        </div>
+      </div>
+    </header>
+
+    <!-- ==================== MIDDLE STAGE: CAMERA CUTOUTS / ROSTERS ==================== -->
+    <main class="pg-stage">
+      <!-- Side Starting-5 Rosters (Visible in 1-Cam & 0-Cam modes) -->
+      <aside id="pgBlueRoster" class="pg-side-roster blue"></aside>
+      <aside id="pgRedRoster" class="pg-side-roster red"></aside>
+
+      <!-- Center Matchup Card (Visible only in 0-Cam mode) -->
+      <section class="pg-center-matchup">
+        <div id="pgZeroCrest" class="pg-zero-crest"></div>
+        <div class="eyebrow" style="color:var(--gold-bright);">SERIES MATCHUP · PRE-GAME DESK</div>
+        <div id="pgZeroHero" class="pg-zero-hero"></div>
+        <div id="pgZeroVs" class="display pg-zero-vs">WHK VS MAJ</div>
+        <div id="pgZeroMeta" class="pg-zero-meta">Patch 26.22 · Hard-Fearless BO3</div>
+      </section>
+
+      <!-- Transparent Camera Cutout 1 (OBS Local Cam sits behind this frame) -->
+      <div class="cam-cutout-frame cam-slot-1">
+        <span class="cam-corner tl"></span>
+        <span class="cam-corner tr"></span>
+        <span class="cam-corner bl"></span>
+        <span class="cam-corner br"></span>
+        <div class="cam-live-badge"><span class="cam-live-dot"></span>ON AIR · DESK</div>
+        <div class="cam-guide-label">
+          <span>CASTER 1 CAMERA · TRANSPARENT CUTOUT</span>
+          <span id="cam1Coords" style="font-size:11px;opacity:0.75;">16:9 · PLACE OBS CAM SOURCE BEHIND /pregame</span>
+        </div>
+        <div class="cam-nameplate">
+          <div id="cam1Name" class="cname">CASTER 1</div>
+          <div id="cam1Sub" class="csub">PLAY-BY-PLAY · @WHISKYCAST</div>
+        </div>
+      </div>
+
+      <!-- Transparent Camera Cutout 2 (OBS VDO.Ninja Co-Caster sits behind this frame) -->
+      <div class="cam-cutout-frame cam-slot-2">
+        <span class="cam-corner tl"></span>
+        <span class="cam-corner tr"></span>
+        <span class="cam-corner bl"></span>
+        <span class="cam-corner br"></span>
+        <div class="cam-live-badge"><span class="cam-live-dot"></span>ON AIR · CO-CASTER</div>
+        <div class="cam-guide-label">
+          <span>CO-CASTER CAMERA · TRANSPARENT CUTOUT</span>
+          <span id="cam2Coords" style="font-size:11px;opacity:0.75;">16:9 · PLACE VDO.NINJA BROWSER SOURCE BEHIND /pregame</span>
+        </div>
+        <div class="cam-nameplate">
+          <div id="cam2Name" class="cname">CO-CASTER</div>
+          <div id="cam2Sub" class="csub">COLOR ANALYST · @COCASTER</div>
+        </div>
+      </div>
+
+      <!-- Full-Stage Pre-Game Team Roster & Stats Spotlight (1-Click from Companion Deck) -->
+      <section id="pgTeamSpotlight" class="pg-team-spotlight" aria-hidden="true"></section>
+    </main>
+
+    <!-- ==================== BOTTOM FOOTER: WIN PROB + FEARLESS + POOLS/INTEL ==================== -->
+    <footer class="pg-footer">
+      <div id="pgXeloCard" class="pg-foot-card pg-foot-1">
+        <div class="pg-foot-head">
+          <span class="eyebrow">PRE-GAME WIN PROBABILITY</span>
+          <span id="pgXeloGap" class="eyebrow tabular" style="color:var(--gold-bright);">EVEN</span>
+        </div>
+        <div class="pg-xelo-body">
+          <div class="pg-xelo-bar">
+            <div id="pgXeloFill" class="pg-xelo-fill" style="width:55%;"></div>
+            <div class="pg-xelo-midtick"></div>
+          </div>
+          <div class="pg-xelo-vals">
+            <span id="pgXeloBlue" class="pg-xelo-big blue tabular">55%</span>
+            <span id="pgXeloRed" class="pg-xelo-big red tabular">45%</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="pgFearlessCard" class="pg-foot-card pg-foot-2">
+        <div class="pg-foot-head">
+          <span class="eyebrow" style="color:var(--gold-bright);">HARD-FEARLESS BURNED POOL</span>
+          <span id="pgBurnedCount" class="eyebrow tabular">0 BURNED</span>
+        </div>
+        <div class="pg-burned-wrap">
+          <div id="pgBurnedGrid" class="pg-burned-grid"></div>
+        </div>
+      </div>
+
+      <div id="pgThirdCard" class="pg-foot-card pg-foot-3">
+        <!-- Shown ONLY in cams=2 where side rosters are hidden -->
+        <div id="pgLineupsView" class="pg-third-view pg-lineups-view">
+          <div class="pg-foot-head">
+            <span class="eyebrow">PLAYER CHAMPION POOLS</span>
+            <span id="pgSeriesBadge" class="eyebrow" style="color:var(--gold-bright);">BO3 · GAME 2</span>
+          </div>
+          <div class="pg-compact-rosters">
+            <div id="pgMiniBlue" class="pg-mini-roster blue"></div>
+            <div id="pgMiniRed" class="pg-mini-roster red"></div>
+          </div>
+        </div>
+
+        <!-- Shown in cams=1 & cams=0 (replaces duplicate rosters with Series & Patch Intel) -->
+        <div id="pgIntelView" class="pg-third-view pg-intel-view">
+          <div class="pg-foot-head">
+            <span id="pgIntelTitle" class="eyebrow" style="color:var(--gold-bright);">SERIES MATCHUP · PATCH 26.22</span>
+            <span id="pgIntelBadge" class="eyebrow tabular">BO3 · GAME 2</span>
+          </div>
+          <div id="pgIntelBody" class="pg-intel-grid"></div>
+        </div>
+      </div>
+    </footer>
+
+    <!-- Broadcast Stinger Layer -->
+    <div id="stingerLayer" class="stinger-layer">
+      <div class="stinger-panel">
+        <div class="stinger-crest">
+          <div class="stinger-league">SHARK GAMING-LIGAEN</div>
+          <div class="stinger-sub">CHAMPION SELECT</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/ui/pregame.js"></script>
+</body>
+</html>

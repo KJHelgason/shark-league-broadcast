@@ -1,0 +1,131 @@
+"""Friendly launcher wrapper for 2_START_LIVE.bat and 3_TEST_SIMULATION.bat.
+
+Handles saving/loading the local OBS WebSocket password in ``obs_local.json``
+(gitignored), launching ``python -m broadcast``, and automatically opening the
+Companion Deck in the caster's default browser once the server is listening.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+import webbrowser
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+OBS_LOCAL_PATH = ROOT / "obs_local.json"
+
+
+def _load_obs_local() -> dict:
+    if OBS_LOCAL_PATH.is_file():
+        try:
+            data = json.loads(OBS_LOCAL_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {}
+
+
+def _save_obs_local(data: dict) -> None:
+    OBS_LOCAL_PATH.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def _prompt_obs_config(reset: bool = False) -> dict:
+    cfg = {} if reset else _load_obs_local()
+    if not reset and "configured" in cfg:
+        return cfg
+
+    print()
+    print("------------------------------------------------------------------")
+    print("  OBS STUDIO WEBSOCKET CONNECTION (One-Time Prompt)")
+    print("  In OBS: Tools -> WebSocket Server Settings -> Show Connect Info")
+    print("  (Press ENTER to skip OBS auto-switching and run overlays only)")
+    print("------------------------------------------------------------------")
+    pw = input("  OBS WebSocket Password [Enter to skip]: ").strip()
+    if pw:
+        port_raw = input("  OBS WebSocket Port [4455]: ").strip()
+        port = int(port_raw) if port_raw.isdigit() else 4455
+        cfg = {"configured": True, "enabled": True, "host": "127.0.0.1", "port": port, "password": pw}
+    else:
+        cfg = {"configured": True, "enabled": False, "host": "127.0.0.1", "port": 4455, "password": ""}
+    _save_obs_local(cfg)
+    print(f"  Saved locally to {OBS_LOCAL_PATH.name} (delete or run with --reset-obs to change).")
+    print()
+    return cfg
+
+
+def _open_browser_when_ready(urls: list[str], health_url: str) -> None:
+    for _ in range(40):
+        try:
+            with urllib.request.urlopen(health_url, timeout=1.0) as resp:
+                if resp.status == 200:
+                    break
+        except Exception:
+            time.sleep(0.25)
+    for u in urls:
+        try:
+            webbrowser.open(u)
+        except Exception:
+            pass
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--mode", choices=("live", "sim"), default="live")
+    parser.add_argument("--port", type=int, default=8787)
+    parser.add_argument("--reset-obs", action="store_true")
+    parser.add_argument("--with-cv", action="store_true")
+    args = parser.parse_args()
+
+    cmd = [
+        sys.executable,
+        "-m",
+        "broadcast",
+        "--mode",
+        args.mode,
+        "--port",
+        str(args.port),
+    ]
+
+    if args.mode == "live":
+        obs = _prompt_obs_config(reset=args.reset_obs)
+        if not args.with_cv:
+            cmd.append("--no-cv")
+        if obs.get("enabled"):
+            cmd.extend([
+                "--obs-host",
+                str(obs.get("host") or "127.0.0.1"),
+                "--obs-port",
+                str(obs.get("port") or 4455),
+                "--obs-password",
+                str(obs.get("password") or ""),
+            ])
+        open_urls = [f"http://127.0.0.1:{args.port}/companion"]
+    else:
+        cmd.extend(["--speed", "1.0"])
+        open_urls = [
+            f"http://127.0.0.1:{args.port}/companion",
+            f"http://127.0.0.1:{args.port}/overlay?preview=1",
+        ]
+
+    t = threading.Thread(
+        target=_open_browser_when_ready,
+        args=(open_urls, f"http://127.0.0.1:{args.port}/api/state"),
+        daemon=True,
+    )
+    t.start()
+
+    try:
+        return subprocess.call(cmd, cwd=str(ROOT))
+    except KeyboardInterrupt:
+        return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

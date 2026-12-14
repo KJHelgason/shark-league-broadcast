@@ -1,0 +1,133 @@
+{
+  "league_name": "SHARK GAMING-LIGAEN",
+  "league_logo_url": "/assets/teams/shark_crest.png",
+  "league_wordmark_url": "/assets/teams/shark_ligaen_white.png",
+  "match_label": "2. DIVISION · RUNDE 2 · BO3",
+  "patch": "26.22",
+  "series_format": "BO3",
+  "game_number": 1,
+  "hard_fearless": true,
+  "featured_team": "Whisky",
+  "featured_player": "SigginnV2",
+  "featured_player_blue": "Magneficents",
+  "featured_player_red": "SigginnV2",
+  "blue_team": {
+    "tag": "AaB",
+    "name": "AaB CDEFG",
+    "logo_url": "/assets/teams/aab_square.png",
+    "series_score": 0,
+    "roster": [
+      "Marc1305",
+      "De Lasson",
+      "Magneficents",
+      "Underhylermanden",
+      "Enimicus"
+    ],
+    "color": "#2B7FFF"
+  },
+  "red_team": {
+    "tag": "WHSK",
+    "name": "Whisky",
+    "logo_url": "/assets/teams/whsk.png",
+    "series_score": 0,
+    "roster": [
+      "Baunadós",
+      "Icelandic Hero",
+      "SigginnV2",
+      "Meoki",
+      "CatManiac"
+    ],
+    "color": "#EE3E54"
+  },
+  "first_pick_side": "blue",
+  "fearless_burned": [],
+  "draft_source": {
+    "mode": "auto",
+    "drafter_lol_url": ""
+  },
+  "draft_url": null,
+  "caster_setup": {
+    "camera_count": 1,
+    "vdo_ninja_room": "whisky-dk-cast",
+    "casters": [
+      {
+        "name": "Caster 1",
+        "handle": "@whiskycast",
+        "role": "Play-by-Play",
+        "vdo_push_id": "caster1"
+      },
+      {
+        "name": "Co-Caster",
+        "handle": "@cocaster",
+        "role": "Color Analyst",
+        "vdo_push_id": "caster2"
+      }
+    ],
+    "show_cams_in_draft": true,
+    "show_cams_in_breakdown": true
+  },
+  "postgame_timing": {
+    "spectator_delay_s": 180,
+    "debrief_duration_s": 120,
+    "breakdown_duration_s": 120,
+    "breakdown_slide_duration_s": 20,
+    "montage_clip_duration_s": 12.0,
+    "auto_advance": true
+  },
+  "comms": {
+    "mode": "obs_track",
+    "recordings_dir": "recordings/comms",
+    "duck_game_db": -12.0,
+    "funny_threshold_db": 9.0
+  },
+  "features": {
+    "discord_comms": false,
+    "funny_moments": false,
+    "instant_replays": true,
+    "teamfight_overlay": true,
+    "post_fight_damage": true,
+    "gold_graph": true,
+    "win_prob_card": true,
+    "objective_setup_card": false,
+    "player_matchup_card": true,
+    "power_play_bar": true,
+    "item_quest_toasts": true,
+    "major_event_toasts": true,
+    "role_quest_pips": true,
+    "stinger_transitions": true,
+    "auto_camera": true,
+    "draft_analytics": true,
+    "fearless_draft": true,
+    "caster_cameras": true,
+    "loading_screen": true,
+    "postgame_debrief": true,
+    "postgame_montage": true,
+    "postgame_breakdown": true,
+    "auto_next_draft": true
+  },
+  "obs": {
+    "enabled": false,
+    "host": "127.0.0.1",
+    "port": 4455,
+    "password": "",
+    "scene_pregame": "Scene_PreGame",
+    "scene_draft": "Scene_Draft",
+    "scene_loading": "Scene_Loading",
+    "scene_live": "Scene_Live",
+    "scene_replay": "Scene_Replay",
+    "scene_postgame": "Scene_PostGame",
+    "scene_montage": "Scene_Montage",
+    "stinger_transition": "Transition_Stinger",
+    "default_transition": "Cut",
+    "replay_media_input": "Replay_Media",
+    "replay_buffer_s": 45,
+    "replay_speed_pct": 85,
+    "highlight_archive_dir": "broadcast/.runtime/clips"
+  },
+  "spectator": {
+    "live_client_url": "https://127.0.0.1:2999",
+    "replay_api_url": "https://127.0.0.1:2999",
+    "enable_screen_cv": true,
+    "damage_mode": "impact"
+  }
+}

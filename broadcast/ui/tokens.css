@@ -1,0 +1,552 @@
+/* ==========================================================================
+   Worlds-Level Shark Gaming-Ligaen Broadcast Design System — Tokens & Motion
+   1920x1080 Canvas | High-Contrast Metallic Editorial-Sport Theme
+   ========================================================================== */
+
+@import url('https://fonts.googleapis.com/css2?family=Antonio:wght@500;600;700&family=Inter:wght@400;500;600;700;800&display=swap');
+
+:root {
+  /* Core Surfaces */
+  --bg-void: #0b0f19;
+  --bg-void-96: rgba(9, 13, 22, 0.96);
+  --bg-void-94: rgba(11, 15, 25, 0.94);
+  --bg-void-86: rgba(11, 15, 25, 0.86);
+  --bg-elevated: #141b2d;
+  --bg-elevated-92: rgba(20, 27, 45, 0.92);
+  --bg-surface: #1b243b;
+  --bg-inset: rgba(6, 9, 16, 0.78);
+
+  /* Specular & Metallic Surface Gradients */
+  --surface-specular: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.015) 28%, transparent 100%);
+  --surface-obsidian: linear-gradient(180deg, rgba(18, 25, 42, 0.96) 0%, rgba(10, 14, 24, 0.97) 58%, rgba(7, 10, 18, 0.98) 100%);
+  --hairline-top: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --hairline-gold: inset 0 1px 0 rgba(246, 218, 138, 0.42);
+
+  /* Borders & Hairlines */
+  --border-subtle: rgba(255, 255, 255, 0.10);
+  --border-strong: rgba(255, 255, 255, 0.18);
+  --border-gold: rgba(232, 194, 102, 0.65);
+  --border-accent: #c8a858;
+
+  /* Typography Ink */
+  --text-primary: #f5f7fa;
+  --text-cream: #f4f0e6;
+  --text-secondary: #9aa4b8;
+  --text-muted: #647087;
+
+  /* Team Side Tokens */
+  --blue-primary: #2b7fff;
+  --blue-bright: #5ca0ff;
+  --blue-glow: rgba(43, 127, 255, 0.32);
+  --blue-deep: #10284d;
+  --blue-tint: rgba(43, 127, 255, 0.14);
+
+  --red-primary: #ee3e54;
+  --red-bright: #ff6b7d;
+  --red-glow: rgba(238, 62, 84, 0.32);
+  --red-deep: #4d1420;
+  --red-tint: rgba(238, 62, 84, 0.14);
+
+  /* Broadcast Semantic Accents */
+  --gold: #e8c266;
+  --gold-bright: #f6da8a;
+  --gold-dim: #9e7e34;
+  --gold-glow: rgba(232, 194, 102, 0.30);
+
+  --baron-purple: #a855f7;
+  --baron-deep: #3b1363;
+  --baron-glow: rgba(168, 85, 247, 0.34);
+
+  --elder-cyan: #22d3ee;
+  --elder-gold: #f59e0b;
+
+  /* Elemental Dragons */
+  --drake-infernal: #ef4444;
+  --drake-mountain: #d97706;
+  --drake-ocean: #06b6d4;
+  --drake-cloud: #cbd5e1;
+  --drake-hextech: #38bdf8;
+  --drake-chemtech: #84cc16;
+  --drake-elder: #e8c266;
+
+  /* Combat / Damage Types */
+  --dmg-phys: #f97316;
+  --dmg-magic: #38bdf8;
+  --dmg-true: #f8fafc;
+  --hp-blue: #3b9eff;
+  --hp-red: #f24c60;
+  --hp-low: #f59e0b;
+  --hp-drain: rgba(255, 255, 255, 0.88);
+  --mana-bar: #38bdf8;
+  --energy-bar: #facc15;
+  --fury-bar: #ef4444;
+
+  /* Status Indicators */
+  --status-live: #22c55e;
+  --status-replay: #ef4444;
+  --status-ult: #38bdf8;
+  --status-warn: #f59e0b;
+
+  /* Typography Stacks */
+  --font-display: 'Antonio', 'Barlow Condensed', 'Impact', 'Arial Narrow', sans-serif;
+  --font-ui: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Cascadia Code', 'Consolas', monospace;
+
+  /* Motion Curves & Timings (GPU-composited only) */
+  --ease-broadcast: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-out-fast: cubic-bezier(0.2, 0.9, 0.3, 1);
+  --ease-snap: cubic-bezier(0.19, 1, 0.22, 1);
+  --t-micro: 180ms;
+  --t-enter: 240ms;
+  --t-exit: 180ms;
+  --t-dock: 260ms;
+  --t-lockin: 340ms;
+
+  /* Elevation */
+  --shadow-panel: 0 12px 32px rgba(0, 0, 0, 0.60), 0 1px 0 rgba(255, 255, 255, 0.08) inset;
+  --shadow-card: 0 16px 40px rgba(0, 0, 0, 0.68), 0 1px 0 rgba(255, 255, 255, 0.08) inset;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  user-select: none;
+}
+
+.tabular,
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.display {
+  font-family: var(--font-display);
+  text-transform: uppercase;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.eyebrow {
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+/* Signature 12-degree Worlds / lolhud structural accents */
+.slash-gold-l {
+  position: relative;
+}
+.slash-gold-l::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--gold);
+  transform: skewX(-12deg);
+}
+
+.panel-glass {
+  background: var(--bg-void-94);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-panel);
+  backdrop-filter: blur(8px);
+}
+
+/* Specular Top Hairline Mixin */
+.specular-surface {
+  background-image: var(--surface-specular);
+  box-shadow: var(--shadow-panel), var(--hairline-top);
+}
+.specular-gold {
+  background-image: var(--surface-specular);
+  box-shadow: var(--shadow-card), var(--hairline-gold);
+}
+
+/* Crisp Gold Corner Brackets Mixin (Pure CSS, Zero Extra DOM) */
+.worlds-brackets {
+  position: relative;
+}
+.worlds-brackets::before,
+.worlds-brackets::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  z-index: 8;
+}
+.worlds-brackets::before {
+  background:
+    linear-gradient(var(--gold-bright), var(--gold-bright)) 0 0 / 12px 2px no-repeat,
+    linear-gradient(var(--gold-bright), var(--gold-bright)) 0 0 / 2px 12px no-repeat,
+    linear-gradient(var(--gold-bright), var(--gold-bright)) 100% 0 / 12px 2px no-repeat,
+    linear-gradient(var(--gold-bright), var(--gold-bright)) 100% 0 / 2px 12px no-repeat;
+}
+.worlds-brackets::after {
+  background:
+    linear-gradient(var(--gold-bright), var(--gold-bright)) 0 100% / 12px 2px no-repeat,
+    linear-gradient(var(--gold-bright), var(--gold-bright)) 0 100% / 2px 12px no-repeat,
+    linear-gradient(var(--gold-bright), var(--gold-bright)) 100% 100% / 12px 2px no-repeat,
+    linear-gradient(var(--gold-bright), var(--gold-bright)) 100% 100% / 2px 12px no-repeat;
+}
+
+/* Stylized fallback icon badge when an asset is missing or loading */
+.icon-fallback {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: linear-gradient(145deg, #1b243b, #0e1424);
+  border: 1px solid var(--border-strong);
+  color: var(--text-cream);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  overflow: hidden;
+  line-height: 1;
+}
+
+/* Team Logo & Heraldic Shield Helpers */
+.team-logo-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  position: relative;
+  flex-shrink: 0;
+}
+.team-logo-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.55));
+}
+.team-shield-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.55));
+}
+
+.league-crest-img {
+  height: 100%;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  display: block;
+  filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.65));
+}
+
+/* Team crest badge fallback (kept for legacy callers) */
+.team-crest {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-radius: 3px;
+}
+.team-crest.blue {
+  background: linear-gradient(135deg, var(--blue-primary), var(--blue-deep));
+  color: #fff;
+  box-shadow: 0 0 14px var(--blue-glow);
+}
+.team-crest.red {
+  background: linear-gradient(135deg, var(--red-primary), var(--red-deep));
+  color: #fff;
+  box-shadow: 0 0 14px var(--red-glow);
+}
+
+/* Broadcast Inline SVG Icons */
+.bcast-svg {
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   WORLDS MOTION KEYFRAMES (GPU-composited transform / opacity / stroke)
+   ========================================================================== */
+@keyframes pulseLive {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.86); }
+}
+
+@keyframes goldPulse {
+  0%, 100% { box-shadow: 0 0 0 1px var(--border-gold), 0 0 14px var(--gold-glow); }
+  50% { box-shadow: 0 0 0 1px var(--gold-bright), 0 0 24px rgba(232, 194, 102, 0.52); }
+}
+
+@keyframes shimmerSweep {
+  0% { transform: translateX(-140%) skewX(-18deg); opacity: 0; }
+  15% { opacity: 0.9; }
+  85% { opacity: 0.9; }
+  100% { transform: translateX(260%) skewX(-18deg); opacity: 0; }
+}
+
+@keyframes killPop {
+  0% { transform: scale(1); filter: brightness(1); }
+  32% { transform: scale(1.34); filter: brightness(1.55); }
+  68% { transform: scale(0.96); filter: brightness(1.1); }
+  100% { transform: scale(1); filter: brightness(1); }
+}
+
+@keyframes drakeAcquire {
+  0% { opacity: 0; transform: scale(0.45) rotate(-18deg); filter: brightness(2); }
+  55% { opacity: 1; transform: scale(1.22) rotate(4deg); filter: brightness(1.35); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); filter: brightness(1); }
+}
+
+@keyframes questUnlock {
+  0% { transform: scale(0.7); filter: brightness(2.2); }
+  45% { transform: scale(1.24); filter: brightness(1.5); }
+  100% { transform: scale(1); filter: brightness(1); }
+}
+
+@keyframes barSweep {
+  0% { transform: scaleX(0); opacity: 0.35; }
+  100% { transform: scaleX(1); opacity: 1; }
+}
+
+@keyframes svgPathDraw {
+  0% { stroke-dashoffset: var(--path-len, 1600); }
+  100% { stroke-dashoffset: 0; }
+}
+
+@keyframes cardEnterRight {
+  0% { opacity: 0; transform: translateX(28px) scale(0.985); }
+  100% { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+@keyframes cardEnterLeft {
+  0% { opacity: 0; transform: translateX(-28px) scale(0.985); }
+  100% { opacity: 1; transform: translateX(0) scale(1); }
+}
+
+@keyframes cardEnterUp {
+  0% { opacity: 0; transform: translateY(20px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes banSlam {
+  0% { transform: scale(1.28) skewX(-6deg); filter: brightness(1.9); }
+  55% { transform: scale(0.94) skewX(-6deg); filter: brightness(1.15); }
+  100% { transform: scale(1) skewX(-6deg); filter: brightness(1); }
+}
+
+@keyframes burstFlash {
+  0% { opacity: 0.95; transform: scaleX(0.3); }
+  100% { opacity: 0; transform: scaleX(1.15); }
+}
+
+@keyframes ultCastPulse {
+  0% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.92), 0 0 18px rgba(56, 189, 248, 0.85); transform: scale(1.16); }
+  100% { box-shadow: 0 0 0 14px rgba(56, 189, 248, 0), 0 0 0 rgba(56, 189, 248, 0); transform: scale(1); }
+}
+
+@keyframes engageFlash {
+  0% { box-shadow: inset 0 0 0 2px var(--red-bright), inset 0 0 60px rgba(238, 62, 84, 0.58); }
+  100% { box-shadow: inset 0 0 0 0 rgba(238, 62, 84, 0), inset 0 0 0 rgba(238, 62, 84, 0); }
+}
+
+@keyframes sliceCascade {
+  0% { opacity: 0; transform: translateY(28px) scale(1.06); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* ==========================================================================
+   3-BLADE WORLDS METALLIC STINGER WIPE (760ms GPU-only transform & opacity)
+   Blade 1: Gold Leading Slash
+   Blade 2: Obsidian Metallic Core + Shark Gaming-Ligaen Crest + Blue/Red Rim
+   Blade 3: Trailing Accent Slash
+   ========================================================================== */
+.stinger-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  pointer-events: none;
+  overflow: hidden;
+  visibility: hidden;
+}
+.stinger-layer.active {
+  visibility: visible;
+}
+
+.stinger-blade {
+  position: absolute;
+  top: -12%;
+  bottom: -12%;
+  left: -34%;
+  width: 168%;
+  transform: translateX(-118%) skewX(-14deg);
+  will-change: transform, opacity;
+}
+
+.stinger-blade-lead {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(232, 194, 102, 0.25) 72%,
+    var(--gold) 88%,
+    var(--gold-bright) 97%,
+    #fff7d6 100%
+  );
+  filter: drop-shadow(0 0 24px rgba(232, 194, 102, 0.55));
+}
+
+.stinger-blade-core,
+.stinger-panel {
+  position: absolute;
+  top: -12%;
+  bottom: -12%;
+  left: -34%;
+  width: 168%;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, transparent 18%, transparent 82%, rgba(0, 0, 0, 0.4) 100%),
+    linear-gradient(108deg, #060911 0%, #0d1424 38%, #16213a 50%, #0d1424 62%, #060911 100%);
+  transform: translateX(-118%) skewX(-14deg);
+  will-change: transform;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 0 60px rgba(0, 0, 0, 0.85);
+}
+.stinger-blade-core::before,
+.stinger-blade-core::after,
+.stinger-panel::before,
+.stinger-panel::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 10px;
+}
+.stinger-blade-core::before,
+.stinger-panel::before {
+  left: 0;
+  background: linear-gradient(180deg, var(--blue-bright), var(--blue-primary));
+  box-shadow: 0 0 32px var(--blue-primary);
+}
+.stinger-blade-core::after,
+.stinger-panel::after {
+  right: 0;
+  background: linear-gradient(180deg, var(--red-bright), var(--red-primary));
+  box-shadow: 0 0 32px var(--red-primary);
+}
+
+.stinger-blade-trail {
+  background: linear-gradient(
+    90deg,
+    var(--blue-primary) 0%,
+    rgba(232, 194, 102, 0.92) 4%,
+    rgba(11, 15, 25, 0.92) 8%,
+    rgba(11, 15, 25, 0.88) 18%,
+    transparent 28%
+  );
+}
+
+.stinger-crest {
+  transform: skewX(14deg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  opacity: 0;
+  will-change: transform, opacity;
+}
+.stinger-crest-emblem {
+  width: 112px;
+  height: 112px;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.stinger-crest-emblem img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 26px rgba(232, 194, 102, 0.45));
+}
+.stinger-crest .stinger-league {
+  font-family: var(--font-display);
+  font-size: 62px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--text-cream);
+  text-shadow: 0 4px 28px rgba(0, 0, 0, 0.9);
+  line-height: 1;
+}
+.stinger-crest .stinger-sub {
+  margin-top: 8px;
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.36em;
+  text-transform: uppercase;
+  color: var(--gold-bright);
+  padding: 4px 16px;
+  border-top: 1px solid rgba(232, 194, 102, 0.42);
+  border-bottom: 1px solid rgba(232, 194, 102, 0.42);
+}
+
+.stinger-layer.active .stinger-blade-lead {
+  animation: stingerBladeLead 720ms var(--ease-broadcast) 0ms forwards;
+}
+.stinger-layer.active .stinger-blade-core,
+.stinger-layer.active .stinger-panel {
+  animation: stingerBladeCore 720ms var(--ease-broadcast) 32ms forwards;
+}
+.stinger-layer.active .stinger-blade-trail {
+  animation: stingerBladeTrail 700ms var(--ease-broadcast) 72ms forwards;
+}
+.stinger-layer.active .stinger-crest {
+  animation: stingerCrest 720ms var(--ease-broadcast) 32ms forwards;
+}
+
+@keyframes stingerBladeLead {
+  0% { transform: translateX(-118%) skewX(-14deg); opacity: 0.95; }
+  38% { transform: translateX(8%) skewX(-14deg); opacity: 1; }
+  100% { transform: translateX(122%) skewX(-14deg); opacity: 0.85; }
+}
+
+@keyframes stingerBladeCore {
+  0% { transform: translateX(-118%) skewX(-14deg); }
+  40% { transform: translateX(0%) skewX(-14deg); }
+  58% { transform: translateX(0%) skewX(-14deg); }
+  100% { transform: translateX(118%) skewX(-14deg); }
+}
+
+@keyframes stingerBladeTrail {
+  0% { transform: translateX(-118%) skewX(-14deg); opacity: 0.95; }
+  48% { transform: translateX(14%) skewX(-14deg); opacity: 1; }
+  100% { transform: translateX(125%) skewX(-14deg); opacity: 0.8; }
+}
+
+@keyframes stingerCrest {
+  0% { opacity: 0; transform: skewX(14deg) scale(0.86); }
+  34% { opacity: 1; transform: skewX(14deg) scale(1); }
+  64% { opacity: 1; transform: skewX(14deg) scale(1.02); }
+  100% { opacity: 0; transform: skewX(14deg) scale(1.08); }
+}

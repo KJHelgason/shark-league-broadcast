@@ -1,0 +1,390 @@
+"""Vanguard-safe Automated Broadcast Camera Director (Auto-Observer).
+
+Uses ONLY official Riot local loopback APIs + out-of-process CV telemetry:
+  - Reads live action signals from:
+      1. Minimap champion ``(x, y)`` positions (``Demon_Drafter`` CV / ``PlayerFrame.pos_norm``)
+      2. Sidebar champion HP% drop velocity & low-HP alerts
+      3. Official Live Client Data API events (``ChampionKill``, ``DragonKill``, ``BaronKill``, ``TurretKilled``)
+  - Drives the League Spectator camera via official ``POST https://127.0.0.1:2999/replay/render``
+    (requires ``EnableReplayApi=1`` in ``Config/game.cfg``):
+      - ``selectionName`` + ``cameraAttached=True`` for silky-smooth Riot-native champion follow
+      - Optional ``cameraPosition`` centroid framing during huge 5v5 spreads
+  - Automatically yields for ``manual_yield_s`` (default 10s) if the caster manually clicks
+    the minimap or selects another champion, so the engine NEVER fights the caster's mouse.
+"""
+from __future__ import annotations
+
+import math
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+from broadcast.schema import (
+    CameraDirectorState,
+    DirectorMetrics,
+    GameEvent,
+    MatchConfig,
+    PlayerFrame,
+    TelemetryFrame,
+)
+
+# Summoner's Rift world size (used if free-centroid camera positioning is chosen)
+MAP_WORLD_SIZE = 14870.0
+DRAGON_PIT_NORM = (9866.0 / MAP_WORLD_SIZE, 4414.0 / MAP_WORLD_SIZE)
+BARON_PIT_NORM = (5007.0 / MAP_WORLD_SIZE, 10471.0 / MAP_WORLD_SIZE)
+
+
+def _dist(a: Tuple[float, float], b: Tuple[float, float]) -> float:
+    return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+def _player_team(p: Any) -> Optional[str]:
+    return getattr(p, "team", None) or getattr(p, "side", None)
+
+
+class AutoCameraDirector:
+    """Broadcast-grade automated camera director targeting Riot ``/replay/render``."""
+
+    def __init__(
+        self,
+        replay_api: Optional[Any] = None,
+        *,
+        enabled: bool = True,
+        mode: str = "champion_lock",
+        min_dwell_s: float = 6.0,
+        fight_min_dwell_s: float = 3.0,
+        lull_rotate_s: float = 14.0,
+        manual_yield_s: float = 10.0,
+        min_post_interval_s: float = 1.0,
+    ) -> None:
+        self.replay_api = replay_api
+        self.enabled = bool(enabled)
+        self.mode = mode if mode in ("champion_lock", "free_centroid") else "champion_lock"
+        self.min_dwell_s = float(min_dwell_s)
+        self.fight_min_dwell_s = float(fight_min_dwell_s)
+        self.lull_rotate_s = float(lull_rotate_s)
+        self.manual_yield_s = float(manual_yield_s)
+        self.min_post_interval_s = float(min_post_interval_s)
+
+        self._prev_hp: Dict[str, float] = {}
+        self._last_shown_at: Dict[str, float] = {}
+        self._recent_kill_target: Optional[str] = None
+        self._recent_kill_until_s: float = -1.0
+        self._recent_kill_reason: str = ""
+
+        self._current_target: Optional[str] = None
+        self._current_champ: Optional[str] = None
+        self._current_role: Optional[str] = None
+        self._current_team: Optional[str] = None
+        self._target_since_s: float = -999.0
+        self._last_post_s: float = -999.0
+        self._yield_until_s: float = -1.0
+        self._last_sent_selection: Optional[str] = None
+        self._last_render_poll_s: float = -999.0
+        self._replay_connected: bool = False
+        self._last_reason: str = "Auto-Camera armed"
+        self._last_scores: Dict[str, float] = {}
+
+    def set_enabled(self, enabled: bool) -> None:
+        self.enabled = bool(enabled)
+        if not self.enabled:
+            self._last_reason = "Auto-Camera disabled"
+
+    def set_mode(self, mode: str) -> None:
+        if mode in ("champion_lock", "free_centroid"):
+            self.mode = mode
+
+    def trigger_manual_yield(self, t_game_s: float, duration_s: Optional[float] = None) -> None:
+        self._yield_until_s = t_game_s + float(duration_s if duration_s is not None else self.manual_yield_s)
+        self._last_reason = "Yielded to caster mouse"
+
+    def force_focus(self, player_name: str, frame: Optional[TelemetryFrame] = None) -> bool:
+        """Manually focus a specific player/champion from Companion Deck."""
+        target = None
+        if frame is not None:
+            low = player_name.strip().lower()
+            for p in frame.players:
+                if low in (
+                    p.display_name.lower(),
+                    p.riot_id.lower(),
+                    p.champion.lower(),
+                    p.role.lower(),
+                ):
+                    target = p
+                    break
+        sel = (target.riot_id.split("#")[0] if target and target.riot_id else None) or (
+            target.display_name if target else player_name
+        )
+        t_now = frame.t_game_s if frame is not None else 0.0
+        self._current_target = sel
+        self._current_champ = target.champion if target else None
+        self._current_role = target.role if target else None
+        self._current_team = _player_team(target) if target else None
+        self._target_since_s = t_now
+        self._last_reason = f"Manual focus: {sel}"
+        self._send_focus(sel, t_now, force=True)
+        return True
+
+    def reset(self) -> None:
+        self._prev_hp.clear()
+        self._last_shown_at.clear()
+        self._recent_kill_target = None
+        self._recent_kill_until_s = -1.0
+        self._current_target = None
+        self._current_champ = None
+        self._current_role = None
+        self._current_team = None
+        self._target_since_s = -999.0
+        self._last_post_s = -999.0
+        self._yield_until_s = -1.0
+        self._last_sent_selection = None
+        self._last_scores.clear()
+        self._last_reason = "Auto-Camera armed"
+
+    def _selection_key(self, p: PlayerFrame) -> str:
+        # Riot /replay/render selectionName accepts Summoner / GameName (strip #TAG if present)
+        raw = (p.riot_id or p.display_name or p.champion or "").strip()
+        return raw.split("#", 1)[0].strip() or p.display_name or p.champion
+
+    def _check_manual_caster_takeover(self, t_game_s: float) -> None:
+        """Detect if the caster manually clicked another champ or dragged the camera."""
+        if self.replay_api is None or (t_game_s - self._last_render_poll_s) < 2.0:
+            return
+        self._last_render_poll_s = t_game_s
+        try:
+            cam = self.replay_api.get_camera_state()
+        except Exception:
+            cam = None
+        if not cam:
+            self._replay_connected = False
+            return
+        self._replay_connected = True
+        live_sel = str(cam.get("selectionName") or "").strip()
+        if (
+            self._last_sent_selection
+            and live_sel
+            and live_sel.lower() != self._last_sent_selection.lower()
+            and (t_game_s - self._last_post_s) > 1.2
+        ):
+            # Caster selected someone else -> yield cleanly so we never fight them!
+            self._yield_until_s = t_game_s + self.manual_yield_s
+            self._last_sent_selection = live_sel
+            self._last_reason = f"Yielded to caster ({live_sel})"
+
+    def _send_focus(self, selection_name: str, t_game_s: float, *, force: bool = False) -> None:
+        if self.replay_api is None:
+            return
+        if not force and (t_game_s - self._last_post_s) < self.min_post_interval_s:
+            return
+        try:
+            res = self.replay_api.focus_champion(selection_name, attached=True, camera_mode="top")
+            self._replay_connected = res is not None
+            if res is not None:
+                self._last_sent_selection = selection_name
+                self._last_post_s = t_game_s
+        except Exception:
+            self._replay_connected = False
+
+    def _send_centroid(self, pos_norm: Tuple[float, float], t_game_s: float) -> None:
+        if self.replay_api is None or (t_game_s - self._last_post_s) < self.min_post_interval_s:
+            return
+        world_x = max(500.0, min(MAP_WORLD_SIZE - 500.0, pos_norm[0] * MAP_WORLD_SIZE))
+        world_z = max(500.0, min(MAP_WORLD_SIZE - 500.0, pos_norm[1] * MAP_WORLD_SIZE))
+        try:
+            res = self.replay_api.set_camera_position(world_x, world_z)
+            self._replay_connected = res is not None
+            if res is not None:
+                self._last_post_s = t_game_s
+        except Exception:
+            self._replay_connected = False
+
+    def update(
+        self,
+        frame: TelemetryFrame,
+        events: Sequence[GameEvent],
+        metrics: DirectorMetrics,
+        config: MatchConfig,
+    ) -> CameraDirectorState:
+        """Score all 10 champions and smoothly steer the Spectator camera."""
+        t = float(frame.t_game_s)
+        players = list(frame.players or [])
+
+        # Ingest high-priority live events (kills, objectives)
+        for ev in events:
+            en = ev.event_name
+            pl = ev.payload or {}
+            if en == "ChampionKill":
+                killer = str(pl.get("KillerName") or "").split("#", 1)[0].strip()
+                victim = str(pl.get("VictimName") or "").split("#", 1)[0].strip()
+                if killer or victim:
+                    self._recent_kill_target = killer or victim
+                    self._recent_kill_until_s = t + 4.5
+                    self._recent_kill_reason = f"Kill action: {killer or victim}"
+            elif en in ("DragonKill", "BaronKill", "HeraldKill", "HordeKill"):
+                killer = str(pl.get("KillerName") or "").split("#", 1)[0].strip()
+                if killer:
+                    self._recent_kill_target = killer
+                    self._recent_kill_until_s = t + 5.0
+                    self._recent_kill_reason = f"Objective secure: {en.replace('Kill', '')}"
+
+        if not self.enabled or not players:
+            return self.state(t)
+
+        # Check manual caster override
+        self._check_manual_caster_takeover(t)
+        if t < self._yield_until_s:
+            return self.state(t)
+
+        # Compute per-champion action & interest scores
+        in_fight = metrics.fight_state in ("TEAMFIGHT_ACTIVE", "SKIRMISH_CANDIDATE") or metrics.combat_intensity >= 0.35
+        featured_team = (config.featured_team or "").strip().lower()
+        featured_player = (config.featured_player or "").strip().lower()
+        featured_side = (
+            "blue"
+            if featured_team and featured_team in (config.blue_team.name.lower(), config.blue_team.tag.lower())
+            else ("red" if featured_team and featured_team in (config.red_team.name.lower(), config.red_team.tag.lower()) else "")
+        )
+
+        # Precompute positions by side
+        blue_pos = [(p, tuple(p.pos_norm)) for p in players if _player_team(p) == "blue" and not p.is_dead and p.pos_norm]
+        red_pos = [(p, tuple(p.pos_norm)) for p in players if _player_team(p) == "red" and not p.is_dead and p.pos_norm]
+
+        scored: List[Tuple[float, PlayerFrame, str]] = []
+        scores_map: Dict[str, float] = {}
+        fight_cluster_pts: List[Tuple[float, float]] = []
+
+        for p in players:
+            sel = self._selection_key(p)
+            if p.is_dead:
+                self._prev_hp[sel] = 0.0
+                scores_map[p.display_name] = 0.0
+                continue
+
+            hp_now = float(p.hp_pct)
+            hp_prev = self._prev_hp.get(sel, hp_now)
+            hp_drop = max(0.0, hp_prev - hp_now)
+            self._prev_hp[sel] = hp_now
+
+            score = 0.15
+            reason = f"Lane view · {p.display_name} ({p.champion})"
+
+            # 1. Recent kill / objective secure priority
+            if self._recent_kill_target and t <= self._recent_kill_until_s:
+                if sel.lower() == self._recent_kill_target.lower() or p.display_name.lower() == self._recent_kill_target.lower():
+                    score += 3.2
+                    reason = self._recent_kill_reason
+
+            # 2. Active HP drop / low HP combat engagement
+            if hp_drop >= 0.04:
+                score += min(2.4, hp_drop * 10.0)
+                reason = f"Active combat · {p.display_name} ({p.champion})"
+            if hp_now < 0.45:
+                score += (0.45 - hp_now) * 1.8
+
+            # 3. Cross-team proximity (minimap CV)
+            p_team = _player_team(p)
+            enemies = red_pos if p_team == "blue" else blue_pos
+            if p.pos_norm and enemies:
+                pos = (float(p.pos_norm[0]), float(p.pos_norm[1]))
+                near_enemies = sum(1 for _, ep in enemies if _dist(pos, ep) <= 0.12)
+                close_enemies = sum(1 for _, ep in enemies if _dist(pos, ep) <= 0.07)
+                if near_enemies > 0:
+                    score += 0.9 * min(near_enemies, 3) + 0.55 * min(close_enemies, 2)
+                    if near_enemies >= 2 or in_fight:
+                        fight_cluster_pts.append(pos)
+                        reason = f"Teamfight focus · {p.display_name} ({p.champion})"
+                    elif near_enemies == 1:
+                        reason = f"Skirmish / trade · {p.display_name} ({p.champion})"
+
+                # 4. Objective pit presence when Dragon / Baron / Grubs / Herald is alive
+                obj = frame.objectives
+                if obj.next_drake_eta_s <= 15.0 and _dist(pos, DRAGON_PIT_NORM) <= 0.14:
+                    score += 0.85
+                    if not in_fight:
+                        reason = f"Dragon pit · {p.display_name} ({p.champion})"
+                if obj.top_pit_eta_s <= 15.0 and _dist(pos, BARON_PIT_NORM) <= 0.14:
+                    score += 0.95
+                    if not in_fight:
+                        reason = f"{obj.top_pit_type.title()} pit · {p.display_name} ({p.champion})"
+
+            # 5. Subtle spotlight bias for featured team (Whisky) & carry roles during calm lulls
+            if not in_fight:
+                if featured_side and p_team == featured_side:
+                    score += 0.18
+                if featured_player and (featured_player in p.display_name.lower() or featured_player in p.riot_id.lower()):
+                    score += 0.12
+                # Staleness bonus so calm lulls rotate naturally across lanes
+                since_shown = t - self._last_shown_at.get(sel, -30.0)
+                score += min(0.55, max(0.0, since_shown / 35.0))
+                if p.role == "JUNGLE":
+                    score += 0.10  # Junglers drive early ganks/pathing
+
+            scores_map[p.display_name] = round(score, 2)
+            scored.append((score, p, reason))
+
+        self._last_scores = scores_map
+        if not scored:
+            return self.state(t)
+
+        scored.sort(key=lambda item: item[0], reverse=True)
+        best_score, best_player, best_reason = scored[0]
+        best_sel = self._selection_key(best_player)
+
+        dwell = max(0.0, t - self._target_since_s)
+        cur_score = 0.0
+        for sc, pl, _ in scored:
+            if self._selection_key(pl) == self._current_target:
+                cur_score = sc
+                break
+
+        # Decide whether to switch camera target (anti-jitter hysteresis)
+        should_switch = False
+        if self._current_target is None:
+            should_switch = True
+        elif cur_score <= 0.0:
+            # Current target died -> switch immediately
+            should_switch = True
+        elif best_sel != self._current_target:
+            if in_fight and dwell >= self.fight_min_dwell_s and best_score >= cur_score + 0.65:
+                should_switch = True
+            elif best_score >= 2.6 and dwell >= 1.5 and best_score >= cur_score + 0.8:
+                should_switch = True
+            elif dwell >= self.min_dwell_s and best_score >= cur_score + 0.45:
+                should_switch = True
+            elif not in_fight and dwell >= self.lull_rotate_s:
+                should_switch = True
+
+        if should_switch:
+            self._current_target = best_sel
+            self._current_champ = best_player.champion
+            self._current_role = best_player.role
+            self._current_team = _player_team(best_player)
+            self._target_since_s = t
+            self._last_shown_at[best_sel] = t
+            self._last_reason = best_reason
+            if self.mode == "free_centroid" and in_fight and len(fight_cluster_pts) >= 3:
+                cx = sum(pt[0] for pt in fight_cluster_pts) / len(fight_cluster_pts)
+                cz = sum(pt[1] for pt in fight_cluster_pts) / len(fight_cluster_pts)
+                self._send_centroid((cx, cz), t)
+            else:
+                self._send_focus(best_sel, t)
+        elif self._current_target:
+            self._last_shown_at[self._current_target] = t
+
+        return self.state(t)
+
+    def state(self, t_game_s: float = 0.0) -> CameraDirectorState:
+        yield_rem = max(0.0, self._yield_until_s - float(t_game_s))
+        effective_mode = "manual_yield" if yield_rem > 0.0 else self.mode
+        dwell = max(0.0, float(t_game_s) - self._target_since_s) if self._target_since_s >= 0 else 0.0
+        return CameraDirectorState(
+            enabled=self.enabled,
+            mode=effective_mode,  # type: ignore[arg-type]
+            target_name=self._current_target,
+            target_champ=self._current_champ,
+            target_role=self._current_role,
+            target_team=self._current_team,  # type: ignore[arg-type]
+            reason=self._last_reason,
+            dwell_s=round(dwell, 1),
+            yield_remaining_s=round(yield_rem, 1),
+            replay_api_connected=self._replay_connected,
+            interest_scores=dict(self._last_scores),
+        )

@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, initial-scale=1">
+  <title>Shark Gaming-Ligaen — Instant Replay HUD</title>
+  <link rel="stylesheet" href="/ui/tokens.css">
+  <style>
+    html, body {
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      background: transparent;
+    }
+    body.debug-backdrop {
+      background: radial-gradient(ellipse at center, #141c2f, #070a12);
+    }
+
+    .replay-canvas {
+      position: relative;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+    }
+
+    /* Subtle crimson broadcast frame glow around Replay scene */
+    .replay-frame-border {
+      position: absolute;
+      inset: 0;
+      border: 3px solid rgba(238, 62, 84, 0.36);
+      box-shadow: inset 0 0 42px rgba(238, 62, 84, 0.14);
+      pointer-events: none;
+    }
+
+    /* Top-Left INSTANT REPLAY Badge */
+    .replay-badge-box {
+      position: absolute;
+      left: 28px;
+      top: 22px;
+      display: flex;
+      align-items: stretch;
+      background: var(--surface-obsidian);
+      border: 1px solid rgba(238, 62, 84, 0.65);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.68), 0 0 24px rgba(238, 62, 84, 0.28);
+      backdrop-filter: blur(8px);
+      animation: cardEnterLeft 320ms var(--ease-broadcast) backwards;
+    }
+    .rb-tag {
+      background: linear-gradient(135deg, var(--red-primary), #b91c34);
+      padding: 10px 18px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-display);
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      color: #fff;
+    }
+    .rb-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 0 10px rgba(255, 255, 255, 0.8);
+      animation: pulseLive 1s ease-in-out infinite;
+    }
+    .rb-meta {
+      padding: 8px 18px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .rb-clock {
+      font-family: var(--font-display);
+      font-size: 24px;
+      font-weight: 700;
+      color: var(--gold-bright);
+    }
+    .rb-speed {
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      padding: 3px 8px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid var(--border-strong);
+      color: var(--text-primary);
+    }
+    .rb-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+    }
+
+    /* Top-Right LIVE PIP Bezel Frame (Exact OBS Live_PIP_Corner: X:1460..1896, Y:16..261) */
+    .pip-bezel {
+      position: absolute;
+      left: 1460px;
+      top: 16px;
+      width: 436px;
+      height: 245px;
+      border: 2px solid var(--gold);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.14) inset;
+      pointer-events: none;
+      animation: cardEnterRight 340ms var(--ease-broadcast) 60ms backwards;
+    }
+    .pip-preview-guide {
+      display: none;
+      position: absolute;
+      inset: 0;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 5px;
+      background:
+        linear-gradient(135deg, rgba(16, 24, 42, 0.62), rgba(8, 12, 22, 0.76)),
+        repeating-linear-gradient(
+          -45deg,
+          rgba(232, 194, 102, 0.07) 0 12px,
+          transparent 12px 24px
+        );
+      color: rgba(246, 218, 138, 0.86);
+      font-size: 12px;
+      font-weight: 800;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      text-align: center;
+    }
+    .pip-preview-guide .pip-sub {
+      font-size: 10px;
+      letter-spacing: 0.14em;
+      color: rgba(154, 164, 184, 0.85);
+    }
+    body.debug-backdrop .pip-preview-guide {
+      display: flex;
+    }
+
+    .pip-live-pill {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      z-index: 2;
+      padding: 4px 10px;
+      background: rgba(11, 15, 25, 0.92);
+      border: 1px solid rgba(34, 197, 94, 0.65);
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.16em;
+      color: #fff;
+    }
+    .pip-live-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--status-live);
+      box-shadow: 0 0 8px var(--status-live);
+      animation: pulseLive 1.1s infinite;
+    }
+    .pip-live-clock {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      z-index: 2;
+      padding: 4px 9px;
+      background: rgba(11, 15, 25, 0.92);
+      border: 1px solid var(--border-subtle);
+      font-size: 12px;
+      font-weight: 800;
+      color: var(--text-cream);
+    }
+
+    /* Auto-Abort Re-Engage Banner */
+    .abort-alert {
+      position: absolute;
+      left: 50%;
+      top: 28px;
+      transform: translateX(-50%) translateY(-16px);
+      padding: 10px 24px;
+      background: rgba(238, 62, 84, 0.95);
+      border: 1px solid #fff;
+      box-shadow: 0 12px 32px rgba(238, 62, 84, 0.55);
+      font-family: var(--font-display);
+      font-size: 24px;
+      letter-spacing: 0.1em;
+      color: #fff;
+      opacity: 0;
+      transition: opacity 180ms var(--ease-broadcast), transform 180ms var(--ease-broadcast);
+    }
+    .abort-alert.visible {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Bottom Replay Playback Scrubber Bar */
+    .replay-progress-dock {
+      position: absolute;
+      left: 28px;
+      bottom: 24px;
+      width: 520px;
+      background: var(--surface-obsidian);
+      border: 1px solid var(--border-strong);
+      border-left: 4px solid var(--red-primary);
+      padding: 11px 16px;
+      box-shadow: var(--shadow-panel);
+      animation: cardEnterUp 320ms var(--ease-broadcast) 90ms backwards;
+    }
+    .rp-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      color: var(--text-secondary);
+      margin-bottom: 7px;
+      gap: 12px;
+    }
+    .rp-league-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      text-transform: uppercase;
+      min-width: 0;
+    }
+    .rp-crest {
+      width: 18px;
+      height: 18px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .rp-time {
+      text-transform: none;
+      letter-spacing: 0.04em;
+      color: var(--text-cream);
+      white-space: nowrap;
+    }
+    .rp-track {
+      height: 6px;
+      background: rgba(255, 255, 255, 0.12);
+      overflow: hidden;
+    }
+    .rp-fill {
+      height: 100%;
+      background: linear-gradient(90deg, var(--red-primary), var(--gold-bright));
+      transition: width 120ms linear;
+    }
+  </style>
+</head>
+<body>
+  <div class="replay-canvas">
+    <div class="replay-frame-border"></div>
+
+    <div class="replay-badge-box worlds-brackets">
+      <div class="rb-tag"><span class="rb-dot"></span>INSTANT REPLAY</div>
+      <div class="rb-meta">
+        <span id="rbClock" class="rb-clock tabular">@ 22:14</span>
+        <span id="rbSpeed" class="rb-speed tabular">0.85×</span>
+        <span id="rbTitle" class="rb-title">TEAMFIGHT HIGHLIGHT</span>
+      </div>
+    </div>
+
+    <div id="abortAlert" class="abort-alert">⚡ RE-ENGAGE DETECTED — RETURNING TO LIVE</div>
+
+    <!-- Transparent bezel frame matching OBS Live_PIP_Corner (X:1460..1896, Y:16..261) -->
+    <div class="pip-bezel worlds-brackets">
+      <div class="pip-preview-guide">
+        <span>LIVE PIP · 436×245</span>
+        <span class="pip-sub">TRANSPARENT OBS CUTOUT · X:1460–1896 · Y:16–261</span>
+      </div>
+      <div class="pip-live-pill"><span class="pip-live-dot"></span>LIVE GAME</div>
+      <div id="pipLiveClock" class="pip-live-clock tabular">00:00</div>
+    </div>
+
+    <div class="replay-progress-dock worlds-brackets">
+      <div class="rp-row">
+        <span class="rp-league-group">
+          <span id="rpCrest" class="rp-crest"></span>
+          <span id="rpLeague">SHARK GAMING-LIGAEN · PLAYBACK</span>
+        </span>
+        <span id="rpTime" class="rp-time tabular">0.0s / 14.0s</span>
+      </div>
+      <div class="rp-track">
+        <div id="rpFill" class="rp-fill" style="width:0%;"></div>
+      </div>
+    </div>
+
+    <!-- 3-Blade Worlds Metallic Stinger Wipe -->
+    <div id="stingerLayer" class="stinger-layer">
+      <div class="stinger-blade stinger-blade-lead"></div>
+      <div class="stinger-blade stinger-blade-core">
+        <div class="stinger-crest">
+          <div class="stinger-crest-emblem">
+            <img src="/assets/teams/shark_crest.png" alt="Shark Gaming-Ligaen" onerror="this.style.display='none'">
+          </div>
+          <div class="stinger-league">SHARK GAMING-LIGAEN</div>
+          <div class="stinger-sub">BACK TO LIVE</div>
+        </div>
+      </div>
+      <div class="stinger-blade stinger-blade-trail"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/ui/replay-hud.js"></script>
+</body>
+</html>

@@ -1,0 +1,766 @@
+"""Comprehensive unit & integration tests for the Broadcast Director, Fight Impact,
+Scheduler, OBS WebSocket v5 auth, and Instant Replay Controller.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import List, Optional, Tuple
+
+import pytest
+
+from broadcast.director.damage_tracker import FightImpactTracker
+from broadcast.director.engine import BroadcastDirectorEngine
+from broadcast.director.scheduler import (
+    P_GOLD_GRAPH,
+    P_MAJOR_TOAST,
+    P_OBJECTIVE_SETUP,
+    P_POST_FIGHT,
+    P_SCOREBOARD,
+    P_TEAMFIGHT,
+    P_WIN_PROB,
+    BroadcastScheduler,
+    SchedulerContext,
+)
+from broadcast.director.show_flow import ShowFlowController
+from broadcast.director.teamfight import FightEvent, TeamfightDetector
+from broadcast.ingest.hybrid import SimFileIngestor
+from broadcast.models.adapters import BroadcastModels
+from broadcast.obs.client import compute_obs_auth
+from broadcast.obs.mock_obs import MockOBSClient
+from broadcast.obs.replay_controller import InstantReplayController
+from broadcast.schema import (
+    BroadcastState,
+    CasterCommand,
+    FeatureToggles,
+    FightPlayerRow,
+    FightSummary,
+    GameEvent,
+    MatchConfig,
+    OBSConfig,
+    ObjectiveState,
+    PlayerFrame,
+    PowerPlayState,
+    SummonerSpellState,
+    TeamFrame,
+    TelemetryFrame,
+)
+
+WORKTREE_ROOT = Path(__file__).resolve().parents[1]
+SIM_MATCH_PATH = WORKTREE_ROOT / "broadcast" / "sim" / "whisky_danish_match.jsonl"
+
+ROLES = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
+BLUE_NAMES = ("Baunadós", "Icelandic", "Sigginn", "Meoki", "CatManiac")
+RED_NAMES = ("Basuban", "Thorden", "Kroghsen", "Liam Cole", "Albam31")
+BLUE_CHAMPS = ("Jax", "Vi", "Orianna", "Kai'Sa", "Rell")
+RED_CHAMPS = ("KSante", "Sejuani", "Azir", "Xayah", "Rakan")
+
+
+def _make_players(
+    *,
+    hp_map: Optional[dict[int, float]] = None,
+    pos_map: Optional[dict[int, Optional[Tuple[float, float]]]] = None,
+    ult_ready_map: Optional[dict[int, bool]] = None,
+    flash_ready_map: Optional[dict[int, bool]] = None,
+    dead_slots: Optional[set[int]] = None,
+    exact_dmg_map: Optional[dict[int, float]] = None,
+    level: int = 11,
+) -> List[PlayerFrame]:
+    hp_map = hp_map or {}
+    pos_map = pos_map or {}
+    ult_ready_map = ult_ready_map or {}
+    flash_ready_map = flash_ready_map or {}
+    dead_slots = dead_slots or set()
+    exact_dmg_map = exact_dmg_map or {}
+
+    # Default well-separated lane positions
+    default_pos = {
+        0: (0.15, 0.85),
+        1: (0.30, 0.65),
+        2: (0.45, 0.45),
+        3: (0.80, 0.18),
+        4: (0.78, 0.22),
+        5: (0.22, 0.88),
+        6: (0.70, 0.35),
+        7: (0.55, 0.55),
+        8: (0.88, 0.26),
+        9: (0.86, 0.28),
+    }
+
+    players: List[PlayerFrame] = []
+    for i in range(10):
+        team = "blue" if i < 5 else "red"
+        idx = i if i < 5 else i - 5
+        name = BLUE_NAMES[idx] if team == "blue" else RED_NAMES[idx]
+        champ = BLUE_CHAMPS[idx] if team == "blue" else RED_CHAMPS[idx]
+        ckey = champ.replace("'", "").replace(" ", "")
+        pos = pos_map[i] if i in pos_map else default_pos[i]
+        dead = i in dead_slots
+        players.append(
+            PlayerFrame(
+                slot=i,
+                team=team,  # type: ignore[arg-type]
+                role=ROLES[idx],  # type: ignore[arg-type]
+                riot_id=f"{name}#DK",
+                display_name=name,
+                champion=champ,
+                champion_key=ckey,
+                level=level,
+                is_dead=dead,
+                hp_pct=0.0 if dead else hp_map.get(i, 1.0),
+                max_hp_est=1800.0,
+                mana_pct=0.85,
+                ult_ready=ult_ready_map.get(i, True),
+                summs=[
+                    SummonerSpellState(
+                        name="Flash",
+                        icon_key="SummonerFlash",
+                        ready=flash_ready_map.get(i, True),
+                        cd_s=0.0 if flash_ready_map.get(i, True) else 290.0,
+                    ),
+                    SummonerSpellState(
+                        name="Teleport" if idx in (0, 2) else "Smite",
+                        icon_key="SummonerTeleport" if idx in (0, 2) else "SummonerSmite",
+                        ready=True,
+                    ),
+                ],
+                pos_norm=pos,
+                dmg_fight_exact=exact_dmg_map.get(i),
+            )
+        )
+    return players
+
+
+def _make_frame(
+    t_game_s: float,
+    *,
+    players: Optional[List[PlayerFrame]] = None,
+    blue_gold: int = 22000,
+    red_gold: int = 21500,
+    wp_blue: float = 0.54,
+    objectives: Optional[ObjectiveState] = None,
+    game_phase: str = "MID",
+) -> TelemetryFrame:
+    return TelemetryFrame(
+        t_game_s=t_game_s,
+        t_wall_ms=int(t_game_s * 1000),
+        game_phase=game_phase,  # type: ignore[arg-type]
+        blue=TeamFrame(side="blue", tag="WHK", name="Whisky", gold=blue_gold),
+        red=TeamFrame(side="red", tag="MAJ", name="Majestics", gold=red_gold),
+        players=players if players is not None else _make_players(),
+        objectives=objectives or ObjectiveState(next_drake_eta_s=95.0, top_pit_eta_s=140.0),
+        win_prob_blue=wp_blue,
+        win_prob_driver="Mid-Game Tempo",
+    )
+
+
+# ---------------------------------------------------------------------------
+# 1. TeamfightDetector Tests
+# ---------------------------------------------------------------------------
+
+
+def test_detector_rejects_early_1v1_poke_and_uncontested_pve():
+    det = TeamfightDetector(featured_player="Sigginn", use_fight_pull=False)
+
+    # 1a. Early 1v1 mid poke (only mid laners near each other, small HP trades, no ults/kills)
+    for step in range(30):
+        t = 180.0 + step * 0.2
+        mid_hp = max(0.58, 1.0 - step * 0.014)
+        pos = {2: (0.49, 0.50), 7: (0.51, 0.51)}
+        frame = _make_frame(t, players=_make_players(hp_map={2: mid_hp, 7: mid_hp}, pos_map=pos), game_phase="EARLY")
+        out = det.update(frame, [])
+        assert out.fight_state in ("IDLE", "SKIRMISH_CANDIDATE")
+        assert all(ev.kind != "FIGHT_STARTED" for ev in out.events)
+
+    # 1b. Uncontested PvE (blue jungler & top tanking dragon/grubs while red is far away)
+    det.reset()
+    far_pos = {
+        0: (0.34, 0.70), 1: (0.35, 0.69), 2: (0.42, 0.55), 3: (0.70, 0.15), 4: (0.72, 0.17),
+        5: (0.85, 0.85), 6: (0.82, 0.80), 7: (0.88, 0.78), 8: (0.90, 0.75), 9: (0.88, 0.72),
+    }
+    for step in range(25):
+        t = 490.0 + step * 0.2
+        hp = {0: max(0.35, 1.0 - step * 0.025), 1: max(0.30, 1.0 - step * 0.028)}
+        out = det.update(_make_frame(t, players=_make_players(hp_map=hp, pos_map=far_pos)), [])
+        assert out.fight_state == "IDLE"
+        assert all(ev.kind != "FIGHT_STARTED" for ev in out.events)
+
+
+def test_detector_rejects_separate_lanes_clustering():
+    """Separate 1v1 top + 1v1 mid + 2v2 bot must NOT merge into a fake 8-champ teamfight."""
+    det = TeamfightDetector(use_fight_pull=False)
+    lane_pos = {
+        0: (0.12, 0.88), 5: (0.14, 0.87),  # Top 1v1
+        2: (0.49, 0.50), 7: (0.51, 0.51),  # Mid 1v1
+        3: (0.85, 0.14), 4: (0.86, 0.15), 8: (0.87, 0.16), 9: (0.88, 0.17),  # Bot 2v2
+        1: (0.28, 0.65), 6: (0.72, 0.35),
+    }
+    out = det.update(_make_frame(320.0, players=_make_players(pos_map=lane_pos)), [])
+    assert out.engaged_champs == 4  # Largest connected cluster is bot 2v2 (4), NOT 8!
+    assert out.features["f_prox"] is not None and out.features["f_prox"] <= 0.40
+
+
+def test_detector_5v5_trigger_hysteresis_and_cooldown_merge():
+    det = TeamfightDetector(featured_player="Sigginn", use_fight_pull=False)
+
+    # All 10 champions clustered at dragon pit (0.66, 0.30)
+    pit_pos = {i: (0.65 + (i % 5) * 0.01, 0.29 + (0.02 if i >= 5 else 0.0)) for i in range(10)}
+    obj = ObjectiveState(next_drake_eta_s=0.0, drake_alive=True, top_pit_eta_s=200.0)
+
+    # Seed baseline HP & ults ready
+    det.update(_make_frame(1000.0, players=_make_players(pos_map=pit_pos), objectives=obj), [])
+
+    started_events: List[FightEvent] = []
+    ended_events: List[FightEvent] = []
+
+    # Active 5v5 burst for 2.0s: rapid HP drops + ults/flashes burned
+    for step in range(1, 21):
+        t = 1000.0 + step * 0.1
+        drop = min(0.65, step * 0.05)
+        hp = {i: max(0.25, 1.0 - drop) for i in range(10)}
+        ults = {i: (step < 3) for i in (0, 1, 2, 5, 6, 7)}
+        flashes = {i: (step < 5) for i in (2, 3, 7, 8)}
+        evs: List[GameEvent] = []
+        if step == 12:
+            evs.append(
+                GameEvent(
+                    t_game_s=t,
+                    event_id=1,
+                    event_name="ChampionKill",
+                    payload={"KillerName": "Sigginn#DK", "VictimName": "Kroghsen#DK", "Assisters": ["Icelandic#DK"]},
+                )
+            )
+        if step == 16:
+            evs.append(
+                GameEvent(
+                    t_game_s=t,
+                    event_id=2,
+                    event_name="ChampionKill",
+                    payload={"KillerName": "Meoki#DK", "VictimName": "Liam Cole#DK", "Assisters": ["Sigginn#DK"]},
+                )
+            )
+        out = det.update(
+            _make_frame(
+                t,
+                players=_make_players(hp_map=hp, pos_map=pit_pos, ult_ready_map=ults, flash_ready_map=flashes),
+                objectives=obj,
+            ),
+            evs,
+        )
+        started_events.extend(e for e in out.events if e.kind == "FIGHT_STARTED")
+
+    assert len(started_events) == 1
+    assert det.state == "TEAMFIGHT_ACTIVE"
+
+    # Quiet down for 5.0s -> enters FIGHT_COOLDOWN (still not ended yet until cooldown_merge_s=1.5s)
+    saw_cooldown = False
+    for step in range(1, 130):
+        t = 1002.0 + step * 0.1
+        out = det.update(
+            _make_frame(t, players=_make_players(hp_map={i: 0.90 for i in range(10)}, ult_ready_map={i: False for i in range(10)})),
+            [],
+        )
+        if out.fight_state == "FIGHT_COOLDOWN":
+            saw_cooldown = True
+        ended_events.extend(e for e in out.events if e.kind == "FIGHT_ENDED")
+        if ended_events:
+            break
+
+    assert saw_cooldown
+    assert len(ended_events) == 1
+    assert det.state == "IDLE"
+    ev = ended_events[0]
+    assert ev.kills_blue == 2
+    assert ev.featured_involved is True
+    assert ev.objective_contested is True
+    assert ev.highlight_score >= 0.60
+
+
+def test_detector_missing_positions_renormalization_and_solo_highlight():
+    det = TeamfightDetector(featured_player="Sigginn", use_fight_pull=False)
+
+    # All positions MISSING (None) -> f_prox is None and weights renormalize cleanly
+    no_pos = {i: None for i in range(10)}
+    out0 = det.update(_make_frame(400.0, players=_make_players(pos_map=no_pos)), [])
+    assert out0.features["f_prox"] is None
+
+    # Solo kill by featured player emits SOLO_HIGHLIGHT fast-path
+    solo_ev = GameEvent(
+        t_game_s=401.0,
+        event_id=10,
+        event_name="ChampionKill",
+        payload={"KillerName": "Sigginn#DK", "VictimName": "Kroghsen#DK", "Assisters": [], "first_blood": True},
+    )
+    out1 = det.update(_make_frame(401.0, players=_make_players(pos_map=no_pos)), [solo_ev])
+    highlights = [e for e in out1.events if e.kind == "SOLO_HIGHLIGHT"]
+    assert len(highlights) == 1
+    assert highlights[0].highlight_score >= 0.70
+    assert highlights[0].featured_involved is True
+
+
+# ---------------------------------------------------------------------------
+# 2. FightImpactTracker Tests (exact vs estimated vs impact)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", ["exact", "estimated", "impact"])
+def test_fight_impact_tracker_modes_gold_ults_and_mvp(mode: str):
+    tracker = FightImpactTracker(preferred_mode=mode)  # type: ignore[arg-type]
+
+    start_frame = _make_frame(
+        1100.0,
+        players=_make_players(
+            hp_map={i: 1.0 for i in range(10)},
+            ult_ready_map={i: True for i in range(10)},
+            flash_ready_map={i: True for i in range(10)},
+        ),
+        blue_gold=30000,
+        red_gold=30000,
+        wp_blue=0.52,
+    )
+    tracker.start_fight("fight_001", start_frame)
+
+    exact_dmg = {2: 4850.0, 3: 3920.0, 7: 2600.0} if mode == "exact" else {}
+    mid_frame = _make_frame(
+        1106.0,
+        players=_make_players(
+            hp_map={0: 0.55, 2: 0.72, 5: 0.15, 7: 0.0, 8: 0.0},
+            dead_slots={7, 8},
+            ult_ready_map={0: False, 2: False, 5: False},
+            flash_ready_map={2: False, 7: False},
+            exact_dmg_map=exact_dmg,
+        ),
+        blue_gold=32450,
+        red_gold=30300,
+        wp_blue=0.69,
+    )
+    evs = [
+        GameEvent(
+            t_game_s=1104.0,
+            event_id=101,
+            event_name="ChampionKill",
+            payload={"KillerName": "Sigginn#DK", "VictimName": "Kroghsen#DK", "Assisters": ["Icelandic#DK", "CatManiac#DK"]},
+        ),
+        GameEvent(
+            t_game_s=1105.5,
+            event_id=102,
+            event_name="ChampionKill",
+            payload={"KillerName": "Sigginn#DK", "VictimName": "Liam Cole#DK", "Assisters": ["Meoki#DK"]},
+        ),
+        GameEvent(
+            t_game_s=1105.6,
+            event_id=103,
+            event_name="Multikill",
+            payload={"KillerName": "Sigginn#DK", "KillStreak": 2},
+        ),
+        GameEvent(
+            t_game_s=1106.0,
+            event_id=104,
+            event_name="DragonKill",
+            payload={"DragonType": "Infernal", "Stolen": False, "KillerName": "Icelandic#DK"},
+        ),
+    ]
+    tracker.update(mid_frame, evs)
+    summary = tracker.finalize(mid_frame, t_end_s=1110.0, peak_intensity=0.91, highlight_score=0.88)
+
+    assert summary.damage_mode == mode
+    assert summary.kills_blue == 2
+    assert summary.kills_red == 0
+    assert summary.gold_swing_blue == 2150
+    assert summary.wp_delta_blue == pytest.approx(0.17, abs=0.001)
+    assert "Orianna" in summary.ults_burned_blue
+    assert "Jax" in summary.ults_burned_blue
+    assert "KSante" in summary.ults_burned_red
+    assert summary.objective_tag == "INFERNAL DRAKE SECURED"
+    assert summary.multikill_tag and "DOUBLE KILL" in summary.multikill_tag
+
+    mvps = [r for r in summary.players if r.mvp]
+    assert len(mvps) == 1
+    assert mvps[0].display_name == "Sigginn"
+    assert "Flash" in mvps[0].summs_used
+
+    if mode == "exact":
+        assert mvps[0].damage_value == 4850
+    elif mode == "estimated":
+        assert mvps[0].damage_value > 1500
+    else:
+        # Impact mode reports exact HP lost/absorbed without fabricating exact damage
+        k_row = next(r for r in summary.players if r.slot == 7)
+        assert k_row.hp_lost == 1800
+        assert k_row.damage_value == k_row.hp_lost
+
+
+# ---------------------------------------------------------------------------
+# 3. BroadcastScheduler Tests
+# ---------------------------------------------------------------------------
+
+
+def test_scheduler_p_lull_preemption_dwell_breathing_and_overrides():
+    sched = BroadcastScheduler()
+
+    # 3a. P_lull drops to 0.0 when contested objective is imminent (<20s)
+    contested_obj = ObjectiveState(next_drake_eta_s=12.0, top_pit_eta_s=180.0, contested_precursor=True)
+    f_contested = _make_frame(900.0, objectives=contested_obj)
+    assert sched.compute_p_lull(f_contested, combat_intensity=0.05, last_fight_end_s=500.0) == 0.0
+
+    # P_lull is high during calm lull with separated teams
+    calm_frame = _make_frame(900.0)
+    p_lull_calm = sched.compute_p_lull(calm_frame, combat_intensity=0.02, last_fight_end_s=500.0)
+    assert p_lull_calm >= 0.70
+
+    # 3b. Lull triggers gold_graph on bottom_dock when delta_gold_120s is large
+    ctx_lull = SchedulerContext(
+        combat_intensity=0.02,
+        fight_state="IDLE",
+        fight_duration_s=0.0,
+        last_fight_end_s=500.0,
+        delta_gold_120s=2600,
+        gold_lead_flipped=False,
+        delta_wp_90s=0.14,
+        featured_player="Sigginn",
+        featured_team="Whisky",
+    )
+    slots, p_lull, _, _, util = sched.update(calm_frame, [], ctx_lull)
+    assert p_lull >= 0.70
+    assert slots.bottom_dock.kind == "gold_graph"
+    assert slots.top_right_card is not None and slots.top_right_card.kind == "win_prob"
+    assert slots.top_right_card.data["delta_90s"] == pytest.approx(0.14, abs=1e-3)
+    assert slots.top_right_card.data["delta_pp"] == pytest.approx(14.0, abs=0.1)
+    assert util["gold_graph"] >= sched.UTILITY_THRESHOLD
+
+    # 3c. Dwell lock prevents lower-priority replacement within 5s, while P100 Teamfight preempts immediately!
+    ctx_fight = SchedulerContext(
+        combat_intensity=0.84,
+        fight_state="TEAMFIGHT_ACTIVE",
+        fight_duration_s=2.5,
+        last_fight_end_s=500.0,
+        delta_gold_120s=2600,
+        gold_lead_flipped=False,
+        delta_wp_90s=0.14,
+        featured_player="Sigginn",
+        featured_team="Whisky",
+    )
+    slots_tf, _, _, _, _ = sched.update(_make_frame(902.0), [], ctx_fight)
+    assert slots_tf.bottom_dock.kind == "teamfight"
+    assert slots_tf.bottom_dock.priority == P_TEAMFIGHT
+    assert slots_tf.top_right_card is None  # Analytical cards suppressed during combat
+
+    # 3d. Breathing gap (8.0s) after top_right_card cleared blocks immediate new card
+    ctx_after = SchedulerContext(
+        combat_intensity=0.02,
+        fight_state="IDLE",
+        fight_duration_s=0.0,
+        last_fight_end_s=800.0,
+        delta_gold_120s=0,
+        gold_lead_flipped=False,
+        delta_wp_90s=0.16,
+        featured_player="Sigginn",
+        featured_team="Whisky",
+    )
+    obj_soon = ObjectiveState(next_drake_eta_s=40.0, top_pit_eta_s=220.0, contested_precursor=True)
+    # 3s after clearing top_right_card -> still within 8s breathing gap
+    slots_gap, _, _, _, _ = sched.update(_make_frame(905.5, objectives=obj_soon), [], ctx_after)
+    assert slots_gap.top_right_card is None
+    # Default features.objective_setup_card is False -> predictive objective_setup stays suppressed even after breathing gap!
+    slots_suppressed, _, _, _, util_sup = sched.update(_make_frame(911.0, objectives=obj_soon), [], ctx_after)
+    assert slots_suppressed.top_right_card is None
+    assert util_sup["objective_setup"] == 0.0
+    # Explicitly toggling objective_setup_card=True enables P65 objective_setup after breathing gap
+    sched.set_features(FeatureToggles(objective_setup_card=True))
+    slots_ok, _, _, _, _ = sched.update(_make_frame(911.5, objectives=obj_soon), [], ctx_after)
+    assert slots_ok.top_right_card is not None
+    assert slots_ok.top_right_card.kind == "objective_setup"
+    assert slots_ok.top_right_card.priority == P_OBJECTIVE_SETUP
+
+    # 3e. Manual override & clear_override (must stick even during fight/linger until cleared)
+    sched.force_slot(slot="bottom_dock", kind="post_fight", t_game_s=912.0, data={"fight_id": "f1"})
+    assert sched.slots.bottom_dock.kind == "post_fight"
+    assert sched.slots.bottom_dock.manual_override is True
+    # Non-fight AND active-fight ticks respect manual lock until clear_override
+    slots_locked, _, _, _, _ = sched.update(_make_frame(940.0), [], ctx_after)
+    assert slots_locked.bottom_dock.kind == "post_fight"
+    slots_locked_fight, _, _, _, _ = sched.update(_make_frame(941.0), [], ctx_fight)
+    assert slots_locked_fight.bottom_dock.kind == "post_fight"
+    # Clearing override returns control to auto director
+    sched.clear_override()
+    assert sched._manual_override_label is None
+    assert sched.slots.bottom_dock.manual_override is False
+    slots_resumed, _, _, _, _ = sched.update(_make_frame(942.0), [], ctx_fight)
+    assert slots_resumed.bottom_dock.kind == "teamfight"
+
+
+def test_scheduler_post_fight_queue_and_power_play():
+    sched = BroadcastScheduler()
+    summary = FightSummary(
+        fight_id="fight_dragon",
+        t_start_s=1000.0,
+        t_end_s=1014.0,
+        duration_s=14.0,
+        kills_blue=4,
+        kills_red=1,
+        gold_swing_blue=2800,
+        damage_mode="exact",
+    )
+    sched.queue_post_fight(summary)
+
+    pp = PowerPlayState(active=True, type="BARON", team="blue", remaining_s=165.0, total_s=180.0, gold_diff_during=1400)
+    ctx = SchedulerContext(
+        combat_intensity=0.05,
+        fight_state="IDLE",
+        fight_duration_s=0.0,
+        last_fight_end_s=1014.0,
+        delta_gold_120s=2800,
+        gold_lead_flipped=False,
+        delta_wp_90s=0.18,
+        featured_player="Sigginn",
+        featured_team="Whisky",
+    )
+    # Before trigger_at_s (1014 + 3 = 1017), stays scoreboard
+    s_early, _, _, _, _ = sched.update(_make_frame(1015.5), [], ctx, power_play=pp)
+    assert s_early.bottom_dock.kind == "scoreboard"
+    assert s_early.power_play is not None and s_early.power_play.type == "BARON"
+
+    # At 1017.5s -> P80 post_fight appears
+    s_pf, _, _, _, _ = sched.update(_make_frame(1017.5), [], ctx, power_play=pp)
+    assert s_pf.bottom_dock.kind == "post_fight"
+    assert s_pf.bottom_dock.priority == P_POST_FIGHT
+
+
+# ---------------------------------------------------------------------------
+# 4. OBS WebSocket v5 Auth & InstantReplayController Tests
+# ---------------------------------------------------------------------------
+
+
+def test_obs_ws_v5_sha256_auth_spec_vector():
+    """Verify against official obs-websocket v5 protocol SHA-256 authentication test vector."""
+    # Official obs-websocket v5 README test vector:
+    # password = "supersecretpassword"
+    # salt     = "lM1GncleQOaCu9lT1yeUZhFYnqhsNYP1G862e395232=" (or known deterministic check)
+    import base64
+    import hashlib
+
+    pw = "supersecretpassword"
+    salt = "lM1GncleQOaCu9lT1yeUZhFYnqhsNYP1G862e395232="
+    challenge = "+IxH4CnCiqpX1rM9scsNynZzbOe4KhDeagFpz3AmfUk="
+
+    expected_secret = base64.b64encode(hashlib.sha256((pw + salt).encode("utf-8")).digest()).decode("ascii")
+    expected_auth = base64.b64encode(hashlib.sha256((expected_secret + challenge).encode("utf-8")).digest()).decode("ascii")
+    assert compute_obs_auth(pw, salt, challenge) == expected_auth
+
+
+def test_instant_replay_capture_lull_launch_veto_force_and_hard_abort():
+    async def _run():
+        obs = MockOBSClient(OBSConfig(replay_buffer_s=45, replay_speed_pct=85))
+        stingers: List[str] = []
+        rc = InstantReplayController(obs=obs, config=obs.config, on_stinger=stingers.append)
+
+        # 4a. Trim math for a 15s fight in a 45s rolling buffer
+        seek_ms, win_ms = rc.compute_trim(15.0)
+        assert seek_ms == 45000 - int((15.0 + 4.0 + 3.0) * 1000)
+        assert 9000 <= win_ms <= 22000
+
+        # 4b. Queue highlight fight -> wait 3.0s tail pad -> SaveReplayBuffer -> lull countdown -> launch
+        fev = FightEvent(
+            kind="FIGHT_ENDED",
+            fight_id="fight_002",
+            t_start_s=1000.0,
+            t_end_s=1015.0,
+            peak_intensity=0.92,
+            highlight_score=0.85,
+            kills_blue=4,
+            kills_red=1,
+            objective_contested=True,
+        )
+        rc.on_fight_event(fev)
+        assert rc.state.status == "buffering"
+
+        # Before 3.0s tail pad (1017.0s): no save yet
+        st = await rc.tick(_make_frame(1017.0), [], combat_intensity=0.05, p_lull=0.80)
+        assert st.status == "buffering"
+        assert obs.last_saved_path is None
+
+        # At 1018.2s (>= 3.0s tail pad): SaveReplayBuffer fires
+        st = await rc.tick(_make_frame(1018.2), [], combat_intensity=0.05, p_lull=0.80)
+        assert obs.last_saved_path is not None
+        assert st.clip_path == obs.last_saved_path
+
+        # At 1021.2s (>= earliest_play_s=1021.0s) in lull -> enters 3.0s countdown
+        st = await rc.tick(_make_frame(1021.2), [], combat_intensity=0.05, p_lull=0.85)
+        assert st.status == "countdown"
+        assert st.countdown_s == pytest.approx(3.0, abs=0.1)
+
+        # Test F9 Veto during countdown
+        await rc.veto("Caster veto (F9)")
+        assert rc.state.status == "idle"
+        assert rc.state.abort_reason == "Caster veto (F9)"
+
+        # Test F10 Force Now immediately launches last saved clip via Stinger -> Scene_Replay
+        ok = await rc.force_now(t_game_s=1025.0)
+        assert ok is True
+        assert rc.state.status == "playing"
+        assert obs.current_scene == obs.config.scene_replay
+        assert "INSTANT REPLAY" in stingers
+        req_names = [c["request"] for c in obs.calls]
+        assert "SetInputSettings" in req_names
+        assert "SetCurrentSceneTransition" in req_names
+        assert "SetCurrentProgramScene" in req_names
+        assert "SetMediaInputCursor" in req_names
+
+        # Test HARD AUTO-ABORT on live re-engage (I(t) >= 0.50)
+        st_abort = await rc.tick(_make_frame(1027.0), [], combat_intensity=0.72, p_lull=0.10)
+        assert st_abort.status == "aborted"
+        assert st_abort.abort_reason and "re-engage" in st_abort.abort_reason.lower()
+        assert obs.current_scene == obs.config.scene_live
+        assert any(
+            c["request"] == "TriggerMediaInputAction"
+            and c["data"].get("mediaAction") == "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_STOP"
+            for c in obs.calls
+        )
+
+    asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# 5. End-to-End Director + SimFileIngestor Replay Verification
+# ---------------------------------------------------------------------------
+
+
+def test_full_sim_match_director_zero_false_positives_and_all_slots():
+    ing = SimFileIngestor(SIM_MATCH_PATH, speed=1.0, autoplay=True)
+    eng = BroadcastDirectorEngine(config=ing.config, mode="sim", use_fight_pull=False)
+
+    scenes_seen = set()
+    bottom_docks = set()
+    top_cards = set()
+    power_plays = set()
+    early_lull_fights = 0
+    total_fights_started = 0
+
+    for _ in range(1100):
+        frame, evs, draft = ing.step(dt_wall_s=0.5)
+        st = eng.step(frame, evs, draft=draft, sim_status=ing.status())
+        scenes_seen.add(st.slots.scene)
+        bottom_docks.add(st.slots.bottom_dock.kind)
+        if st.slots.top_right_card:
+            top_cards.add(st.slots.top_right_card.kind)
+        if st.slots.power_play and st.slots.power_play.active:
+            power_plays.add(st.slots.power_play.type)
+        for fev in eng.latest_fight_events:
+            if fev.kind == "FIGHT_STARTED":
+                total_fights_started += 1
+                if ing.status().current_chapter == "early_lull":
+                    early_lull_fights += 1
+        if not ing.playing:
+            break
+
+    assert early_lull_fights == 0
+    assert total_fights_started >= 3
+    assert {"draft", "live"}.issubset(scenes_seen)
+    assert {"scoreboard", "teamfight", "post_fight", "gold_graph"}.issubset(bottom_docks)
+    assert "win_prob" in top_cards
+    assert "objective_setup" not in top_cards  # Default objective_setup_card=False suppresses predictive card
+    assert {"BARON", "ELDER"}.issubset(power_plays)
+    assert len(st.gold_history) >= 10
+    assert len(st.wp_history) >= 10
+
+
+def test_engine_passes_champions_to_update_live_wp():
+    captured: dict = {}
+
+    class _SpyModels:
+        def update_live_wp(self, **kwargs):
+            captured.update(kwargs)
+            return {"wp_blue": 0.67, "driver": "Champ Asym Live"}
+
+    eng = BroadcastDirectorEngine(mode="live", models=_SpyModels(), use_fight_pull=False)
+    frame = _make_frame(600.0, blue_gold=26000, red_gold=22000)
+    st = eng.step(frame, [])
+    assert captured.get("blue_champs") == ["Jax", "Vi", "Orianna", "KaiSa", "Rell"]
+    assert captured.get("red_champs") == ["KSante", "Sejuani", "Azir", "Xayah", "Rakan"]
+    assert captured.get("players") is not None
+    assert st.frame.win_prob_blue == pytest.approx(0.67, abs=1e-4)
+
+    # Also verify force_slot win_prob includes both delta_90s and delta_pp
+    eng.handle_command(CasterCommand(action="force_slot", payload={"slot": "top_right_card", "kind": "win_prob"}))
+    assert eng.scheduler.slots.top_right_card is not None
+    assert "delta_90s" in eng.scheduler.slots.top_right_card.data
+    assert "delta_pp" in eng.scheduler.slots.top_right_card.data
+
+
+def test_show_flow_fearless_dedupe_histories_turning_points_and_series_over():
+    cfg = MatchConfig(
+        series_format="BO3",
+        game_number=2,
+        hard_fearless=True,
+        fearless_burned=["Kaisa", "Gnar", "Orianna"],
+    )
+    cfg.blue_team.series_score = 1
+    cfg.red_team.series_score = 0
+
+    sf = ShowFlowController(config=cfg, initial_phase="live")
+    sf.record_fight_summary(
+        FightSummary(
+            fight_id="f_baron",
+            t_start_s=1320.0,
+            t_end_s=1335.0,
+            duration_s=15.0,
+            kills_blue=4,
+            kills_red=1,
+            gold_swing_blue=3400,
+            wp_delta_blue=0.18,
+            highlight_score=0.92,
+            objective_tag="BARON NASHOR SECURED",
+            players=[
+                FightPlayerRow(
+                    slot=2, team="blue", role="MIDDLE", display_name="Sigginn",
+                    champion="Orianna", champion_key="Orianna", kills=2, assists=2, damage_value=4900, mvp=True,
+                )
+            ],
+        )
+    )
+
+    # Simulate chapter-seek end state: stale gold_history (diff != final) and <2 wp_history points
+    frame = _make_frame(1680.0, blue_gold=62500, red_gold=51000, wp_blue=0.94, game_phase="LATE")
+    bstate = BroadcastState(
+        config=cfg,
+        frame=frame,
+        gold_history=[
+            {"t": 900.0, "diff": 1200, "event": None},
+            {"t": 1500.0, "diff": 6500, "event": "BARON"},
+        ],
+        wp_history=[{"t": 1500.0, "wp_blue": 0.85}],  # Only 1 point -> must backfill >= 2 points
+    )
+
+    models = BroadcastModels(worktree_root=WORKTREE_ROOT)
+    summary = sf.on_game_end(bstate, models=models, winner_side="blue")
+
+    # 1. Final gold point appended and matches exact final diff
+    assert summary.gold_history[-1]["t"] == 1680.0
+    assert summary.gold_history[-1]["diff"] == 62500 - 51000
+
+    # 2. WP history backfilled to >= 2 points from gold_history
+    assert len(summary.wp_history) >= 2
+    assert summary.wp_history[-1]["t"] == 1680.0
+
+    # 3. Every turning point has t, t_s, label, detail, gold_swing_blue, wp_delta_blue
+    assert len(summary.turning_points) >= 1
+    tp = summary.turning_points[0]
+    for key in ("t", "t_s", "label", "detail", "gold_swing_blue", "wp_delta_blue"):
+        assert key in tp, f"Missing turning_point key {key}"
+    assert tp["t"] == tp["t_s"] == 1320.0
+    assert isinstance(tp["detail"], str) and len(tp["detail"]) > 0
+
+    # 4. series_update sets series_over, series_winner_tag, next_game_number
+    su = summary.series_update
+    assert su["series_over"] is True
+    assert su["series_winner_tag"] == cfg.blue_team.tag
+    assert su["next_game_number"] == 3
+
+    # 5. Fearless deduplication: "Kaisa" (already burned) and "Kai'Sa" (in frame.players) never duplicate!
+    kaisa_hits = [c for c in su["next_fearless_burned"] if c.lower().replace("'", "") == "kaisa"]
+    assert len(kaisa_hits) == 1
+
+    nxt = sf.start_next_draft()
+    kaisa_hits_next = [c for c in nxt["fearless_burned"] if c.lower().replace("'", "") == "kaisa"]
+    assert len(kaisa_hits_next) == 1

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, initial-scale=1">
+  <title>Shark Gaming-Ligaen — Match Loading</title>
+  <link rel="stylesheet" href="/ui/tokens.css">
+  <link rel="stylesheet" href="/ui/loading.css">
+</head>
+<body>
+  <div id="loadingCanvas" class="loading-canvas">
+    <!-- ==================== TOP BROADCAST HEADER (1920 x 112) ==================== -->
+    <header class="ld-header">
+      <div class="ld-team blue">
+        <div id="ldBlueLogo" class="ld-logo-box blue"></div>
+        <div class="ld-team-meta">
+          <div class="ld-side-eyebrow">BLUE SIDE</div>
+          <div id="ldBlueName" class="ld-team-name">AAB CDEFG</div>
+          <div id="ldBluePips" class="ld-pips"></div>
+        </div>
+      </div>
+
+      <div class="ld-center">
+        <div id="ldLeagueBrand" class="ld-league-brand">
+          <div class="ld-league-text">SHARK GAMING-LIGAEN</div>
+        </div>
+        <div id="ldSubPill" class="ld-sub-pill">BO3 · GAME 1 · PATCH 26.22</div>
+      </div>
+
+      <div class="ld-team red">
+        <div id="ldRedLogo" class="ld-logo-box red"></div>
+        <div class="ld-team-meta">
+          <div class="ld-side-eyebrow">RED SIDE</div>
+          <div id="ldRedName" class="ld-team-name">WHISKY</div>
+          <div id="ldRedPips" class="ld-pips"></div>
+        </div>
+      </div>
+    </header>
+
+    <!-- ==================== FULL-BLEED 5v5 CHAMPIONS + CENTERED COUNTDOWN ==================== -->
+    <main class="ld-stage">
+      <section id="ldBlueRow" class="ld-team-row blue" aria-label="Blue Side Champions"></section>
+
+      <div class="ld-timer-band" aria-label="Match Countdown">
+        <div class="ld-timer-wing blue"></div>
+        <div class="ld-timer-center">
+          <div id="ldDelayTimer" class="ld-delay-timer tabular">03:00</div>
+          <div class="ld-timer-track">
+            <div id="ldTimerFill" class="ld-timer-fill" style="width:100%;"></div>
+          </div>
+        </div>
+        <div class="ld-timer-wing red"></div>
+      </div>
+
+      <section id="ldRedRow" class="ld-team-row red" aria-label="Red Side Champions"></section>
+    </main>
+
+    <!-- Broadcast Stinger Layer -->
+    <div id="stingerLayer" class="stinger-layer">
+      <div class="stinger-panel">
+        <div class="stinger-crest">
+          <div class="stinger-league">SHARK GAMING-LIGAEN</div>
+          <div class="stinger-sub">ENTERING SUMMONER'S RIFT</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/ui/loading.js"></script>
+</body>
+</html>

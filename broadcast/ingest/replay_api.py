@@ -1,0 +1,147 @@
+"""Vanguard-safe Riot Replay API helper (https://127.0.0.1:2999/replay/*).
+
+Requires ``EnableReplayApi=1`` under ``[General]`` in Riot's ``Config/game.cfg``.
+Supports reading game/playback/render status and cleanly toggling spectator UI
+elements (e.g., hiding native timeline/scoreboard while keeping sidebars +
+minimap visible for CV).
+
+SAFETY INVARIANT: Never seeks playback backward in live broadcast mode (seeking
+breaks live spectator sync; instant replays are handled strictly by OBS Replay
+Buffer).
+"""
+from __future__ import annotations
+
+import warnings
+from typing import Any, Dict, Optional
+
+import requests
+import urllib3
+
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+
+class ReplayAPIClient:
+    """Read/render client for the local LoL Replay & Spectator API."""
+
+    def __init__(
+        self,
+        base_url: str = "https://127.0.0.1:2999",
+        timeout_s: float = 0.5,
+        live_mode: bool = True,
+    ) -> None:
+        self.base_url = base_url.rstrip("/")
+        self.timeout_s = float(timeout_s)
+        self.live_mode = bool(live_mode)
+        self.session = requests.Session()
+        self.session.verify = False
+        self.last_error: Optional[str] = None
+
+    def _request(self, method: str, path: str, json_body: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                resp = self.session.request(
+                    method,
+                    f"{self.base_url}{path}",
+                    json=json_body,
+                    timeout=self.timeout_s,
+                )
+            if resp.status_code == 200:
+                self.last_error = None
+                return resp.json() if resp.content else {}
+            self.last_error = f"HTTP {resp.status_code} on {method} {path}"
+            return None
+        except requests.RequestException as exc:
+            self.last_error = f"{type(exc).__name__}: {exc}"
+            return None
+
+    def is_alive(self) -> bool:
+        """Return True if the Replay API responds on /replay/game."""
+        return self._request("GET", "/replay/game") is not None
+
+    def get_game(self) -> Optional[Dict[str, Any]]:
+        return self._request("GET", "/replay/game")
+
+    def get_playback(self) -> Optional[Dict[str, Any]]:
+        """Return playback state ({time, paused, speed, length, seeking})."""
+        return self._request("GET", "/replay/playback")
+
+    def get_render(self) -> Optional[Dict[str, Any]]:
+        """Return current Spectator render settings (HUD toggles, cameraMode, etc.)."""
+        return self._request("GET", "/replay/render")
+
+    def set_render(self, **kwargs: Any) -> Optional[Dict[str, Any]]:
+        """Update Spectator HUD toggles (e.g., interfaceTimeline=False, interfaceScoreboard=False)."""
+        if not kwargs:
+            return self.get_render()
+        return self._request("POST", "/replay/render", json_body=kwargs)
+
+    def configure_broadcast_hud(self, hide_native_scoreboard: bool = False) -> Optional[Dict[str, Any]]:
+        """Apply clean Worlds-broadcast spectator defaults:
+        - Hides native timeline & chat clutter
+        - Keeps native sidebars (interfaceFrames=True) & minimap (interfaceMinimap=True)
+          so ScreenCV can read 10Hz HP/Mana/Ult bars cleanly.
+        """
+        payload: Dict[str, Any] = {
+            "interfaceTimeline": False,
+            "interfaceChat": False,
+            "interfaceFrames": True,
+            "interfaceMinimap": True,
+            "interfaceScore": True,
+            "interfaceScoreboard": not hide_native_scoreboard,
+        }
+        return self.set_render(**payload)
+
+    def set_playback(self, **kwargs: Any) -> Optional[Dict[str, Any]]:
+        """Update playback state — strictly refuses time seeking while live_mode=True."""
+        if self.live_mode and "time" in kwargs:
+            raise RuntimeError(
+                "ReplayAPIClient refuses backward/manual playback seek in live_mode=True; "
+                "use OBS Replay Buffer for instant replays."
+            )
+        return self._request("POST", "/replay/playback", json_body=kwargs)
+
+    # ------------------------------------------------------------------ Automated Broadcast Camera Controls
+    def get_camera_state(self) -> Optional[Dict[str, Any]]:
+        """Return current camera render properties (selectionName, cameraAttached, cameraMode, cameraPosition)."""
+        data = self.get_render()
+        if not isinstance(data, dict):
+            return None
+        return {
+            "selectionName": data.get("selectionName"),
+            "cameraAttached": data.get("cameraAttached"),
+            "cameraMode": data.get("cameraMode"),
+            "cameraPosition": data.get("cameraPosition"),
+        }
+
+    def focus_champion(
+        self,
+        selection_name: str,
+        *,
+        attached: bool = True,
+        camera_mode: str = "top",
+    ) -> Optional[Dict[str, Any]]:
+        """Smoothly target & lock the Spectator camera onto a champion via Riot's official /replay/render API."""
+        if not selection_name:
+            return None
+        payload: Dict[str, Any] = {
+            "selectionName": str(selection_name),
+            "cameraAttached": bool(attached),
+            "cameraMode": str(camera_mode),
+        }
+        return self.set_render(**payload)
+
+    def set_camera_position(
+        self,
+        x: float,
+        z: float,
+        *,
+        y: float = 1650.0,
+    ) -> Optional[Dict[str, Any]]:
+        """Move the Spectator camera smoothly to a Summoner's Rift world coordinate (x, z in 0..14870)."""
+        payload: Dict[str, Any] = {
+            "cameraAttached": False,
+            "cameraMode": "top",
+            "cameraPosition": {"x": float(x), "y": float(y), "z": float(z)},
+        }
+        return self.set_render(**payload)

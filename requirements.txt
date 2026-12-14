@@ -1,0 +1,6 @@
+pydantic>=2.7,<3
+websockets>=14.0
+requests>=2.31
+urllib3>=2.0
+websocket-client>=1.7
+numpy>=1.26

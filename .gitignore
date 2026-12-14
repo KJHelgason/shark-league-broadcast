@@ -1,0 +1,20 @@
+# Python & virtual environments
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local caster runtime & cached Riot Data Dragon artwork (auto-downloaded by 1_SETUP.bat)
+data/ddragon_cache/
+data/vision_assets/
+broadcast/.runtime/
+recordings/
+obs_local.json
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

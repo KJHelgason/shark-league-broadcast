@@ -1,0 +1,413 @@
+"""Zero-Operator Instant Replay automation controller for a single caster.
+
+Lifecycle:
+1. Fight ends (``FIGHT_ENDED`` or ``SOLO_HIGHLIGHT`` with ``highlight_score >= 0.60``).
+2. ``buffering``: wait ``3.0s`` tail pad -> ``SaveReplayBuffer`` -> capture ``savedReplayPath``.
+3. Wait for lull window (``t_end + 6s .. t_end + 40s``, ``I(t) < 0.20``, ``P_lull >= 0.65``,
+   ``obj_eta > 25s``) -> enter ``countdown`` (``3.0s`` caster notice with F9 Veto / F10 Force).
+4. ``playing``: load ``Replay_Media``, set ``Transition_Stinger``, switch to ``Scene_Replay``,
+   seek to exact ``seek_start_ms`` inside the 45s rolling buffer.
+5. **Hard Auto-Abort**: if a new re-engage starts while ``playing`` (``I(t) >= 0.50``,
+   new kill/objective event, or ``>= 2`` champs drop ``>20%`` HP in ``2s``), immediately
+   cut back to ``Scene_Live`` and stop media so zero live action is ever missed.
+"""
+
+from __future__ import annotations
+
+import shutil
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Protocol
+
+from broadcast.director.teamfight import FightEvent
+from broadcast.schema import GameEvent, OBSConfig, OBSStatus, ReplayState, TelemetryFrame
+
+
+class OBSClientProtocol(Protocol):
+    def on_event(self, cb: Any) -> None: ...
+    async def start_replay_buffer(self) -> None: ...
+    async def save_replay_buffer(self) -> None: ...
+    async def get_last_replay_buffer_replay(self) -> Optional[str]: ...
+    async def set_input_settings(
+        self, input_name: str, input_settings: dict[str, Any], *, overlay: bool = True
+    ) -> None: ...
+    async def set_current_scene_transition(self, transition_name: str) -> None: ...
+    async def set_current_program_scene(self, scene_name: str) -> None: ...
+    async def set_media_input_cursor(self, input_name: str, media_cursor_ms: int) -> None: ...
+    async def trigger_media_input_action(self, input_name: str, action: str) -> None: ...
+    def status(self) -> OBSStatus: ...
+
+
+@dataclass
+class _QueuedClip:
+    fight_id: str
+    t_start_s: float
+    t_end_s: float
+    fight_dur_s: float
+    highlight_score: float
+    title: str
+    save_at_s: float
+    earliest_play_s: float
+    expires_at_s: float
+    save_requested: bool = False
+    clip_path: Optional[str] = None
+    seek_start_ms: int = 0
+    play_window_ms: int = 12000
+
+
+class InstantReplayController:
+    """Drives automated OBS Replay Buffer capture, lull-gated playback, and auto-abort."""
+
+    TAIL_PAD_S = 3.0
+    POST_FIGHT_BREATH_S = 6.0
+    MAX_QUEUE_WAIT_S = 40.0
+    COUNTDOWN_S = 3.0
+    REPLAY_COOLDOWN_S = 60.0
+    HIGHLIGHT_MIN = 0.60
+
+    def __init__(
+        self,
+        obs: OBSClientProtocol,
+        config: Optional[OBSConfig] = None,
+        *,
+        enabled: bool = True,
+        on_stinger: Optional[Callable[[str], None]] = None,
+        on_clip_archived: Optional[Callable[[str, str], None]] = None,
+    ) -> None:
+        self.obs = obs
+        self.config = config or OBSConfig()
+        self.enabled: bool = bool(enabled)
+        self.on_stinger = on_stinger
+        self.on_clip_archived = on_clip_archived
+        self.archived_clips: Dict[str, str] = {}
+        self.obs.on_event(self._on_obs_event)
+        self.reset()
+
+    def set_enabled(self, enabled: bool) -> None:
+        """Toggle automatic instant replays on/off cleanly (cancels queued countdown when OFF)."""
+        self.enabled = bool(enabled)
+        if not self.enabled and self.state.status in ("buffering", "countdown"):
+            self._queued = None
+            self.state = ReplayState(status="idle")
+
+    def _archive_clip(self, fight_id: str, saved_path: Optional[str]) -> Optional[str]:
+        """Archive a saved OBS replay clip so MontageBuilder can stitch post-game reels."""
+        if not saved_path:
+            return None
+        final_path = str(saved_path)
+        src = Path(saved_path)
+        if src.exists() and src.is_file():
+            try:
+                archive_dir = Path(self.config.highlight_archive_dir)
+                archive_dir.mkdir(parents=True, exist_ok=True)
+                ext = src.suffix or ".mkv"
+                dst = archive_dir / f"{fight_id}{ext}"
+                if src.resolve() != dst.resolve():
+                    shutil.copy2(src, dst)
+                final_path = str(dst)
+            except Exception:
+                final_path = str(saved_path)
+        self.archived_clips[fight_id] = final_path
+        if self.on_clip_archived is not None:
+            try:
+                self.on_clip_archived(fight_id, final_path)
+            except Exception:
+                pass
+        return final_path
+
+    def reset(self) -> None:
+        self.state = ReplayState()
+        self._queued: Optional[_QueuedClip] = None
+        self._last_saved_clip: Optional[_QueuedClip] = None
+        self._countdown_end_s: float = 0.0
+        self._play_started_s: float = 0.0
+        self._last_replay_end_s: float = -999.0
+        self._last_game_s: float = 0.0
+        self._abort_clear_at_s: float = 0.0
+        self._media_ended_flag: bool = False
+
+    async def _on_obs_event(self, ev_type: str, ev_data: dict[str, Any]) -> None:
+        if ev_type == "ReplayBufferSaved":
+            path = ev_data.get("savedReplayPath")
+            if path and self._queued is not None:
+                archived = self._archive_clip(self._queued.fight_id, str(path))
+                self._queued.clip_path = archived or str(path)
+                self.state.clip_path = self._queued.clip_path
+        elif ev_type == "MediaInputPlaybackEnded":
+            if ev_data.get("inputName") == self.config.replay_media_input:
+                self._media_ended_flag = True
+
+    def compute_trim(self, fight_dur_s: float) -> tuple[int, int]:
+        """Compute (seek_start_ms, play_window_ms) inside the rolling replay buffer."""
+        buffer_ms = max(15000, int(self.config.replay_buffer_s) * 1000)
+        clamped_dur = max(4.0, min(28.0, float(fight_dur_s)))
+        total_capture_ms = int((clamped_dur + 4.0 + self.TAIL_PAD_S) * 1000)
+        seek_start_ms = max(0, buffer_ms - total_capture_ms)
+        play_window_ms = max(9000, min(22000, int((clamped_dur + 6.0) * 1000)))
+        return seek_start_ms, play_window_ms
+
+    # ------------------------------------------------------------------
+    # Triggering & Caster Controls (F9 Veto / F10 Force)
+    # ------------------------------------------------------------------
+
+    def on_fight_event(self, fev: FightEvent) -> None:
+        if not self.enabled:
+            return
+        if fev.kind not in ("FIGHT_ENDED", "SOLO_HIGHLIGHT"):
+            return
+        if fev.highlight_score < self.HIGHLIGHT_MIN:
+            return
+        # Don't overwrite an actively playing replay with a lower-value clip
+        if self.state.status == "playing":
+            return
+
+        fight_dur = max(4.0, fev.t_end_s - fev.t_start_s)
+        seek_ms, win_ms = self.compute_trim(fight_dur)
+        mm = int(fev.t_start_s // 60)
+        ss = int(fev.t_start_s % 60)
+        title = (
+            f"REPLAY · {mm:02d}:{ss:02d} ({fev.kills_blue}-{fev.kills_red})"
+            if fev.kind == "FIGHT_ENDED"
+            else f"REPLAY · {fev.reason.upper()} ({mm:02d}:{ss:02d})"
+        )
+        clip = _QueuedClip(
+            fight_id=fev.fight_id,
+            t_start_s=fev.t_start_s,
+            t_end_s=fev.t_end_s,
+            fight_dur_s=fight_dur,
+            highlight_score=fev.highlight_score,
+            title=title,
+            save_at_s=fev.t_end_s + self.TAIL_PAD_S,
+            earliest_play_s=fev.t_end_s + self.POST_FIGHT_BREATH_S,
+            expires_at_s=fev.t_end_s + self.MAX_QUEUE_WAIT_S,
+            seek_start_ms=seek_ms,
+            play_window_ms=win_ms,
+        )
+        self._queued = clip
+        self.state = ReplayState(
+            status="buffering",
+            fight_id=clip.fight_id,
+            fight_timestamp_s=clip.t_start_s,
+            seek_start_ms=seek_ms,
+            play_window_ms=win_ms,
+            speed_pct=self.config.replay_speed_pct,
+            highlight_score=clip.highlight_score,
+            title=clip.title,
+        )
+
+    async def veto(self, reason: str = "Caster veto (F9)") -> None:
+        """Immediately cancel queued/countdown replay OR abort active replay."""
+        if self.state.status == "playing":
+            await self._abort_replay(self._last_game_s, reason=reason)
+        else:
+            self._queued = None
+            self.state = ReplayState(status="idle", abort_reason=reason)
+
+    async def force_now(self, t_game_s: Optional[float] = None) -> bool:
+        """Immediately launch queued clip (or replay last saved clip) on F10."""
+        t = self._last_game_s if t_game_s is None else t_game_s
+        clip = self._queued or self._last_saved_clip
+        if clip is None:
+            # Save current rolling buffer on-demand and play last 12s!
+            await self.obs.save_replay_buffer()
+            path = await self.obs.get_last_replay_buffer_replay()
+            seek_ms, win_ms = self.compute_trim(8.0)
+            clip = _QueuedClip(
+                fight_id="manual_replay",
+                t_start_s=max(0.0, t - 12.0),
+                t_end_s=t,
+                fight_dur_s=8.0,
+                highlight_score=1.0,
+                title=f"MANUAL REPLAY · {int(t//60):02d}:{int(t%60):02d}",
+                save_at_s=t,
+                earliest_play_s=t,
+                expires_at_s=t + 30.0,
+                save_requested=True,
+                clip_path=path,
+                seek_start_ms=seek_ms,
+                play_window_ms=win_ms,
+            )
+            self._queued = clip
+        elif not clip.save_requested:
+            await self.obs.save_replay_buffer()
+            clip.save_requested = True
+            if not clip.clip_path:
+                clip.clip_path = await self.obs.get_last_replay_buffer_replay()
+        await self._launch_replay(clip, t)
+        return True
+
+    # ------------------------------------------------------------------
+    # Main 10 Hz Tick
+    # ------------------------------------------------------------------
+
+    async def tick(
+        self,
+        frame: TelemetryFrame,
+        events: List[GameEvent],
+        *,
+        combat_intensity: float,
+        p_lull: float,
+        multi_champ_hp_drop: int = 0,
+    ) -> ReplayState:
+        t = float(frame.t_game_s)
+        # Backward seek reset (sim chapter jump)
+        if t + 1.0 < self._last_game_s:
+            if self.state.status == "playing":
+                await self._finish_replay(t)
+            self.reset()
+        self._last_game_s = t
+
+        if self.state.status == "aborted" and t >= self._abort_clear_at_s:
+            self.state = ReplayState(status="idle")
+
+        # 1. ACTIVE PLAYBACK -> check HARD AUTO-ABORT or clean completion
+        if self.state.status == "playing":
+            urgent_event = any(
+                ev.event_name in ("ChampionKill", "BaronKill", "DragonKill", "HeraldKill")
+                for ev in events
+            )
+            re_engage = (
+                combat_intensity >= 0.50
+                or urgent_event
+                or multi_champ_hp_drop >= 2
+            )
+            if re_engage:
+                why = (
+                    "New kill/objective during replay"
+                    if urgent_event
+                    else f"Live re-engage detected (I={combat_intensity:.2f})"
+                )
+                await self._abort_replay(t, reason=why)
+                return self.state
+
+            elapsed_ms = int(max(0.0, (t - self._play_started_s) * 1000.0))
+            self.state.elapsed_ms = elapsed_ms
+            if self.state.play_window_ms > 0:
+                self.state.progress_pct = round(
+                    min(1.0, elapsed_ms / float(self.state.play_window_ms)), 3
+                )
+            if self._media_ended_flag or elapsed_ms >= self.state.play_window_ms:
+                await self._finish_replay(t)
+            return self.state
+
+        # 2. QUEUED CLIP -> BUFFERING / LULL CHECK / COUNTDOWN
+        clip = self._queued
+        if clip is None:
+            return self.state
+
+        if t > clip.expires_at_s:
+            self._queued = None
+            self.state = ReplayState(status="idle")
+            return self.state
+
+        # Step A: SaveReplayBuffer after 3.0s tail pad
+        if not clip.save_requested and t >= clip.save_at_s:
+            clip.save_requested = True
+            await self.obs.save_replay_buffer()
+            if not clip.clip_path:
+                fetched = await self.obs.get_last_replay_buffer_replay()
+                clip.clip_path = self._archive_clip(clip.fight_id, fetched)
+            self.state.clip_path = clip.clip_path
+            self._last_saved_clip = clip
+
+        if not clip.save_requested:
+            return self.state
+
+        if not clip.clip_path and t >= clip.save_at_s + 2.5:
+            clip.clip_path = await self.obs.get_last_replay_buffer_replay()
+            self.state.clip_path = clip.clip_path
+
+        # Step B: Lull-gated countdown
+        min_obj_eta = min(frame.objectives.next_drake_eta_s, frame.objectives.top_pit_eta_s)
+        cooldown_clear = (t - self._last_replay_end_s) >= self.REPLAY_COOLDOWN_S
+        safe_lull = (
+            t >= clip.earliest_play_s
+            and combat_intensity < 0.20
+            and p_lull >= 0.65
+            and min_obj_eta > 25.0
+            and cooldown_clear
+        )
+
+        if self.state.status == "buffering":
+            if safe_lull and clip.clip_path:
+                self.state.status = "countdown"
+                self._countdown_end_s = t + self.COUNTDOWN_S
+                self.state.countdown_s = self.COUNTDOWN_S
+        elif self.state.status == "countdown":
+            if combat_intensity >= 0.35 or p_lull < 0.45:
+                # Action picked back up during countdown -> pause back to buffering
+                self.state.status = "buffering"
+                self.state.countdown_s = 0.0
+            else:
+                rem = max(0.0, self._countdown_end_s - t)
+                self.state.countdown_s = round(rem, 1)
+                if rem <= 0.05:
+                    await self._launch_replay(clip, t)
+
+        return self.state
+
+    # ------------------------------------------------------------------
+    # OBS Execution Helpers
+    # ------------------------------------------------------------------
+
+    async def _launch_replay(self, clip: _QueuedClip, t_game_s: float) -> None:
+        self._media_ended_flag = False
+        if clip.clip_path:
+            await self.obs.set_input_settings(
+                self.config.replay_media_input,
+                {
+                    "local_file": clip.clip_path,
+                    "speed_percent": self.config.replay_speed_pct,
+                    "restart_on_activate": False,
+                    "clear_on_media_end": False,
+                    "hw_decode": True,
+                },
+            )
+        await self.obs.set_current_scene_transition(self.config.stinger_transition)
+        if self.on_stinger:
+            self.on_stinger("INSTANT REPLAY")
+        await self.obs.set_current_program_scene(self.config.scene_replay)
+        await self.obs.set_media_input_cursor(self.config.replay_media_input, clip.seek_start_ms)
+
+        self._play_started_s = t_game_s
+        self._last_saved_clip = clip
+        self._queued = None
+        self.state = ReplayState(
+            status="playing",
+            fight_id=clip.fight_id,
+            fight_timestamp_s=clip.t_start_s,
+            clip_path=clip.clip_path,
+            seek_start_ms=clip.seek_start_ms,
+            play_window_ms=clip.play_window_ms,
+            elapsed_ms=0,
+            progress_pct=0.0,
+            countdown_s=0.0,
+            speed_pct=self.config.replay_speed_pct,
+            highlight_score=clip.highlight_score,
+            title=clip.title,
+        )
+
+    async def _abort_replay(self, t_game_s: float, *, reason: str) -> None:
+        await self.obs.set_current_scene_transition(self.config.default_transition)
+        if self.on_stinger:
+            self.on_stinger("LIVE ACTION")
+        await self.obs.set_current_program_scene(self.config.scene_live)
+        await self.obs.trigger_media_input_action(
+            self.config.replay_media_input, "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_STOP"
+        )
+        self._last_replay_end_s = t_game_s
+        self._abort_clear_at_s = t_game_s + 4.0
+        self.state.status = "aborted"
+        self.state.abort_reason = reason
+
+    async def _finish_replay(self, t_game_s: float) -> None:
+        await self.obs.set_current_scene_transition(self.config.stinger_transition)
+        if self.on_stinger:
+            self.on_stinger("BACK TO LIVE")
+        await self.obs.set_current_program_scene(self.config.scene_live)
+        await self.obs.trigger_media_input_action(
+            self.config.replay_media_input, "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_STOP"
+        )
+        await self.obs.set_current_scene_transition(self.config.default_transition)
+        self._last_replay_end_s = t_game_s
+        self.state = ReplayState(status="idle")

@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Shark Gaming-Ligaen — Single-Caster Companion Deck</title>
+  <link rel="stylesheet" href="/ui/tokens.css">
+  <link rel="stylesheet" href="/ui/companion.css">
+</head>
+<body>
+  <div class="deck-app">
+    <!-- ==================== TOP STATUS BAR ==================== -->
+    <header class="deck-topbar">
+      <div class="deck-brand">
+        <div>
+          <h1>SHARK GAMING-LIGAEN · CASTER DECK</h1>
+          <div id="deckSubtitle" class="sub">Shark Gaming-Ligaen · Whisky Production Control</div>
+        </div>
+      </div>
+
+      <div class="status-pills">
+        <span id="pillWs" class="st-pill"><span class="st-dot"></span><span id="pillWsTxt">WS CONNECTING</span></span>
+        <span id="pillMode" class="st-pill ok"><span class="st-dot"></span><span id="pillModeTxt">SIM MODE</span></span>
+        <span id="pillObs" class="st-pill"><span class="st-dot"></span><span id="pillObsTxt">OBS MOCK</span></span>
+        <span id="pillClock" class="st-pill tabular">00:00</span>
+      </div>
+
+      <div class="preview-links">
+        <a class="link-btn" href="/pregame?preview=1" target="_blank" rel="noopener">Pre-Game ↗</a>
+        <a class="link-btn" href="/draft?preview=1" target="_blank" rel="noopener">Draft ↗</a>
+        <a class="link-btn" href="/loading?preview=1" target="_blank" rel="noopener">Loading ↗</a>
+        <a class="link-btn" href="/overlay?preview=1" target="_blank" rel="noopener">Overlay ↗</a>
+        <a class="link-btn" href="/replay-hud?preview=1" target="_blank" rel="noopener">Replay ↗</a>
+        <a class="link-btn" href="/postgame?preview=1" target="_blank" rel="noopener">Post-Game ↗</a>
+      </div>
+    </header>
+
+    <!-- ==================== SERIES SHOW FLOW BAR ==================== -->
+    <section class="showflow-bar">
+      <div class="phase-pills">
+        <button class="phase-pill-btn" data-show-phase="pregame" type="button">Pre-Game</button>
+        <span class="phase-arrow">→</span>
+        <button class="phase-pill-btn" data-show-phase="draft" type="button">Draft</button>
+        <span class="phase-arrow">→</span>
+        <button class="phase-pill-btn" data-show-phase="loading" type="button">Loading</button>
+        <span class="phase-arrow">→</span>
+        <button class="phase-pill-btn" data-show-phase="live" type="button">Live</button>
+        <span class="phase-arrow">→</span>
+        <button class="phase-pill-btn" data-show-phase="postgame_debrief" type="button">Debrief</button>
+        <span class="phase-arrow">→</span>
+        <button class="phase-pill-btn" data-show-phase="postgame_montage" type="button">Montage</button>
+        <span class="phase-arrow">→</span>
+        <button class="phase-pill-btn" data-show-phase="postgame_breakdown" type="button">Breakdown</button>
+        <span class="phase-arrow">→</span>
+        <button class="phase-pill-btn" data-show-phase="awaiting_next_draft" type="button">Next Draft</button>
+      </div>
+      <div class="showflow-actions">
+        <button id="btnTriggerGameEnd" class="btn btn-gold" type="button">🏁 End Game → Post-Game</button>
+        <button id="btnStartNextDraft" class="btn btn-primary" type="button">▶ Start Next Draft</button>
+      </div>
+    </section>
+
+    <!-- ==================== BROADCAST FEATURE TOGGLES (23 MODULAR SWITCHES) ==================== -->
+    <section class="toggles-card">
+      <div class="card-head" style="padding-bottom:8px;">
+        <div>
+          <div class="card-title">BROADCAST FEATURE TOGGLES · MODULAR PRODUCTION</div>
+          <div id="togglesSummary" class="eyebrow" style="margin-top:2px;">20 / 23 ENABLED · SAVED LIVE TO MATCH CONFIG</div>
+        </div>
+        <div class="preset-row">
+          <button id="btnPresetFull" class="btn btn-primary" type="button">✦ Worlds Default</button>
+          <button id="btnPresetWithComms" class="btn btn-gold" type="button">🎙 + Enable Comms</button>
+          <button id="btnPresetMinimal" class="btn" type="button">◻ Clean Minimal HUD</button>
+        </div>
+      </div>
+
+      <div id="featureToggleGrid" class="toggle-groups-grid"></div>
+    </section>
+
+    <!-- ==================== INSTANT REPLAY CONTROL BANNER ==================== -->
+    <section id="replayBanner" class="replay-banner">
+      <div class="replay-info">
+        <div id="replayTitle" class="replay-state-title">INSTANT REPLAY · STANDBY</div>
+        <div id="replaySub" class="replay-state-sub">Auto-triggers after high-impact fights during safe lulls. Hotkeys: F7 = Auto-Camera · F8 = Funny Comms · F9 = Veto Replay · F10 = Force Replay.</div>
+      </div>
+      <div class="replay-actions">
+        <button id="btnVetoReplay" class="btn btn-veto" type="button">✕ VETO / ABORT REPLAY (F9)</button>
+        <button id="btnForceReplay" class="btn btn-force" type="button">▶ FORCE REPLAY NOW (F10)</button>
+      </div>
+    </section>
+
+    <!-- ==================== MAIN 2-COLUMN DASHBOARD ==================== -->
+    <div class="deck-grid">
+      <!-- LEFT COLUMN: Director + Auto-Camera Observer + Post-Game Timers + Overrides + Sim Transport -->
+      <div style="display:flex;flex-direction:column;gap:16px;">
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">AUTOMATIC BROADCAST DIRECTOR · LIVE TELEMETRY</div>
+            <span id="fightStateBadge" class="eyebrow" style="color:var(--gold-bright);">IDLE</span>
+          </div>
+
+          <div class="meter-grid">
+            <div class="meter-box">
+              <div class="meter-label">Combat Intensity I(t)</div>
+              <div id="mIntensity" class="meter-val tabular">0.00</div>
+              <div class="meter-track"><div id="mIntensityBar" class="meter-fill hot" style="width:0%;"></div></div>
+            </div>
+            <div class="meter-box">
+              <div class="meter-label">Lull Probability P(lull)</div>
+              <div id="mLull" class="meter-val tabular">1.00</div>
+              <div class="meter-track"><div id="mLullBar" class="meter-fill lull" style="width:100%;"></div></div>
+            </div>
+            <div class="meter-box">
+              <div class="meter-label">Win Prob (Blue)</div>
+              <div id="mWp" class="meter-val tabular">50%</div>
+              <div class="meter-track"><div id="mWpBar" class="meter-fill" style="width:50%;"></div></div>
+            </div>
+          </div>
+
+          <div class="slot-table">
+            <div class="slot-chip">
+              <div class="k">Active Scene / Phase</div>
+              <div id="slotScene" class="v">live</div>
+            </div>
+            <div class="slot-chip">
+              <div class="k">Bottom Dock Slot</div>
+              <div id="slotBottom" class="v">scoreboard</div>
+            </div>
+            <div class="slot-chip">
+              <div class="k">Top-Right Contextual Card</div>
+              <div id="slotTopRight" class="v">—</div>
+            </div>
+            <div class="slot-chip">
+              <div class="k">Micro-Toast / Power Play</div>
+              <div id="slotToast" class="v">—</div>
+            </div>
+          </div>
+
+          <div style="font-size:12px;color:var(--text-secondary);">
+            <strong style="color:var(--gold-bright);">Director Reason:</strong> <span id="directorReason">Waiting for frames...</span>
+          </div>
+          <div id="cooldownsLine" style="font-size:11px;color:var(--text-muted);font-family:var(--font-mono);">Cooldowns: —</div>
+        </section>
+
+        <!-- Auto-Camera Observer (F7) Card -->
+        <section class="card autocam-card">
+          <div class="card-head">
+            <div class="card-title">AUTO-CAMERA OBSERVER (F7)</div>
+            <div class="autocam-badges">
+              <span id="camStatusPill" class="st-pill ok"><span class="st-dot"></span><span id="camStatusTxt">ACTIVE</span></span>
+              <span id="camApiPill" class="st-pill warn"><span class="st-dot"></span><span id="camApiTxt">REPLAY API STANDBY</span></span>
+            </div>
+          </div>
+
+          <div class="autocam-focus-bar">
+            <div id="camFocusPort" class="autocam-port"></div>
+            <div class="autocam-focus-meta">
+              <div class="eyebrow" style="color:var(--gold-bright);">CURRENTLY FOCUSED · <span id="camDwellTxt" class="tabular">0.0s</span></div>
+              <div id="camFocusTarget" class="autocam-target">Standby · Waiting for game frames</div>
+              <div id="camFocusReason" class="autocam-reason">Auto-Camera armed (Vanguard-safe /replay/render)</div>
+            </div>
+          </div>
+
+          <div class="autocam-controls">
+            <button id="btnCamToggle" class="btn btn-primary" type="button">🎥 Auto-Camera: ON (F7)</button>
+            <div class="autocam-mode-group">
+              <button class="btn" data-cam-mode="champion_lock" type="button">Champion Lock</button>
+              <button class="btn" data-cam-mode="free_centroid" type="button">Fight Centroid</button>
+            </div>
+            <button id="btnCamYield" class="btn btn-gold" type="button">✋ Yield 10s</button>
+          </div>
+
+          <div>
+            <div class="eyebrow" style="margin-bottom:6px;">QUICK-FOCUS PLAYER (1-CLICK RIOT CAMERA LOCK)</div>
+            <div id="camPlayerChips" class="autocam-chips-grid"></div>
+          </div>
+        </section>
+
+        <!-- Show Timers, Spectator Delay & Breakdown Slides -->
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">SHOW TIMERS, SPECTATOR DELAY &amp; BREAKDOWN SLIDES</div>
+            <span id="pgPhaseMeta" class="eyebrow" style="color:var(--gold-bright);">MONTAGE: IDLE</span>
+          </div>
+
+          <div class="timer-hero-row">
+            <div>
+              <div class="eyebrow">ACTIVE PHASE COUNTDOWN</div>
+              <div id="pgTimerPhaseName" style="font-size:13px;font-weight:700;color:var(--text-secondary);">Standby</div>
+            </div>
+            <div id="pgTimerClock" class="timer-hero-clock tabular">00:00</div>
+            <div class="btn-row">
+              <button id="btnTimerMinus30" class="btn" type="button">-30s</button>
+              <button id="btnTimerPlus30" class="btn" type="button">+30s</button>
+              <button id="btnTimerPause" class="btn" type="button">⏯ Pause</button>
+              <button id="btnTimerSkip" class="btn btn-gold" type="button">⏭ Skip Phase</button>
+            </div>
+          </div>
+
+          <div class="form-grid" style="grid-template-columns:1fr 1fr 1fr 1fr auto;align-items:end;">
+            <div class="field">
+              <label for="cfgDelayS">Spectator Delay (sec)</label>
+              <input id="cfgDelayS" type="number" min="0" max="600" value="180">
+            </div>
+            <div class="field">
+              <label for="cfgDebriefS">Debrief (sec)</label>
+              <input id="cfgDebriefS" type="number" min="10" max="1800" value="120">
+            </div>
+            <div class="field">
+              <label for="cfgBreakdownS">Breakdown (sec)</label>
+              <input id="cfgBreakdownS" type="number" min="10" max="1800" value="120">
+            </div>
+            <div class="field">
+              <label for="cfgSlideS">Slide Cycle (sec)</label>
+              <input id="cfgSlideS" type="number" min="5" max="180" value="20">
+            </div>
+            <button id="btnSaveTimings" class="btn btn-primary" type="button">Save Timers</button>
+          </div>
+
+          <div class="btn-row">
+            <span class="eyebrow" style="margin-right:4px;">Manual Slide:</span>
+            <button class="btn" data-bd-slide="combat_share" type="button">1. Combat Share</button>
+            <button class="btn" data-bd-slide="gold_wp_story" type="button">2. Gold+WP</button>
+            <button class="btn" data-bd-slide="player_wpa" type="button">3. Roster WPA</button>
+            <button class="btn" data-bd-slide="series_fearless" type="button">4. Series &amp; Fearless</button>
+          </div>
+        </section>
+
+        <!-- Manual Override Deck -->
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">ONE-CLICK MANUAL OVERRIDES</div>
+            <button id="btnAutoMode" class="btn btn-primary" type="button">✦ RETURN TO AUTO DIRECTOR</button>
+          </div>
+
+          <div class="override-grid">
+            <button class="btn" data-force-slot="bottom_dock" data-kind="scoreboard" type="button">10-Player Scoreboard</button>
+            <button class="btn" data-force-slot="bottom_dock" data-kind="teamfight" type="button">Teamfight Strip</button>
+            <button class="btn" data-force-slot="bottom_dock" data-kind="post_fight" type="button">Post-Fight Breakdown</button>
+            <button class="btn" data-force-slot="bottom_dock" data-kind="gold_graph" type="button">Gold Diff Graph</button>
+            <button class="btn" data-force-slot="top_right_card" data-kind="win_prob" type="button">Win Prob Card</button>
+            <button class="btn" data-force-slot="top_right_card" data-kind="objective_setup" type="button">Objective Setup Card</button>
+            <button class="btn" data-force-slot="top_right_card" data-kind="player_matchup" type="button">Whisky Matchup Card</button>
+            <button id="btnTriggerStinger" class="btn" type="button">⚡ Trigger Stinger Wipe</button>
+            <button id="btnToggleDraftSkin" class="btn" type="button">⇄ Draft Skin: Frame/Bottom</button>
+          </div>
+        </section>
+
+        <!-- Simulation Transport & Chapter Bookmarks -->
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">SIMULATION TRANSPORT &amp; CHAPTERS</div>
+            <span id="simStatusTxt" class="eyebrow tabular">STOPPED · 1.0×</span>
+          </div>
+
+          <div class="transport-row">
+            <button id="btnSimToggle" class="btn btn-primary" type="button">⏯ Play / Pause</button>
+            <button id="btnSimRestart" class="btn" type="button">⏮ Restart</button>
+            <button class="btn" data-sim-speed="1" type="button">1×</button>
+            <button class="btn" data-sim-speed="4" type="button">4×</button>
+            <button class="btn" data-sim-speed="10" type="button">10×</button>
+          </div>
+
+          <div id="chapterGrid" class="chapter-grid"></div>
+        </section>
+      </div>
+
+      <!-- RIGHT COLUMN: Discord Comms + Draft Source + Caster Cameras (VDO.Ninja) + Quick Draft + Match Config -->
+      <div style="display:flex;flex-direction:column;gap:16px;">
+        <!-- Discord Team Voice Comms Recorder + Next-Game Draft Source -->
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">DISCORD VOICE COMMS &amp; NEXT-GAME DRAFT SOURCE</div>
+            <span id="commsRecBadge" class="st-pill"><span class="st-dot"></span><span id="commsRecTxt">STANDBY</span></span>
+          </div>
+
+          <div class="comms-meter-row">
+            <span class="eyebrow" style="min-width:74px;">COMMS dB</span>
+            <div class="db-bar-wrap"><div id="commsDbFill" class="db-bar-fill" style="width:10%;"></div></div>
+            <span id="commsDbVal" class="eyebrow tabular" style="min-width:52px;text-align:right;color:#fff;">-60 dB</span>
+            <span id="commsPeaksVal" class="eyebrow tabular" style="color:var(--gold-bright);">0 FUNNY</span>
+          </div>
+
+          <div class="btn-row">
+            <button id="btnMarkFunny" class="btn btn-funny" type="button">★ MARK FUNNY MOMENT (F8)</button>
+            <button id="btnCommsStart" class="btn" type="button">● Start Rec</button>
+            <button id="btnCommsStop" class="btn" type="button">■ Stop Rec</button>
+          </div>
+
+          <div class="form-grid" style="grid-template-columns:160px 1fr auto;align-items:end;margin-top:4px;">
+            <div class="field">
+              <label for="dsMode">Next Draft Source</label>
+              <select id="dsMode">
+                <option value="auto">Auto (Both)</option>
+                <option value="drafter_lol">drafter.lol Link</option>
+                <option value="in_game_lcu">In-Game LCU</option>
+                <option value="manual">Manual Companion</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="dsUrl">drafter.lol Room URL</label>
+              <input id="dsUrl" type="text" placeholder="https://drafter.lol/draft/...">
+            </div>
+            <button id="btnSaveDraftSource" class="btn btn-primary" type="button">Apply</button>
+          </div>
+        </section>
+
+        <!-- Caster & Co-Caster Cameras (VDO.Ninja Helper) + Pre-Game Team Spotlight -->
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">PRE-GAME DESK · TEAM SPOTLIGHT &amp; CAMERAS</div>
+            <div class="btn-row">
+              <button class="btn" data-cam-count="0" type="button">0 Cam</button>
+              <button class="btn" data-cam-count="1" type="button">1 Cam</button>
+              <button class="btn" data-cam-count="2" type="button">2 Cams</button>
+            </div>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:rgba(7,10,18,0.65);border:1px solid var(--border-subtle);border-radius:3px;">
+            <span class="eyebrow" style="color:var(--gold-bright);">TEAM ROSTER SPOTLIGHT</span>
+            <div class="btn-row">
+              <button id="btnSpotDesk" class="btn" data-pg-spotlight="desk" type="button">Desk Cameras</button>
+              <button id="btnSpotBlue" class="btn" data-pg-spotlight="blue" type="button">Blue Roster</button>
+              <button id="btnSpotRed" class="btn" data-pg-spotlight="red" type="button">Red Roster</button>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="cam1NameIn">Caster 1 Name</label>
+              <input id="cam1NameIn" type="text" placeholder="Caster 1">
+            </div>
+            <div class="field">
+              <label for="cam1HandleIn">Caster 1 Handle / Role</label>
+              <input id="cam1HandleIn" type="text" placeholder="@whiskycast">
+            </div>
+            <div class="field">
+              <label for="cam2NameIn">Co-Caster Name</label>
+              <input id="cam2NameIn" type="text" placeholder="Co-Caster">
+            </div>
+            <div class="field">
+              <label for="cam2HandleIn">Co-Caster Handle / Role</label>
+              <input id="cam2HandleIn" type="text" placeholder="@cocaster">
+            </div>
+            <div class="field">
+              <label for="vdoRoomIn">VDO.Ninja Room ID</label>
+              <input id="vdoRoomIn" type="text" placeholder="whisky-dk-cast">
+            </div>
+            <div class="field" style="justify-content:flex-end;">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+                <input id="chkDraftCams" type="checkbox" checked style="width:auto;">
+                Show Cams in Draft Overlay
+              </label>
+              <button id="btnSaveCams" class="btn btn-primary" type="button" style="margin-top:6px;">Save Cameras &amp; Refresh Links</button>
+            </div>
+          </div>
+
+          <div id="vdoUrlList" class="vdo-url-list"></div>
+        </section>
+
+        <!-- Quick-Draft Entry -->
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">QUICK-DRAFT ENTRY (MANUAL / FALLBACK)</div>
+            <button id="btnDraftReset" class="btn" type="button">Reset Draft</button>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="qdSide">Side</label>
+              <select id="qdSide">
+                <option value="blue">Blue Side</option>
+                <option value="red">Red Side</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="qdOp">Action</label>
+              <select id="qdOp">
+                <option value="pick">Lock Pick</option>
+                <option value="hover">Hover Pick</option>
+                <option value="ban">Lock Ban</option>
+                <option value="fearless_add">Add to Fearless Burned</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="qdChamp">Champion Name</label>
+              <input id="qdChamp" type="text" placeholder="e.g. Orianna, Jax, Lee Sin, Kai'Sa">
+            </div>
+            <div class="field">
+              <label for="qdSlot">Pick Slot (Optional)</label>
+              <select id="qdSlot">
+                <option value="">Auto Next Open</option>
+                <option value="0">Slot 1 (TOP)</option>
+                <option value="1">Slot 2 (JG)</option>
+                <option value="2">Slot 3 (MID)</option>
+                <option value="3">Slot 4 (BOT)</option>
+                <option value="4">Slot 5 (SUP)</option>
+              </select>
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button id="btnQdSubmit" class="btn btn-primary" type="button">Apply Draft Action</button>
+            <button class="btn" data-draft-phase="BAN_PHASE_1" type="button">Ban 1</button>
+            <button class="btn" data-draft-phase="PICK_PHASE_1" type="button">Pick 1</button>
+            <button class="btn" data-draft-phase="BAN_PHASE_2" type="button">Ban 2</button>
+            <button class="btn" data-draft-phase="PICK_PHASE_2" type="button">Pick 2</button>
+            <button class="btn" data-draft-phase="COMPLETE" type="button">Complete</button>
+          </div>
+        </section>
+
+        <!-- Match Config Editor + Shark Gaming-Ligaen Div 2 Quick Team Selector -->
+        <section class="card">
+          <div class="card-head">
+            <div class="card-title">MATCH CONFIG · SHARK GAMING-LIGAEN DIV 2</div>
+            <button id="btnSaveConfig" class="btn btn-primary" type="button">Apply &amp; Save Config</button>
+          </div>
+
+          <!-- 1-Click Shark Gaming-Ligaen Div 2 Quick Team Preset Selector -->
+          <div class="team-preset-box">
+            <div class="eyebrow" style="color:var(--gold-bright);margin-bottom:8px;">1-CLICK SHARK GAMING-LIGAEN DIV 2 TEAM PRESETS</div>
+            <div class="team-preset-row">
+              <div class="field team-preset-field">
+                <label for="presetBlueSelect" style="color:var(--blue-bright);">Blue Side Team</label>
+                <div class="preset-select-wrap">
+                  <div id="presetBlueLogo" class="preset-mini-logo blue"></div>
+                  <select id="presetBlueSelect"></select>
+                </div>
+              </div>
+
+              <button id="btnSwapSides" class="btn btn-gold preset-swap-btn" type="button" title="Swap Blue and Red Teams">⇄ Swap Sides</button>
+
+              <div class="field team-preset-field">
+                <label for="presetRedSelect" style="color:var(--red-bright);">Red Side Team</label>
+                <div class="preset-select-wrap">
+                  <div id="presetRedLogo" class="preset-mini-logo red"></div>
+                  <select id="presetRedSelect"></select>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="field">
+              <label for="cfgLeague">League Name</label>
+              <input id="cfgLeague" type="text">
+            </div>
+            <div class="field">
+              <label for="cfgFormat">Series Format / Game #</label>
+              <div style="display:flex;gap:6px;">
+                <select id="cfgFormat" style="flex:1;">
+                  <option value="BO1">BO1</option>
+                  <option value="BO3">BO3</option>
+                  <option value="BO5">BO5</option>
+                </select>
+                <input id="cfgGameNum" type="number" min="1" max="5" style="width:72px;">
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="cfgBlueName">Blue Team Name &amp; Tag</label>
+              <div style="display:flex;gap:6px;">
+                <input id="cfgBlueName" type="text" style="flex:1;">
+                <input id="cfgBlueTag" type="text" maxlength="5" style="width:76px;">
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfgRedName">Red Team Name &amp; Tag</label>
+              <div style="display:flex;gap:6px;">
+                <input id="cfgRedName" type="text" style="flex:1;">
+                <input id="cfgRedTag" type="text" maxlength="5" style="width:76px;">
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="cfgBlueScore">Blue / Red Series Score</label>
+              <div style="display:flex;gap:6px;">
+                <input id="cfgBlueScore" type="number" min="0" max="3" style="flex:1;">
+                <input id="cfgRedScore" type="number" min="0" max="3" style="flex:1;">
+              </div>
+            </div>
+            <div class="field">
+              <label for="cfgFirstPick">First Pick Side</label>
+              <select id="cfgFirstPick">
+                <option value="blue">Blue 1st Pick</option>
+                <option value="red">Red 1st Pick</option>
+              </select>
+            </div>
+            <div class="field" style="grid-column:span 2;">
+              <label for="cfgFeaturedBlue">Players to Watch (Blue Side / Red Side)</label>
+              <div style="display:flex;gap:8px;">
+                <input id="cfgFeaturedBlue" type="text" style="flex:1;" placeholder="Blue Player to Watch (e.g. Magneficents)">
+                <input id="cfgFeaturedRed" type="text" style="flex:1;" placeholder="Red Player to Watch (e.g. SigginnV2)">
+              </div>
+            </div>
+
+            <div class="field" style="grid-column:span 2;">
+              <label for="cfgBlueRoster">Blue Roster (TOP, JG, MID, BOT, SUP — comma-separated)</label>
+              <input id="cfgBlueRoster" type="text">
+            </div>
+            <div class="field" style="grid-column:span 2;">
+              <label for="cfgRedRoster">Red Roster (TOP, JG, MID, BOT, SUP — comma-separated)</label>
+              <input id="cfgRedRoster" type="text">
+            </div>
+            <div class="field" style="grid-column:span 2;margin-top:4px;">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;text-transform:none;letter-spacing:0.02em;font-size:12px;color:var(--text-cream);">
+                <input id="cfgEnableScreenCv" type="checkbox" style="width:auto;">
+                Enable Screen CV (3–8% CPU; uncheck for &lt;1% API-only mode)
+              </label>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+
+  <div id="deckToast" class="deck-toast">Command sent</div>
+
+  <script type="module" src="/ui/companion.js"></script>
+</body>
+</html>

@@ -1,0 +1,2874 @@
+{
+  "league": {
+    "name": "SHARK GAMING-LIGAEN",
+    "division": "2. Division · Vinterturneringen S10",
+    "short_label": "SHARK LIGAEN · DIV 2",
+    "logo_url": "/assets/teams/shark_crest.png",
+    "wordmark_url": "/assets/teams/shark_ligaen_white.png",
+    "source_sheet_id": "1io0MvgzVUwaZo2a7xDMjmKoMtrUnJLWxgmkn1qbIOrI",
+    "x": "https://x.com/SharkGamingLiga"
+  },
+  "teams": [
+    {
+      "tag": "WHSK",
+      "name": "Whisky",
+      "logo_url": "/assets/teams/whsk.png",
+      "color": "#38BDF8",
+      "owner": "icelandichero",
+      "coach": null,
+      "roster": [
+        "Baunadós",
+        "Icelandic Hero",
+        "SigginnV2",
+        "Meoki",
+        "CatManiac"
+      ],
+      "players": [
+        {
+          "role": "TOP",
+          "gamertag": "Baunadós",
+          "nationality": "Island",
+          "riot_ids": [
+            "Baunadós#123",
+            "Risavaxin Belja#4549"
+          ],
+          "soloq_rank": "Master 544 LP",
+          "champion_pool": [
+            {
+              "champion": "Rumble",
+              "champion_key": "Rumble",
+              "games": 149,
+              "win_rate_pct": 60.9,
+              "avg_kda": "2.4",
+              "mastery_k": 280
+            },
+            {
+              "champion": "Ambessa",
+              "champion_key": "Ambessa",
+              "games": 83,
+              "win_rate_pct": 53.6,
+              "avg_kda": "2.6",
+              "mastery_k": 154
+            },
+            {
+              "champion": "Sion",
+              "champion_key": "Sion",
+              "games": 17,
+              "win_rate_pct": 57.6,
+              "avg_kda": "2.7",
+              "mastery_k": 29
+            },
+            {
+              "champion": "Gnar",
+              "champion_key": "Gnar",
+              "games": 115,
+              "win_rate_pct": 57.1,
+              "avg_kda": "2.5",
+              "mastery_k": 210
+            },
+            {
+              "champion": "Cho'Gath",
+              "champion_key": "Chogath",
+              "games": 47,
+              "win_rate_pct": 63.4,
+              "avg_kda": "3.3",
+              "mastery_k": 88
+            }
+          ]
+        },
+        {
+          "role": "JUNGLE",
+          "gamertag": "Icelandic Hero",
+          "nationality": "Island",
+          "riot_ids": [
+            "Icelandic Hero#ice",
+            "Icelandic Hero#ISL",
+            "Icelandic Hero#ihero"
+          ],
+          "soloq_rank": "Master 1612 LP",
+          "champion_pool": [
+            {
+              "champion": "Jarvan IV",
+              "champion_key": "JarvanIV",
+              "games": 24,
+              "win_rate_pct": 58.2,
+              "avg_kda": "4.5",
+              "mastery_k": 357
+            },
+            {
+              "champion": "Lee Sin",
+              "champion_key": "LeeSin",
+              "games": 99,
+              "win_rate_pct": 60.2,
+              "avg_kda": "3.2",
+              "mastery_k": 1309
+            },
+            {
+              "champion": "Vi",
+              "champion_key": "Vi",
+              "games": 25,
+              "win_rate_pct": 67.8,
+              "avg_kda": "4.1",
+              "mastery_k": 216
+            },
+            {
+              "champion": "Qiyana",
+              "champion_key": "Qiyana",
+              "games": 31,
+              "win_rate_pct": 39.4,
+              "avg_kda": "2.6",
+              "mastery_k": 276
+            },
+            {
+              "champion": "Xin Zhao",
+              "champion_key": "XinZhao",
+              "games": 4,
+              "win_rate_pct": 75.0,
+              "avg_kda": "4.5",
+              "mastery_k": 99
+            }
+          ]
+        },
+        {
+          "role": "MIDDLE",
+          "gamertag": "SigginnV2",
+          "nationality": "Island",
+          "riot_ids": [
+            "SigginnV2#WHSK",
+            "Sigginn#80085"
+          ],
+          "soloq_rank": "Master 637 LP",
+          "champion_pool": [
+            {
+              "champion": "Ahri",
+              "champion_key": "Ahri",
+              "games": 134,
+              "win_rate_pct": 55.1,
+              "avg_kda": "3.1",
+              "mastery_k": 448
+            },
+            {
+              "champion": "Syndra",
+              "champion_key": "Syndra",
+              "games": 65,
+              "win_rate_pct": 54.8,
+              "avg_kda": "2.4",
+              "mastery_k": 152
+            },
+            {
+              "champion": "Aurora",
+              "champion_key": "Aurora",
+              "games": 57,
+              "win_rate_pct": 44.5,
+              "avg_kda": "2.4",
+              "mastery_k": 150
+            },
+            {
+              "champion": "Taliyah",
+              "champion_key": "Taliyah",
+              "games": 94,
+              "win_rate_pct": 52.0,
+              "avg_kda": "2.5",
+              "mastery_k": 280
+            },
+            {
+              "champion": "Orianna",
+              "champion_key": "Orianna",
+              "games": 39,
+              "win_rate_pct": 59.4,
+              "avg_kda": "3.0",
+              "mastery_k": 162
+            }
+          ]
+        },
+        {
+          "role": "BOTTOM",
+          "gamertag": "Meoki",
+          "nationality": "Island",
+          "riot_ids": [
+            "Meoki#EUW"
+          ],
+          "soloq_rank": "Master 545 LP",
+          "champion_pool": [
+            {
+              "champion": "Zeri",
+              "champion_key": "Zeri",
+              "games": 105,
+              "win_rate_pct": 56.7,
+              "avg_kda": "2.2",
+              "mastery_k": 450
+            },
+            {
+              "champion": "Yunara",
+              "champion_key": "Yunara",
+              "games": 100,
+              "win_rate_pct": 54.6,
+              "avg_kda": "2.3",
+              "mastery_k": 216
+            },
+            {
+              "champion": "Miss Fortune",
+              "champion_key": "MissFortune",
+              "games": 46,
+              "win_rate_pct": 48.9,
+              "avg_kda": "2.5",
+              "mastery_k": 117
+            },
+            {
+              "champion": "Kai'Sa",
+              "champion_key": "Kaisa",
+              "games": 66,
+              "win_rate_pct": 50.6,
+              "avg_kda": "2.3",
+              "mastery_k": 671
+            },
+            {
+              "champion": "Xayah",
+              "champion_key": "Xayah",
+              "games": 48,
+              "win_rate_pct": 60.3,
+              "avg_kda": "2.7",
+              "mastery_k": 185
+            }
+          ]
+        },
+        {
+          "role": "UTILITY",
+          "gamertag": "CatManiac",
+          "nationality": "Island",
+          "riot_ids": [
+            "CatManiac#WHSK",
+            "Glasarel#EUW"
+          ],
+          "soloq_rank": "Master 40 LP",
+          "champion_pool": [
+            {
+              "champion": "Lulu",
+              "champion_key": "Lulu",
+              "games": 17,
+              "win_rate_pct": 63.2,
+              "avg_kda": "3.5",
+              "mastery_k": 28
+            },
+            {
+              "champion": "Seraphine",
+              "champion_key": "Seraphine",
+              "games": 6,
+              "win_rate_pct": 50.0,
+              "avg_kda": "3.9",
+              "mastery_k": 21
+            },
+            {
+              "champion": "Karma",
+              "champion_key": "Karma",
+              "games": 5,
+              "win_rate_pct": 19.8,
+              "avg_kda": "2.1",
+              "mastery_k": 0
+            },
+            {
+              "champion": "Rell",
+              "champion_key": "Rell",
+              "games": 24,
+              "win_rate_pct": 59.4,
+              "avg_kda": "3.5",
+              "mastery_k": 31
+            },
+            {
+              "champion": "Alistar",
+              "champion_key": "Alistar",
+              "games": 16,
+              "win_rate_pct": 43.8,
+              "avg_kda": "3.5",
+              "mastery_k": 26
+            }
+          ]
+        }
+      ],
+      "subs": [],
+      "socials": {
+        "discord": "https://discord.gg/CmYFxEhtmD"
+      }
+    },
+    {
+      "tag": "AaB",
+      "name": "AaB CDEFG",
+      "logo_url": "/assets/teams/aab_square.png",
+      "color": "#D91A2A",
+      "owner": "Lalle#Lalle",
+      "coach": "Lalle#Lalle",
+      "roster": [
+        "Marc1305",
+        "De Lasson",
+        "Magneficents",
+        "Underhylermanden",
+        "Enimicus"
+      ],
+      "players": [
+        {
+          "role": "TOP",
+          "gamertag": "Marc1305",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Marc1305#EUW"
+          ],
+          "soloq_rank": "Diamond",
+          "champion_pool": [
+            {
+              "champion": "Gwen",
+              "champion_key": "Gwen",
+              "games": 85,
+              "win_rate_pct": 57.0,
+              "avg_kda": "3.1",
+              "mastery_k": 232
+            },
+            {
+              "champion": "Kayle",
+              "champion_key": "Kayle",
+              "games": 80,
+              "win_rate_pct": 55.0,
+              "avg_kda": "3.0",
+              "mastery_k": 208
+            },
+            {
+              "champion": "Jayce",
+              "champion_key": "Jayce",
+              "games": 51,
+              "win_rate_pct": 46.0,
+              "avg_kda": "2.6",
+              "mastery_k": 102
+            },
+            {
+              "champion": "Dr. Mundo",
+              "champion_key": "DrMundo",
+              "games": 44,
+              "win_rate_pct": 53.0,
+              "avg_kda": "2.9",
+              "mastery_k": 122
+            },
+            {
+              "champion": "Garen",
+              "champion_key": "Garen",
+              "games": 18,
+              "win_rate_pct": 63.0,
+              "avg_kda": "3.4",
+              "mastery_k": 51
+            }
+          ]
+        },
+        {
+          "role": "JUNGLE",
+          "gamertag": "De Lasson",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "De Lasson#Crepe"
+          ],
+          "soloq_rank": "Master 198 LP",
+          "champion_pool": [
+            {
+              "champion": "Volibear",
+              "champion_key": "Volibear",
+              "games": 278,
+              "win_rate_pct": 56.0,
+              "avg_kda": "3.7",
+              "mastery_k": 514
+            },
+            {
+              "champion": "Nocturne",
+              "champion_key": "Nocturne",
+              "games": 52,
+              "win_rate_pct": 57.0,
+              "avg_kda": "3.7",
+              "mastery_k": 142
+            },
+            {
+              "champion": "Gwen",
+              "champion_key": "Gwen",
+              "games": 98,
+              "win_rate_pct": 59.0,
+              "avg_kda": "3.8",
+              "mastery_k": 180
+            },
+            {
+              "champion": "Xin Zhao",
+              "champion_key": "XinZhao",
+              "games": 138,
+              "win_rate_pct": 50.0,
+              "avg_kda": "3.4",
+              "mastery_k": 350
+            },
+            {
+              "champion": "Elise",
+              "champion_key": "Elise",
+              "games": 56,
+              "win_rate_pct": 57.0,
+              "avg_kda": "3.7",
+              "mastery_k": 90
+            }
+          ]
+        },
+        {
+          "role": "MIDDLE",
+          "gamertag": "Magneficents",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Magneficents#Børn",
+            "CoachMagne#Børn"
+          ],
+          "soloq_rank": "Master 601 LP",
+          "champion_pool": [
+            {
+              "champion": "Akali",
+              "champion_key": "Akali",
+              "games": 14,
+              "win_rate_pct": 71.0,
+              "avg_kda": "4.5",
+              "mastery_k": 128
+            },
+            {
+              "champion": "Yasuo",
+              "champion_key": "Yasuo",
+              "games": 23,
+              "win_rate_pct": 67.0,
+              "avg_kda": "4.4",
+              "mastery_k": 377
+            },
+            {
+              "champion": "Locke",
+              "champion_key": "Locke",
+              "games": 4,
+              "win_rate_pct": 75.0,
+              "avg_kda": "4.7",
+              "mastery_k": 0
+            },
+            {
+              "champion": "Yone",
+              "champion_key": "Yone",
+              "games": 20,
+              "win_rate_pct": 51.0,
+              "avg_kda": "3.6",
+              "mastery_k": 137
+            },
+            {
+              "champion": "Jayce",
+              "champion_key": "Jayce",
+              "games": 10,
+              "win_rate_pct": 79.0,
+              "avg_kda": "4.9",
+              "mastery_k": 144
+            }
+          ]
+        },
+        {
+          "role": "BOTTOM",
+          "gamertag": "Underhylermanden",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Underhylermanden#EUW",
+            "beast#1000"
+          ],
+          "soloq_rank": "Master 1033 LP",
+          "champion_pool": [
+            {
+              "champion": "Jinx",
+              "champion_key": "Jinx",
+              "games": 78,
+              "win_rate_pct": 58.0,
+              "avg_kda": "4.5",
+              "mastery_k": 274
+            },
+            {
+              "champion": "Smolder",
+              "champion_key": "Smolder",
+              "games": 60,
+              "win_rate_pct": 58.0,
+              "avg_kda": "4.5",
+              "mastery_k": 183
+            },
+            {
+              "champion": "Tristana",
+              "champion_key": "Tristana",
+              "games": 50,
+              "win_rate_pct": 60.0,
+              "avg_kda": "4.5",
+              "mastery_k": 378
+            },
+            {
+              "champion": "Ashe",
+              "champion_key": "Ashe",
+              "games": 42,
+              "win_rate_pct": 62.0,
+              "avg_kda": "4.6",
+              "mastery_k": 187
+            },
+            {
+              "champion": "Miss Fortune",
+              "champion_key": "MissFortune",
+              "games": 58,
+              "win_rate_pct": 57.0,
+              "avg_kda": "4.4",
+              "mastery_k": 139
+            }
+          ]
+        },
+        {
+          "role": "UTILITY",
+          "gamertag": "Enimicus",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Enimicus#Mogus"
+          ],
+          "soloq_rank": "Master 501 LP",
+          "champion_pool": [
+            {
+              "champion": "Thresh",
+              "champion_key": "Thresh",
+              "games": 233,
+              "win_rate_pct": 54.0,
+              "avg_kda": "3.7",
+              "mastery_k": 1176
+            },
+            {
+              "champion": "Rell",
+              "champion_key": "Rell",
+              "games": 98,
+              "win_rate_pct": 63.0,
+              "avg_kda": "4.1",
+              "mastery_k": 165
+            },
+            {
+              "champion": "Karma",
+              "champion_key": "Karma",
+              "games": 44,
+              "win_rate_pct": 59.0,
+              "avg_kda": "3.9",
+              "mastery_k": 122
+            },
+            {
+              "champion": "Nautilus",
+              "champion_key": "Nautilus",
+              "games": 52,
+              "win_rate_pct": 56.0,
+              "avg_kda": "3.8",
+              "mastery_k": 114
+            },
+            {
+              "champion": "Blitzcrank",
+              "champion_key": "Blitzcrank",
+              "games": 25,
+              "win_rate_pct": 56.0,
+              "avg_kda": "3.8",
+              "mastery_k": 171
+            }
+          ]
+        }
+      ],
+      "subs": [
+        "louguyd",
+        "ViTiZ",
+        "Baby Yodo",
+        "D4nkztr",
+        "Dims"
+      ],
+      "socials": {
+        "website": "https://aabesport.dk/",
+        "x": "https://x.com/AaBesport",
+        "twitch": "https://www.twitch.tv/aabesport"
+      }
+    },
+    {
+      "tag": "DMG",
+      "name": "DMG DK",
+      "logo_url": "/assets/teams/dmg.png",
+      "color": "#F59E0B",
+      "owner": "Panda",
+      "coach": "Dogma",
+      "roster": [
+        "basuban",
+        "Gulerod",
+        "Raze",
+        "Avisonix",
+        "Colaxe"
+      ],
+      "players": [
+        {
+          "role": "TOP",
+          "gamertag": "basuban",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "basuban#EUW"
+          ],
+          "soloq_rank": "Master 968 LP",
+          "champion_pool": [
+            {
+              "champion": "Jax",
+              "champion_key": "Jax",
+              "games": 489,
+              "win_rate_pct": 52.9,
+              "avg_kda": "2.9",
+              "mastery_k": 1300
+            },
+            {
+              "champion": "Gwen",
+              "champion_key": "Gwen",
+              "games": 139,
+              "win_rate_pct": 55.3,
+              "avg_kda": "3.0",
+              "mastery_k": 318
+            },
+            {
+              "champion": "Shyvana",
+              "champion_key": "Shyvana",
+              "games": 6,
+              "win_rate_pct": 50.0,
+              "avg_kda": "2.8",
+              "mastery_k": 129
+            },
+            {
+              "champion": "Zaahen",
+              "champion_key": "Zaahen",
+              "games": 108,
+              "win_rate_pct": 58.0,
+              "avg_kda": "3.2",
+              "mastery_k": 171
+            },
+            {
+              "champion": "Kled",
+              "champion_key": "Kled",
+              "games": 27,
+              "win_rate_pct": 55.9,
+              "avg_kda": "3.1",
+              "mastery_k": 121
+            }
+          ]
+        },
+        {
+          "role": "JUNGLE",
+          "gamertag": "Gulerod",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Gulerod#EUW",
+            "Møntsamler#Dani"
+          ],
+          "soloq_rank": "Master 63 LP",
+          "champion_pool": [
+            {
+              "champion": "Jarvan IV",
+              "champion_key": "JarvanIV",
+              "games": 22,
+              "win_rate_pct": 59.0,
+              "avg_kda": "3.8",
+              "mastery_k": 26
+            },
+            {
+              "champion": "Talon",
+              "champion_key": "Talon",
+              "games": 57,
+              "win_rate_pct": 53.0,
+              "avg_kda": "3.5",
+              "mastery_k": 67
+            },
+            {
+              "champion": "Morgana",
+              "champion_key": "Morgana",
+              "games": 18,
+              "win_rate_pct": 59.0,
+              "avg_kda": "3.8",
+              "mastery_k": 103
+            },
+            {
+              "champion": "Soraka",
+              "champion_key": "Soraka",
+              "games": 314,
+              "win_rate_pct": 58.0,
+              "avg_kda": "3.8",
+              "mastery_k": 647
+            },
+            {
+              "champion": "Nami",
+              "champion_key": "Nami",
+              "games": 394,
+              "win_rate_pct": 53.0,
+              "avg_kda": "3.5",
+              "mastery_k": 641
+            }
+          ]
+        },
+        {
+          "role": "MIDDLE",
+          "gamertag": "Raze",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "RAZE#KEBAB",
+            "gaffel i toaster#PEACE"
+          ],
+          "soloq_rank": "Master 1457 LP",
+          "champion_pool": [
+            {
+              "champion": "Twisted Fate",
+              "champion_key": "TwistedFate",
+              "games": 86,
+              "win_rate_pct": 65.4,
+              "avg_kda": "4.3",
+              "mastery_k": 377
+            },
+            {
+              "champion": "Syndra",
+              "champion_key": "Syndra",
+              "games": 73,
+              "win_rate_pct": 49.3,
+              "avg_kda": "3.6",
+              "mastery_k": 279
+            },
+            {
+              "champion": "Akali",
+              "champion_key": "Akali",
+              "games": 35,
+              "win_rate_pct": 56.3,
+              "avg_kda": "3.9",
+              "mastery_k": 390
+            },
+            {
+              "champion": "LeBlanc",
+              "champion_key": "Leblanc",
+              "games": 66,
+              "win_rate_pct": 66.0,
+              "avg_kda": "4.3",
+              "mastery_k": 359
+            },
+            {
+              "champion": "Ryze",
+              "champion_key": "Ryze",
+              "games": 70,
+              "win_rate_pct": 51.0,
+              "avg_kda": "3.6",
+              "mastery_k": 388
+            }
+          ]
+        },
+        {
+          "role": "BOTTOM",
+          "gamertag": "Avisonix",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Avisonix#The1"
+          ],
+          "soloq_rank": "Master 696 LP",
+          "champion_pool": [
+            {
+              "champion": "Miss Fortune",
+              "champion_key": "MissFortune",
+              "games": 54,
+              "win_rate_pct": 65.0,
+              "avg_kda": "4.8",
+              "mastery_k": 195
+            },
+            {
+              "champion": "Varus",
+              "champion_key": "Varus",
+              "games": 106,
+              "win_rate_pct": 52.0,
+              "avg_kda": "4.2",
+              "mastery_k": 311
+            },
+            {
+              "champion": "Sivir",
+              "champion_key": "Sivir",
+              "games": 74,
+              "win_rate_pct": 55.0,
+              "avg_kda": "4.3",
+              "mastery_k": 205
+            },
+            {
+              "champion": "Jinx",
+              "champion_key": "Jinx",
+              "games": 74,
+              "win_rate_pct": 55.0,
+              "avg_kda": "4.3",
+              "mastery_k": 391
+            },
+            {
+              "champion": "Xayah",
+              "champion_key": "Xayah",
+              "games": 40,
+              "win_rate_pct": 66.0,
+              "avg_kda": "4.8",
+              "mastery_k": 263
+            }
+          ]
+        },
+        {
+          "role": "UTILITY",
+          "gamertag": "Colaxe",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Colaxe#EUNE",
+            "Svalmerron#EUW"
+          ],
+          "soloq_rank": "Master 207 LP",
+          "champion_pool": [
+            {
+              "champion": "Thresh",
+              "champion_key": "Thresh",
+              "games": 80,
+              "win_rate_pct": 59.0,
+              "avg_kda": "3.9",
+              "mastery_k": 297
+            },
+            {
+              "champion": "Alistar",
+              "champion_key": "Alistar",
+              "games": 25,
+              "win_rate_pct": 68.0,
+              "avg_kda": "4.3",
+              "mastery_k": 67
+            },
+            {
+              "champion": "Nautilus",
+              "champion_key": "Nautilus",
+              "games": 22,
+              "win_rate_pct": 64.0,
+              "avg_kda": "4.1",
+              "mastery_k": 53
+            },
+            {
+              "champion": "Poppy",
+              "champion_key": "Poppy",
+              "games": 18,
+              "win_rate_pct": 72.0,
+              "avg_kda": "4.5",
+              "mastery_k": 40
+            },
+            {
+              "champion": "Bard",
+              "champion_key": "Bard",
+              "games": 20,
+              "win_rate_pct": 60.0,
+              "avg_kda": "4.0",
+              "mastery_k": 85
+            }
+          ]
+        }
+      ],
+      "subs": [],
+      "socials": {
+        "x": "@DMGesportsDK",
+        "twitch": "https://twitch.tv/dmgesportsgg"
+      }
+    },
+    {
+      "tag": "NSW",
+      "name": "NovaDK Second Wind",
+      "logo_url": "/assets/teams/nsw.svg",
+      "color": "#38BDF8",
+      "owner": "Vipz",
+      "coach": null,
+      "roster": [
+        "tiny",
+        "Hertz",
+        "Schmatty",
+        "Soren iPad",
+        "Vipz"
+      ],
+      "players": [
+        {
+          "role": "TOP",
+          "gamertag": "tiny",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "tiny#FMA7",
+            "thicker than you#tty"
+          ],
+          "soloq_rank": "Diamond",
+          "champion_pool": [
+            {
+              "champion": "Sion",
+              "champion_key": "Sion",
+              "games": 130,
+              "win_rate_pct": 62.0,
+              "avg_kda": "3.3",
+              "mastery_k": 526
+            },
+            {
+              "champion": "Shen",
+              "champion_key": "Shen",
+              "games": 61,
+              "win_rate_pct": 61.0,
+              "avg_kda": "3.3",
+              "mastery_k": 319
+            },
+            {
+              "champion": "K'Sante",
+              "champion_key": "KSante",
+              "games": 192,
+              "win_rate_pct": 48.0,
+              "avg_kda": "2.7",
+              "mastery_k": 482
+            },
+            {
+              "champion": "Ornn",
+              "champion_key": "Ornn",
+              "games": 30,
+              "win_rate_pct": 59.0,
+              "avg_kda": "3.2",
+              "mastery_k": 270
+            },
+            {
+              "champion": "Tahm Kench",
+              "champion_key": "TahmKench",
+              "games": 24,
+              "win_rate_pct": 72.0,
+              "avg_kda": "3.8",
+              "mastery_k": 305
+            }
+          ]
+        },
+        {
+          "role": "JUNGLE",
+          "gamertag": "Hertz",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Hertz#NDK"
+          ],
+          "soloq_rank": "Diamond",
+          "champion_pool": [
+            {
+              "champion": "Jarvan IV",
+              "champion_key": "JarvanIV",
+              "games": 46,
+              "win_rate_pct": 59.0,
+              "avg_kda": "3.8",
+              "mastery_k": 170
+            },
+            {
+              "champion": "Lee Sin",
+              "champion_key": "LeeSin",
+              "games": 57,
+              "win_rate_pct": 52.0,
+              "avg_kda": "3.5",
+              "mastery_k": 383
+            },
+            {
+              "champion": "Kha'Zix",
+              "champion_key": "Khazix",
+              "games": 24,
+              "win_rate_pct": 54.0,
+              "avg_kda": "3.6",
+              "mastery_k": 184
+            },
+            {
+              "champion": "Sylas",
+              "champion_key": "Sylas",
+              "games": 21,
+              "win_rate_pct": 48.0,
+              "avg_kda": "3.3",
+              "mastery_k": 88
+            },
+            {
+              "champion": "Vi",
+              "champion_key": "Vi",
+              "games": 3,
+              "win_rate_pct": 85.0,
+              "avg_kda": "5.0",
+              "mastery_k": 24
+            }
+          ]
+        },
+        {
+          "role": "MIDDLE",
+          "gamertag": "Schmatty",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Schmatty#NDK"
+          ],
+          "soloq_rank": "Emerald",
+          "champion_pool": [
+            {
+              "champion": "Mel",
+              "champion_key": "Mel",
+              "games": 4,
+              "win_rate_pct": 75.0,
+              "avg_kda": "4.7",
+              "mastery_k": 57
+            },
+            {
+              "champion": "Smolder",
+              "champion_key": "Smolder",
+              "games": 4,
+              "win_rate_pct": 85.0,
+              "avg_kda": "5.2",
+              "mastery_k": 30
+            },
+            {
+              "champion": "Syndra",
+              "champion_key": "Syndra",
+              "games": 1,
+              "win_rate_pct": 50.0,
+              "avg_kda": "3.6",
+              "mastery_k": 103
+            },
+            {
+              "champion": "Ahri",
+              "champion_key": "Ahri",
+              "games": 8,
+              "win_rate_pct": 54.0,
+              "avg_kda": "3.8",
+              "mastery_k": 102
+            },
+            {
+              "champion": "Sylas",
+              "champion_key": "Sylas",
+              "games": 2,
+              "win_rate_pct": 50.0,
+              "avg_kda": "3.6",
+              "mastery_k": 59
+            }
+          ]
+        },
+        {
+          "role": "BOTTOM",
+          "gamertag": "Soren iPad",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Soren iPad#NDK",
+            "NicerThanYouEUW#EUW"
+          ],
+          "soloq_rank": "Diamond",
+          "champion_pool": [
+            {
+              "champion": "Jinx",
+              "champion_key": "Jinx",
+              "games": 76,
+              "win_rate_pct": 62.0,
+              "avg_kda": "4.6",
+              "mastery_k": 390
+            },
+            {
+              "champion": "Caitlyn",
+              "champion_key": "Caitlyn",
+              "games": 23,
+              "win_rate_pct": 59.0,
+              "avg_kda": "4.5",
+              "mastery_k": 231
+            },
+            {
+              "champion": "Tristana",
+              "champion_key": "Tristana",
+              "games": 21,
+              "win_rate_pct": 55.0,
+              "avg_kda": "4.3",
+              "mastery_k": 154
+            },
+            {
+              "champion": "Lucian",
+              "champion_key": "Lucian",
+              "games": 10,
+              "win_rate_pct": 57.0,
+              "avg_kda": "4.4",
+              "mastery_k": 175
+            },
+            {
+              "champion": "Yunara",
+              "champion_key": "Yunara",
+              "games": 8,
+              "win_rate_pct": 59.0,
+              "avg_kda": "4.5",
+              "mastery_k": 74
+            }
+          ]
+        },
+        {
+          "role": "UTILITY",
+          "gamertag": "Vipz",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Vipz#NDK"
+          ],
+          "soloq_rank": "Platinum",
+          "champion_pool": [
+            {
+              "champion": "Lulu",
+              "champion_key": "Lulu",
+              "games": 17,
+              "win_rate_pct": 65.0,
+              "avg_kda": "4.2",
+              "mastery_k": 100
+            },
+            {
+              "champion": "Renata Glasc",
+              "champion_key": "Renata",
+              "games": 6,
+              "win_rate_pct": 58.0,
+              "avg_kda": "3.9",
+              "mastery_k": 45
+            },
+            {
+              "champion": "Rell",
+              "champion_key": "Rell",
+              "games": 13,
+              "win_rate_pct": 62.0,
+              "avg_kda": "4.0",
+              "mastery_k": 152
+            },
+            {
+              "champion": "Seraphine",
+              "champion_key": "Seraphine",
+              "games": 12,
+              "win_rate_pct": 67.0,
+              "avg_kda": "4.3",
+              "mastery_k": 127
+            },
+            {
+              "champion": "Braum",
+              "champion_key": "Braum",
+              "games": 14,
+              "win_rate_pct": 59.0,
+              "avg_kda": "3.9",
+              "mastery_k": 99
+            }
+          ]
+        }
+      ],
+      "subs": [
+        "Far",
+        "The Devils Bride",
+        "Thor Alkoholm",
+        "Smerte",
+        "Zenzation"
+      ],
+      "socials": {
+        "discord": "https://discord.gg/3KAtg79Jc"
+      }
+    },
+    {
+      "tag": "PNCH",
+      "name": "Pincher Nation",
+      "logo_url": "/assets/teams/pnch.svg",
+      "color": "#FB7185",
+      "owner": "Flotfyr23",
+      "coach": null,
+      "roster": [
+        "Kværneren",
+        "Flotfyr23",
+        "Lobster ψ",
+        "Jinxed",
+        "Overtageren"
+      ],
+      "players": [
+        {
+          "role": "TOP",
+          "gamertag": "Kværneren",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Stone Crab#PINCH",
+            "John Zaheena#OVER",
+            "aTqDdNathan#EUW"
+          ],
+          "soloq_rank": "Diamond",
+          "champion_pool": [
+            {
+              "champion": "Olaf",
+              "champion_key": "Olaf",
+              "games": 88,
+              "win_rate_pct": 60.0,
+              "avg_kda": "3.2",
+              "mastery_k": 170
+            },
+            {
+              "champion": "Urgot",
+              "champion_key": "Urgot",
+              "games": 203,
+              "win_rate_pct": 59.0,
+              "avg_kda": "3.2",
+              "mastery_k": 631
+            },
+            {
+              "champion": "Camille",
+              "champion_key": "Camille",
+              "games": 168,
+              "win_rate_pct": 54.0,
+              "avg_kda": "3.0",
+              "mastery_k": 322
+            },
+            {
+              "champion": "Fiora",
+              "champion_key": "Fiora",
+              "games": 48,
+              "win_rate_pct": 60.0,
+              "avg_kda": "3.2",
+              "mastery_k": 202
+            },
+            {
+              "champion": "Zaahen",
+              "champion_key": "Zaahen",
+              "games": 54,
+              "win_rate_pct": 57.0,
+              "avg_kda": "3.1",
+              "mastery_k": 126
+            }
+          ]
+        },
+        {
+          "role": "JUNGLE",
+          "gamertag": "Flotfyr23",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Scorpion#PINCH"
+          ],
+          "soloq_rank": "Diamond",
+          "champion_pool": [
+            {
+              "champion": "Skarner",
+              "champion_key": "Skarner",
+              "games": 68,
+              "win_rate_pct": 62.0,
+              "avg_kda": "3.9",
+              "mastery_k": 328
+            },
+            {
+              "champion": "Maokai",
+              "champion_key": "Maokai",
+              "games": 13,
+              "win_rate_pct": 46.0,
+              "avg_kda": "3.2",
+              "mastery_k": 257
+            },
+            {
+              "champion": "Shaco",
+              "champion_key": "Shaco",
+              "games": 2,
+              "win_rate_pct": 20.0,
+              "avg_kda": "2.0",
+              "mastery_k": 378
+            },
+            {
+              "champion": "Ivern",
+              "champion_key": "Ivern",
+              "games": 14,
+              "win_rate_pct": 54.0,
+              "avg_kda": "3.6",
+              "mastery_k": 223
+            },
+            {
+              "champion": "Sejuani",
+              "champion_key": "Sejuani",
+              "games": 2,
+              "win_rate_pct": 85.0,
+              "avg_kda": "5.0",
+              "mastery_k": 25
+            }
+          ]
+        },
+        {
+          "role": "MIDDLE",
+          "gamertag": "Lobster ψ",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Lobster ψ#Low",
+            "Pîngvin#EUNE"
+          ],
+          "soloq_rank": "Diamond",
+          "champion_pool": [
+            {
+              "champion": "Ahri",
+              "champion_key": "Ahri",
+              "games": 51,
+              "win_rate_pct": 63.0,
+              "avg_kda": "4.2",
+              "mastery_k": 188
+            },
+            {
+              "champion": "Ekko",
+              "champion_key": "Ekko",
+              "games": 27,
+              "win_rate_pct": 59.0,
+              "avg_kda": "4.0",
+              "mastery_k": 187
+            },
+            {
+              "champion": "Lissandra",
+              "champion_key": "Lissandra",
+              "games": 17,
+              "win_rate_pct": 59.0,
+              "avg_kda": "4.0",
+              "mastery_k": 58
+            },
+            {
+              "champion": "Kassadin",
+              "champion_key": "Kassadin",
+              "games": 24,
+              "win_rate_pct": 48.0,
+              "avg_kda": "3.5",
+              "mastery_k": 408
+            },
+            {
+              "champion": "Taliyah",
+              "champion_key": "Taliyah",
+              "games": 9,
+              "win_rate_pct": 67.0,
+              "avg_kda": "4.4",
+              "mastery_k": 65
+            }
+          ]
+        },
+        {
+          "role": "BOTTOM",
+          "gamertag": "Jinxed",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Road to Korea B5#euw",
+            "King Prawn#pinch",
+            "Naughty unicorn#euw"
+          ],
+          "soloq_rank": "Diamond",
+          "champion_pool": [
+            {
+              "champion": "Sivir",
+              "champion_key": "Sivir",
+              "games": 54,
+              "win_rate_pct": 55.0,
+              "avg_kda": "4.3",
+              "mastery_k": 214
+            },
+            {
+              "champion": "Tristana",
+              "champion_key": "Tristana",
+              "games": 90,
+              "win_rate_pct": 50.0,
+              "avg_kda": "4.1",
+              "mastery_k": 450
+            },
+            {
+              "champion": "Ezreal",
+              "champion_key": "Ezreal",
+              "games": 26,
+              "win_rate_pct": 51.0,
+              "avg_kda": "4.1",
+              "mastery_k": 172
+            },
+            {
+              "champion": "Jinx",
+              "champion_key": "Jinx",
+              "games": 34,
+              "win_rate_pct": 52.0,
+              "avg_kda": "4.2",
+              "mastery_k": 214
+            },
+            {
+              "champion": "Xayah",
+              "champion_key": "Xayah",
+              "games": 14,
+              "win_rate_pct": 64.0,
+              "avg_kda": "4.7",
+              "mastery_k": 44
+            }
+          ]
+        },
+        {
+          "role": "UTILITY",
+          "gamertag": "Overtageren",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "King Crab#pinch"
+          ],
+          "soloq_rank": "Emerald",
+          "champion_pool": [
+            {
+              "champion": "Rell",
+              "champion_key": "Rell",
+              "games": 18,
+              "win_rate_pct": 49.0,
+              "avg_kda": "3.5",
+              "mastery_k": 145
+            },
+            {
+              "champion": "Thresh",
+              "champion_key": "Thresh",
+              "games": 7,
+              "win_rate_pct": 79.0,
+              "avg_kda": "4.8",
+              "mastery_k": 379
+            },
+            {
+              "champion": "Rakan",
+              "champion_key": "Rakan",
+              "games": 14,
+              "win_rate_pct": 48.0,
+              "avg_kda": "3.4",
+              "mastery_k": 455
+            },
+            {
+              "champion": "Alistar",
+              "champion_key": "Alistar",
+              "games": 8,
+              "win_rate_pct": 56.0,
+              "avg_kda": "3.8",
+              "mastery_k": 184
+            },
+            {
+              "champion": "Swain",
+              "champion_key": "Swain",
+              "games": 10,
+              "win_rate_pct": 38.0,
+              "avg_kda": "3.0",
+              "mastery_k": 252
+            }
+          ]
+        }
+      ],
+      "subs": [
+        "Prison Mike",
+        "CanIPetThatDawg",
+        "Adevant",
+        "Fissen",
+        "MidlaneKingdom"
+      ],
+      "socials": {}
+    },
+    {
+      "tag": "INFR",
+      "name": "INF Ragnarok",
+      "logo_url": "/assets/teams/infr.png",
+      "color": "#EF4444",
+      "owner": "DaXn",
+      "coach": null,
+      "roster": [
+        "Thesbo",
+        "Noerring",
+        "Riesun",
+        "Prey",
+        "Risskovdreng"
+      ],
+      "players": [
+        {
+          "role": "TOP",
+          "gamertag": "Thesbo",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Bubbles#PPGEU"
+          ],
+          "soloq_rank": "Master 579 LP",
+          "champion_pool": [
+            {
+              "champion": "Malphite",
+              "champion_key": "Malphite",
+              "games": 110,
+              "win_rate_pct": 64.0,
+              "avg_kda": "3.4",
+              "mastery_k": 299
+            },
+            {
+              "champion": "Kennen",
+              "champion_key": "Kennen",
+              "games": 281,
+              "win_rate_pct": 53.0,
+              "avg_kda": "2.9",
+              "mastery_k": 1441
+            },
+            {
+              "champion": "Gnar",
+              "champion_key": "Gnar",
+              "games": 129,
+              "win_rate_pct": 53.0,
+              "avg_kda": "2.9",
+              "mastery_k": 545
+            },
+            {
+              "champion": "Shen",
+              "champion_key": "Shen",
+              "games": 127,
+              "win_rate_pct": 52.0,
+              "avg_kda": "2.9",
+              "mastery_k": 393
+            },
+            {
+              "champion": "Yorick",
+              "champion_key": "Yorick",
+              "games": 87,
+              "win_rate_pct": 52.0,
+              "avg_kda": "2.9",
+              "mastery_k": 247
+            }
+          ]
+        },
+        {
+          "role": "JUNGLE",
+          "gamertag": "Noerring",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Noerring#EUW"
+          ],
+          "soloq_rank": "Master 1330 LP",
+          "champion_pool": [
+            {
+              "champion": "Xin Zhao",
+              "champion_key": "XinZhao",
+              "games": 76,
+              "win_rate_pct": 61.4,
+              "avg_kda": "3.9",
+              "mastery_k": 376
+            },
+            {
+              "champion": "Wukong",
+              "champion_key": "MonkeyKing",
+              "games": 31,
+              "win_rate_pct": 50.1,
+              "avg_kda": "3.4",
+              "mastery_k": 69
+            },
+            {
+              "champion": "Naafiri",
+              "champion_key": "Naafiri",
+              "games": 79,
+              "win_rate_pct": 53.2,
+              "avg_kda": "3.5",
+              "mastery_k": 111
+            },
+            {
+              "champion": "Vi",
+              "champion_key": "Vi",
+              "games": 20,
+              "win_rate_pct": 51.3,
+              "avg_kda": "3.5",
+              "mastery_k": 42
+            },
+            {
+              "champion": "Gwen",
+              "champion_key": "Gwen",
+              "games": 76,
+              "win_rate_pct": 61.0,
+              "avg_kda": "3.9",
+              "mastery_k": 180
+            }
+          ]
+        },
+        {
+          "role": "MIDDLE",
+          "gamertag": "Riesun",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Riesun#EUW"
+          ],
+          "soloq_rank": "Diamond",
+          "champion_pool": [
+            {
+              "champion": "Azir",
+              "champion_key": "Azir",
+              "games": 6,
+              "win_rate_pct": 77.0,
+              "avg_kda": "4.8",
+              "mastery_k": 517
+            },
+            {
+              "champion": "Corki",
+              "champion_key": "Corki",
+              "games": 1,
+              "win_rate_pct": 20.0,
+              "avg_kda": "2.2",
+              "mastery_k": 326
+            },
+            {
+              "champion": "LeBlanc",
+              "champion_key": "Leblanc",
+              "games": 17,
+              "win_rate_pct": 54.0,
+              "avg_kda": "3.8",
+              "mastery_k": 270
+            },
+            {
+              "champion": "Orianna",
+              "champion_key": "Orianna",
+              "games": 13,
+              "win_rate_pct": 54.0,
+              "avg_kda": "3.8",
+              "mastery_k": 204
+            },
+            {
+              "champion": "Gragas",
+              "champion_key": "Gragas",
+              "games": 13,
+              "win_rate_pct": 54.0,
+              "avg_kda": "3.8",
+              "mastery_k": 196
+            }
+          ]
+        },
+        {
+          "role": "BOTTOM",
+          "gamertag": "Prey",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Prey#Rat"
+          ],
+          "soloq_rank": "Diamond",
+          "champion_pool": [
+            {
+              "champion": "Kalista",
+              "champion_key": "Kalista",
+              "games": 44,
+              "win_rate_pct": 57.0,
+              "avg_kda": "4.4",
+              "mastery_k": 157
+            },
+            {
+              "champion": "Jinx",
+              "champion_key": "Jinx",
+              "games": 52,
+              "win_rate_pct": 54.0,
+              "avg_kda": "4.3",
+              "mastery_k": 455
+            },
+            {
+              "champion": "Ezreal",
+              "champion_key": "Ezreal",
+              "games": 25,
+              "win_rate_pct": 48.0,
+              "avg_kda": "4.0",
+              "mastery_k": 295
+            },
+            {
+              "champion": "Lucian",
+              "champion_key": "Lucian",
+              "games": 50,
+              "win_rate_pct": 50.0,
+              "avg_kda": "4.1",
+              "mastery_k": 486
+            },
+            {
+              "champion": "Jhin",
+              "champion_key": "Jhin",
+              "games": 26,
+              "win_rate_pct": 55.0,
+              "avg_kda": "4.3",
+              "mastery_k": 399
+            }
+          ]
+        },
+        {
+          "role": "UTILITY",
+          "gamertag": "Risskovdreng",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Risskovdreng#8240"
+          ],
+          "soloq_rank": "Master 503 LP",
+          "champion_pool": [
+            {
+              "champion": "Renata Glasc",
+              "champion_key": "Renata",
+              "games": 13,
+              "win_rate_pct": 62.0,
+              "avg_kda": "4.0",
+              "mastery_k": 20
+            },
+            {
+              "champion": "Braum",
+              "champion_key": "Braum",
+              "games": 27,
+              "win_rate_pct": 59.0,
+              "avg_kda": "3.9",
+              "mastery_k": 35
+            },
+            {
+              "champion": "Lux",
+              "champion_key": "Lux",
+              "games": 23,
+              "win_rate_pct": 57.0,
+              "avg_kda": "3.8",
+              "mastery_k": 26
+            },
+            {
+              "champion": "Seraphine",
+              "champion_key": "Seraphine",
+              "games": 15,
+              "win_rate_pct": 80.0,
+              "avg_kda": "4.8",
+              "mastery_k": 0
+            },
+            {
+              "champion": "Lulu",
+              "champion_key": "Lulu",
+              "games": 24,
+              "win_rate_pct": 54.0,
+              "avg_kda": "3.7",
+              "mastery_k": 25
+            }
+          ]
+        }
+      ],
+      "subs": [
+        "Plæhn",
+        "AC"
+      ],
+      "socials": {
+        "twitch": "https://www.twitch.tv/infiniterazeesport"
+      }
+    },
+    {
+      "tag": "OY",
+      "name": "Odysse Chaos",
+      "logo_url": "/assets/teams/oy.png",
+      "color": "#8B5CF6",
+      "owner": "Hyena",
+      "coach": "Dane",
+      "roster": [
+        "Swaggy",
+        "C1",
+        "Hyena",
+        "Lykke",
+        "IsakGM"
+      ],
+      "players": [
+        {
+          "role": "TOP",
+          "gamertag": "Swaggy",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "OY Swaggy#Odyss"
+          ],
+          "soloq_rank": "Master 491 LP",
+          "champion_pool": [
+            {
+              "champion": "Ornn",
+              "champion_key": "Ornn",
+              "games": 932,
+              "win_rate_pct": 50.0,
+              "avg_kda": "2.8",
+              "mastery_k": 2226
+            },
+            {
+              "champion": "Mordekaiser",
+              "champion_key": "Mordekaiser",
+              "games": 134,
+              "win_rate_pct": 55.0,
+              "avg_kda": "3.0",
+              "mastery_k": 1274
+            },
+            {
+              "champion": "Ambessa",
+              "champion_key": "Ambessa",
+              "games": 127,
+              "win_rate_pct": 45.0,
+              "avg_kda": "2.6",
+              "mastery_k": 259
+            },
+            {
+              "champion": "Cho'Gath",
+              "champion_key": "Chogath",
+              "games": 58,
+              "win_rate_pct": 50.0,
+              "avg_kda": "2.8",
+              "mastery_k": 215
+            },
+            {
+              "champion": "Dr. Mundo",
+              "champion_key": "DrMundo",
+              "games": 54,
+              "win_rate_pct": 49.0,
+              "avg_kda": "2.8",
+              "mastery_k": 242
+            }
+          ]
+        },
+        {
+          "role": "JUNGLE",
+          "gamertag": "C1",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "OY C1#Chaos"
+          ],
+          "soloq_rank": "Master 1159 LP",
+          "champion_pool": [
+            {
+              "champion": "Karthus",
+              "champion_key": "Karthus",
+              "games": 289,
+              "win_rate_pct": 57.0,
+              "avg_kda": "3.7",
+              "mastery_k": 412
+            },
+            {
+              "champion": "Qiyana",
+              "champion_key": "Qiyana",
+              "games": 132,
+              "win_rate_pct": 52.0,
+              "avg_kda": "3.5",
+              "mastery_k": 174
+            },
+            {
+              "champion": "Lee Sin",
+              "champion_key": "LeeSin",
+              "games": 90,
+              "win_rate_pct": 55.0,
+              "avg_kda": "3.6",
+              "mastery_k": 99
+            },
+            {
+              "champion": "Jarvan IV",
+              "champion_key": "JarvanIV",
+              "games": 31,
+              "win_rate_pct": 60.0,
+              "avg_kda": "3.9",
+              "mastery_k": 59
+            },
+            {
+              "champion": "Ivern",
+              "champion_key": "Ivern",
+              "games": 60,
+              "win_rate_pct": 62.0,
+              "avg_kda": "3.9",
+              "mastery_k": 73
+            }
+          ]
+        },
+        {
+          "role": "MIDDLE",
+          "gamertag": "Hyena",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "OY Hyæna#Odyss"
+          ],
+          "soloq_rank": "Master 521 LP",
+          "champion_pool": [
+            {
+              "champion": "Anivia",
+              "champion_key": "Anivia",
+              "games": 199,
+              "win_rate_pct": 53.0,
+              "avg_kda": "3.7",
+              "mastery_k": 583
+            },
+            {
+              "champion": "Galio",
+              "champion_key": "Galio",
+              "games": 175,
+              "win_rate_pct": 53.0,
+              "avg_kda": "3.7",
+              "mastery_k": 309
+            },
+            {
+              "champion": "Gragas",
+              "champion_key": "Gragas",
+              "games": 66,
+              "win_rate_pct": 57.0,
+              "avg_kda": "3.9",
+              "mastery_k": 419
+            },
+            {
+              "champion": "Viktor",
+              "champion_key": "Viktor",
+              "games": 42,
+              "win_rate_pct": 62.0,
+              "avg_kda": "4.1",
+              "mastery_k": 119
+            },
+            {
+              "champion": "Syndra",
+              "champion_key": "Syndra",
+              "games": 46,
+              "win_rate_pct": 43.0,
+              "avg_kda": "3.3",
+              "mastery_k": 137
+            }
+          ]
+        },
+        {
+          "role": "BOTTOM",
+          "gamertag": "Lykke",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "OY LYKKE#Chaos"
+          ],
+          "soloq_rank": "Diamond",
+          "champion_pool": [
+            {
+              "champion": "Smolder",
+              "champion_key": "Smolder",
+              "games": 44,
+              "win_rate_pct": 60.0,
+              "avg_kda": "4.5",
+              "mastery_k": 134
+            },
+            {
+              "champion": "Ashe",
+              "champion_key": "Ashe",
+              "games": 45,
+              "win_rate_pct": 57.0,
+              "avg_kda": "4.4",
+              "mastery_k": 278
+            },
+            {
+              "champion": "Jinx",
+              "champion_key": "Jinx",
+              "games": 66,
+              "win_rate_pct": 51.0,
+              "avg_kda": "4.1",
+              "mastery_k": 447
+            },
+            {
+              "champion": "Miss Fortune",
+              "champion_key": "MissFortune",
+              "games": 60,
+              "win_rate_pct": 52.0,
+              "avg_kda": "4.2",
+              "mastery_k": 410
+            },
+            {
+              "champion": "Sivir",
+              "champion_key": "Sivir",
+              "games": 60,
+              "win_rate_pct": 48.0,
+              "avg_kda": "4.0",
+              "mastery_k": 175
+            }
+          ]
+        },
+        {
+          "role": "UTILITY",
+          "gamertag": "IsakGM",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "OY Isakgm#Chaos"
+          ],
+          "soloq_rank": "Master 677 LP",
+          "champion_pool": [
+            {
+              "champion": "Bard",
+              "champion_key": "Bard",
+              "games": 170,
+              "win_rate_pct": 54.0,
+              "avg_kda": "3.7",
+              "mastery_k": 522
+            },
+            {
+              "champion": "Nautilus",
+              "champion_key": "Nautilus",
+              "games": 89,
+              "win_rate_pct": 54.0,
+              "avg_kda": "3.7",
+              "mastery_k": 253
+            },
+            {
+              "champion": "Braum",
+              "champion_key": "Braum",
+              "games": 38,
+              "win_rate_pct": 64.0,
+              "avg_kda": "4.1",
+              "mastery_k": 116
+            },
+            {
+              "champion": "Leona",
+              "champion_key": "Leona",
+              "games": 49,
+              "win_rate_pct": 58.0,
+              "avg_kda": "3.9",
+              "mastery_k": 145
+            },
+            {
+              "champion": "Rell",
+              "champion_key": "Rell",
+              "games": 69,
+              "win_rate_pct": 52.0,
+              "avg_kda": "3.6",
+              "mastery_k": 159
+            }
+          ]
+        }
+      ],
+      "subs": [],
+      "socials": {
+        "x": "https://x.com/Odysse_eSport"
+      }
+    },
+    {
+      "tag": "SW",
+      "name": "Stealth Walkers",
+      "logo_url": "/assets/teams/sw.svg",
+      "color": "#A78BFA",
+      "owner": "Kqper",
+      "coach": "luzinhas",
+      "roster": [
+        "Gabííí",
+        "Kqper",
+        "Peinow",
+        "Trampedach",
+        "Gizmo"
+      ],
+      "players": [
+        {
+          "role": "TOP",
+          "gamertag": "Gabííí",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Gabííí#Rizz",
+            "Gabííí#DMG"
+          ],
+          "soloq_rank": "Diamond",
+          "champion_pool": [
+            {
+              "champion": "Aatrox",
+              "champion_key": "Aatrox",
+              "games": 130,
+              "win_rate_pct": 53.0,
+              "avg_kda": "2.9",
+              "mastery_k": 504
+            },
+            {
+              "champion": "Ornn",
+              "champion_key": "Ornn",
+              "games": 40,
+              "win_rate_pct": 56.0,
+              "avg_kda": "3.1",
+              "mastery_k": 293
+            },
+            {
+              "champion": "Malphite",
+              "champion_key": "Malphite",
+              "games": 20,
+              "win_rate_pct": 77.0,
+              "avg_kda": "4.0",
+              "mastery_k": 184
+            },
+            {
+              "champion": "Camille",
+              "champion_key": "Camille",
+              "games": 16,
+              "win_rate_pct": 66.0,
+              "avg_kda": "3.5",
+              "mastery_k": 191
+            },
+            {
+              "champion": "Gwen",
+              "champion_key": "Gwen",
+              "games": 13,
+              "win_rate_pct": 62.0,
+              "avg_kda": "3.3",
+              "mastery_k": 195
+            }
+          ]
+        },
+        {
+          "role": "JUNGLE",
+          "gamertag": "Kqper",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Kqper#0001",
+            "TheNocturne#NOCC"
+          ],
+          "soloq_rank": "Master 0 LP",
+          "champion_pool": [
+            {
+              "champion": "Nocturne",
+              "champion_key": "Nocturne",
+              "games": 145,
+              "win_rate_pct": 58.0,
+              "avg_kda": "3.8",
+              "mastery_k": 2032
+            },
+            {
+              "champion": "Wukong",
+              "champion_key": "MonkeyKing",
+              "games": 266,
+              "win_rate_pct": 54.0,
+              "avg_kda": "3.6",
+              "mastery_k": 877
+            },
+            {
+              "champion": "Jarvan IV",
+              "champion_key": "JarvanIV",
+              "games": 64,
+              "win_rate_pct": 46.0,
+              "avg_kda": "3.2",
+              "mastery_k": 623
+            },
+            {
+              "champion": "Viego",
+              "champion_key": "Viego",
+              "games": 6,
+              "win_rate_pct": 25.0,
+              "avg_kda": "2.3",
+              "mastery_k": 540
+            },
+            {
+              "champion": "Xin Zhao",
+              "champion_key": "XinZhao",
+              "games": 12,
+              "win_rate_pct": 40.0,
+              "avg_kda": "3.0",
+              "mastery_k": 220
+            }
+          ]
+        },
+        {
+          "role": "MIDDLE",
+          "gamertag": "Peinow",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Peinow#SSB",
+            "Chrhoworund#1996"
+          ],
+          "soloq_rank": "Master 155 LP",
+          "champion_pool": [
+            {
+              "champion": "Mel",
+              "champion_key": "Mel",
+              "games": 92,
+              "win_rate_pct": 60.0,
+              "avg_kda": "4.0",
+              "mastery_k": 278
+            },
+            {
+              "champion": "Syndra",
+              "champion_key": "Syndra",
+              "games": 39,
+              "win_rate_pct": 58.0,
+              "avg_kda": "4.0",
+              "mastery_k": 215
+            },
+            {
+              "champion": "Ahri",
+              "champion_key": "Ahri",
+              "games": 60,
+              "win_rate_pct": 59.0,
+              "avg_kda": "4.0",
+              "mastery_k": 773
+            },
+            {
+              "champion": "Pantheon",
+              "champion_key": "Pantheon",
+              "games": 108,
+              "win_rate_pct": 52.0,
+              "avg_kda": "3.7",
+              "mastery_k": 375
+            },
+            {
+              "champion": "Fizz",
+              "champion_key": "Fizz",
+              "games": 77,
+              "win_rate_pct": 53.0,
+              "avg_kda": "3.7",
+              "mastery_k": 747
+            }
+          ]
+        },
+        {
+          "role": "BOTTOM",
+          "gamertag": "Trampedach",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Trampedach#EUW"
+          ],
+          "soloq_rank": "Master 330 LP",
+          "champion_pool": [
+            {
+              "champion": "Varus",
+              "champion_key": "Varus",
+              "games": 118,
+              "win_rate_pct": 51.0,
+              "avg_kda": "4.1",
+              "mastery_k": 315
+            },
+            {
+              "champion": "Aphelios",
+              "champion_key": "Aphelios",
+              "games": 32,
+              "win_rate_pct": 66.0,
+              "avg_kda": "4.8",
+              "mastery_k": 372
+            },
+            {
+              "champion": "Ezreal",
+              "champion_key": "Ezreal",
+              "games": 12,
+              "win_rate_pct": 67.0,
+              "avg_kda": "4.9",
+              "mastery_k": 369
+            },
+            {
+              "champion": "Ziggs",
+              "champion_key": "Ziggs",
+              "games": 16,
+              "win_rate_pct": 59.0,
+              "avg_kda": "4.5",
+              "mastery_k": 66
+            },
+            {
+              "champion": "Sivir",
+              "champion_key": "Sivir",
+              "games": 10,
+              "win_rate_pct": 70.0,
+              "avg_kda": "5.0",
+              "mastery_k": 96
+            }
+          ]
+        },
+        {
+          "role": "UTILITY",
+          "gamertag": "Gizmo",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "ChickMagnet69#EUW",
+            "Doomfinder#EUW"
+          ],
+          "soloq_rank": "Diamond",
+          "champion_pool": [
+            {
+              "champion": "Nautilus",
+              "champion_key": "Nautilus",
+              "games": 122,
+              "win_rate_pct": 58.0,
+              "avg_kda": "3.9",
+              "mastery_k": 213
+            },
+            {
+              "champion": "Alistar",
+              "champion_key": "Alistar",
+              "games": 93,
+              "win_rate_pct": 55.0,
+              "avg_kda": "3.7",
+              "mastery_k": 156
+            },
+            {
+              "champion": "Janna",
+              "champion_key": "Janna",
+              "games": 42,
+              "win_rate_pct": 61.0,
+              "avg_kda": "4.0",
+              "mastery_k": 90
+            },
+            {
+              "champion": "Seraphine",
+              "champion_key": "Seraphine",
+              "games": 35,
+              "win_rate_pct": 59.0,
+              "avg_kda": "3.9",
+              "mastery_k": 70
+            },
+            {
+              "champion": "Rell",
+              "champion_key": "Rell",
+              "games": 30,
+              "win_rate_pct": 61.0,
+              "avg_kda": "4.0",
+              "mastery_k": 39
+            }
+          ]
+        }
+      ],
+      "subs": [
+        "Ploctor"
+      ],
+      "socials": {}
+    },
+    {
+      "tag": "OYA",
+      "name": "Odysse Astral",
+      "logo_url": "/assets/teams/oya.png",
+      "color": "#06B6D4",
+      "owner": "Munk",
+      "coach": null,
+      "roster": [
+        "Supa Saiyan Nagi",
+        "Rasengangi",
+        "Lope",
+        "Ralle",
+        "Kastrup"
+      ],
+      "players": [
+        {
+          "role": "TOP",
+          "gamertag": "Supa Saiyan Nagi",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Supa Saiyan Nagi#101"
+          ],
+          "soloq_rank": "Diamond",
+          "champion_pool": [
+            {
+              "champion": "Gnar",
+              "champion_key": "Gnar",
+              "games": 47,
+              "win_rate_pct": 65.0,
+              "avg_kda": "3.5",
+              "mastery_k": 140
+            },
+            {
+              "champion": "Jayce",
+              "champion_key": "Jayce",
+              "games": 56,
+              "win_rate_pct": 41.0,
+              "avg_kda": "2.4",
+              "mastery_k": 57
+            },
+            {
+              "champion": "Olaf",
+              "champion_key": "Olaf",
+              "games": 14,
+              "win_rate_pct": 50.0,
+              "avg_kda": "2.8",
+              "mastery_k": 39
+            },
+            {
+              "champion": "Sett",
+              "champion_key": "Sett",
+              "games": 11,
+              "win_rate_pct": 82.0,
+              "avg_kda": "4.2",
+              "mastery_k": 38
+            },
+            {
+              "champion": "Galio",
+              "champion_key": "Galio",
+              "games": 22,
+              "win_rate_pct": 51.0,
+              "avg_kda": "2.8",
+              "mastery_k": 79
+            }
+          ]
+        },
+        {
+          "role": "JUNGLE",
+          "gamertag": "Rasengangi",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Rasengangi#UNVIL"
+          ],
+          "soloq_rank": "Master 575 LP",
+          "champion_pool": [
+            {
+              "champion": "Lee Sin",
+              "champion_key": "LeeSin",
+              "games": 86,
+              "win_rate_pct": 55.0,
+              "avg_kda": "3.6",
+              "mastery_k": 537
+            },
+            {
+              "champion": "Ambessa",
+              "champion_key": "Ambessa",
+              "games": 118,
+              "win_rate_pct": 51.0,
+              "avg_kda": "3.4",
+              "mastery_k": 192
+            },
+            {
+              "champion": "Jarvan IV",
+              "champion_key": "JarvanIV",
+              "games": 16,
+              "win_rate_pct": 69.0,
+              "avg_kda": "4.2",
+              "mastery_k": 126
+            },
+            {
+              "champion": "Wukong",
+              "champion_key": "MonkeyKing",
+              "games": 32,
+              "win_rate_pct": 66.0,
+              "avg_kda": "4.1",
+              "mastery_k": 151
+            },
+            {
+              "champion": "Xin Zhao",
+              "champion_key": "XinZhao",
+              "games": 39,
+              "win_rate_pct": 55.0,
+              "avg_kda": "3.6",
+              "mastery_k": 108
+            }
+          ]
+        },
+        {
+          "role": "MIDDLE",
+          "gamertag": "Lope",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Lope#12345"
+          ],
+          "soloq_rank": "Master 1432 LP",
+          "champion_pool": [
+            {
+              "champion": "Orianna",
+              "champion_key": "Orianna",
+              "games": 102,
+              "win_rate_pct": 60.0,
+              "avg_kda": "4.0",
+              "mastery_k": 174
+            },
+            {
+              "champion": "Lissandra",
+              "champion_key": "Lissandra",
+              "games": 163,
+              "win_rate_pct": 59.0,
+              "avg_kda": "4.0",
+              "mastery_k": 560
+            },
+            {
+              "champion": "Twisted Fate",
+              "champion_key": "TwistedFate",
+              "games": 80,
+              "win_rate_pct": 57.0,
+              "avg_kda": "3.9",
+              "mastery_k": 245
+            },
+            {
+              "champion": "Syndra",
+              "champion_key": "Syndra",
+              "games": 41,
+              "win_rate_pct": 46.0,
+              "avg_kda": "3.4",
+              "mastery_k": 113
+            },
+            {
+              "champion": "Cassiopeia",
+              "champion_key": "Cassiopeia",
+              "games": 15,
+              "win_rate_pct": 53.0,
+              "avg_kda": "3.7",
+              "mastery_k": 81
+            }
+          ]
+        },
+        {
+          "role": "BOTTOM",
+          "gamertag": "Ralle",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Ralle#69420"
+          ],
+          "soloq_rank": "Diamond",
+          "champion_pool": [
+            {
+              "champion": "Ezreal",
+              "champion_key": "Ezreal",
+              "games": 39,
+              "win_rate_pct": 64.0,
+              "avg_kda": "4.7",
+              "mastery_k": 409
+            },
+            {
+              "champion": "Yunara",
+              "champion_key": "Yunara",
+              "games": 90,
+              "win_rate_pct": 53.0,
+              "avg_kda": "4.2",
+              "mastery_k": 179
+            },
+            {
+              "champion": "Kai'Sa",
+              "champion_key": "Kaisa",
+              "games": 86,
+              "win_rate_pct": 53.0,
+              "avg_kda": "4.2",
+              "mastery_k": 672
+            },
+            {
+              "champion": "Vayne",
+              "champion_key": "Vayne",
+              "games": 36,
+              "win_rate_pct": 64.0,
+              "avg_kda": "4.7",
+              "mastery_k": 545
+            },
+            {
+              "champion": "Miss Fortune",
+              "champion_key": "MissFortune",
+              "games": 62,
+              "win_rate_pct": 55.0,
+              "avg_kda": "4.3",
+              "mastery_k": 271
+            }
+          ]
+        },
+        {
+          "role": "UTILITY",
+          "gamertag": "Kastrup",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Kastrup#dkk"
+          ],
+          "soloq_rank": "Master 457 LP",
+          "champion_pool": [
+            {
+              "champion": "Braum",
+              "champion_key": "Braum",
+              "games": 78,
+              "win_rate_pct": 59.0,
+              "avg_kda": "3.9",
+              "mastery_k": 215
+            },
+            {
+              "champion": "Rell",
+              "champion_key": "Rell",
+              "games": 108,
+              "win_rate_pct": 53.0,
+              "avg_kda": "3.6",
+              "mastery_k": 272
+            },
+            {
+              "champion": "Poppy",
+              "champion_key": "Poppy",
+              "games": 46,
+              "win_rate_pct": 62.0,
+              "avg_kda": "4.0",
+              "mastery_k": 135
+            },
+            {
+              "champion": "Alistar",
+              "champion_key": "Alistar",
+              "games": 102,
+              "win_rate_pct": 53.0,
+              "avg_kda": "3.6",
+              "mastery_k": 146
+            },
+            {
+              "champion": "Nautilus",
+              "champion_key": "Nautilus",
+              "games": 56,
+              "win_rate_pct": 55.0,
+              "avg_kda": "3.7",
+              "mastery_k": 280
+            }
+          ]
+        }
+      ],
+      "subs": [
+        "Hanzi",
+        "Micky"
+      ],
+      "socials": {
+        "x": "https://x.com/Odysse_eSport",
+        "twitch": "https://www.twitch.tv/lol_lope"
+      }
+    },
+    {
+      "tag": "VMEZ",
+      "name": "Vandmelonerne",
+      "logo_url": "/assets/teams/vmez.png",
+      "color": "#22C55E",
+      "owner": "Cboi",
+      "coach": null,
+      "roster": [
+        "Mikmer",
+        "Cboi",
+        "hurtig hjort",
+        "Lowpa",
+        "PederseNN"
+      ],
+      "players": [
+        {
+          "role": "TOP",
+          "gamertag": "Mikmer",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Mikmer#HEYO"
+          ],
+          "soloq_rank": "Diamond",
+          "champion_pool": [
+            {
+              "champion": "Jayce",
+              "champion_key": "Jayce",
+              "games": 33,
+              "win_rate_pct": 55.0,
+              "avg_kda": "3.0",
+              "mastery_k": 116
+            },
+            {
+              "champion": "Yone",
+              "champion_key": "Yone",
+              "games": 10,
+              "win_rate_pct": 65.0,
+              "avg_kda": "3.5",
+              "mastery_k": 122
+            },
+            {
+              "champion": "Teemo",
+              "champion_key": "Teemo",
+              "games": 11,
+              "win_rate_pct": 68.0,
+              "avg_kda": "3.6",
+              "mastery_k": 45
+            },
+            {
+              "champion": "Olaf",
+              "champion_key": "Olaf",
+              "games": 6,
+              "win_rate_pct": 50.0,
+              "avg_kda": "2.8",
+              "mastery_k": 90
+            },
+            {
+              "champion": "Aurora",
+              "champion_key": "Aurora",
+              "games": 15,
+              "win_rate_pct": 53.0,
+              "avg_kda": "2.9",
+              "mastery_k": 31
+            }
+          ]
+        },
+        {
+          "role": "JUNGLE",
+          "gamertag": "Cboi",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Cboi#EUW",
+            "Vandmelonen#EUW"
+          ],
+          "soloq_rank": "Diamond",
+          "champion_pool": [
+            {
+              "champion": "Jarvan IV",
+              "champion_key": "JarvanIV",
+              "games": 82,
+              "win_rate_pct": 66.3,
+              "avg_kda": "4.1",
+              "mastery_k": 98
+            },
+            {
+              "champion": "Sejuani",
+              "champion_key": "Sejuani",
+              "games": 67,
+              "win_rate_pct": 63.7,
+              "avg_kda": "4.0",
+              "mastery_k": 35
+            },
+            {
+              "champion": "Wukong",
+              "champion_key": "MonkeyKing",
+              "games": 36,
+              "win_rate_pct": 56.9,
+              "avg_kda": "3.7",
+              "mastery_k": 37
+            },
+            {
+              "champion": "Vi",
+              "champion_key": "Vi",
+              "games": 30,
+              "win_rate_pct": 73.3,
+              "avg_kda": "4.5",
+              "mastery_k": 37
+            },
+            {
+              "champion": "Xin Zhao",
+              "champion_key": "XinZhao",
+              "games": 35,
+              "win_rate_pct": 65.8,
+              "avg_kda": "4.1",
+              "mastery_k": 49
+            }
+          ]
+        },
+        {
+          "role": "MIDDLE",
+          "gamertag": "hurtig hjort",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "hurtig hjort#EUW",
+            "Anneslillesøster#SØS"
+          ],
+          "soloq_rank": "Master 952 LP",
+          "champion_pool": [
+            {
+              "champion": "Akali",
+              "champion_key": "Akali",
+              "games": 300,
+              "win_rate_pct": 55.0,
+              "avg_kda": "3.8",
+              "mastery_k": 480
+            },
+            {
+              "champion": "Syndra",
+              "champion_key": "Syndra",
+              "games": 76,
+              "win_rate_pct": 57.0,
+              "avg_kda": "3.9",
+              "mastery_k": 147
+            },
+            {
+              "champion": "Neeko",
+              "champion_key": "Neeko",
+              "games": 86,
+              "win_rate_pct": 62.0,
+              "avg_kda": "4.1",
+              "mastery_k": 190
+            },
+            {
+              "champion": "Ahri",
+              "champion_key": "Ahri",
+              "games": 184,
+              "win_rate_pct": 50.0,
+              "avg_kda": "3.6",
+              "mastery_k": 282
+            },
+            {
+              "champion": "Lulu",
+              "champion_key": "Lulu",
+              "games": 68,
+              "win_rate_pct": 59.0,
+              "avg_kda": "4.0",
+              "mastery_k": 117
+            }
+          ]
+        },
+        {
+          "role": "BOTTOM",
+          "gamertag": "Lowpa",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "Lowpa#134"
+          ],
+          "champion_pool": [
+            {
+              "champion": "Draven",
+              "champion_key": "Draven",
+              "games": 11,
+              "win_rate_pct": 54.0,
+              "avg_kda": "4.3",
+              "mastery_k": 167
+            },
+            {
+              "champion": "Jhin",
+              "champion_key": "Jhin",
+              "games": 8,
+              "win_rate_pct": 54.0,
+              "avg_kda": "4.3",
+              "mastery_k": 56
+            },
+            {
+              "champion": "Yasuo",
+              "champion_key": "Yasuo",
+              "games": 8,
+              "win_rate_pct": 54.0,
+              "avg_kda": "4.3",
+              "mastery_k": 91
+            }
+          ]
+        },
+        {
+          "role": "UTILITY",
+          "gamertag": "PederseNN",
+          "nationality": "Danmark",
+          "riot_ids": [
+            "PederseNN#EUW"
+          ],
+          "soloq_rank": "Master 923 LP",
+          "champion_pool": [
+            {
+              "champion": "Nautilus",
+              "champion_key": "Nautilus",
+              "games": 58,
+              "win_rate_pct": 55.3,
+              "avg_kda": "3.7",
+              "mastery_k": 222
+            },
+            {
+              "champion": "Thresh",
+              "champion_key": "Thresh",
+              "games": 82,
+              "win_rate_pct": 58.9,
+              "avg_kda": "3.9",
+              "mastery_k": 552
+            },
+            {
+              "champion": "Alistar",
+              "champion_key": "Alistar",
+              "games": 115,
+              "win_rate_pct": 57.0,
+              "avg_kda": "3.8",
+              "mastery_k": 628
+            },
+            {
+              "champion": "Leona",
+              "champion_key": "Leona",
+              "games": 45,
+              "win_rate_pct": 60.2,
+              "avg_kda": "4.0",
+              "mastery_k": 163
+            },
+            {
+              "champion": "Seraphine",
+              "champion_key": "Seraphine",
+              "games": 70,
+              "win_rate_pct": 54.4,
+              "avg_kda": "3.7",
+              "mastery_k": 282
+            }
+          ]
+        }
+      ],
+      "subs": [
+        "Lynge",
+        "Katrine"
+      ],
+      "socials": {
+        "x": "https://x.com/vandmelonerne"
+      }
+    }
+  ],
+  "whisky_schedule": [
+    {
+      "round": "Runde 2",
+      "date_cet": "2026-12-14",
+      "time_cet": "19:00",
+      "blue_tag": "AaB",
+      "red_tag": "WHSK",
+      "format": "BO3"
+    },
+    {
+      "round": "Runde 3",
+      "date_cet": "2027-01-04",
+      "time_cet": "19:00",
+      "blue_tag": "WHSK",
+      "red_tag": "NSW",
+      "format": "BO3"
+    },
+    {
+      "round": "Runde 1 (Rescheduled)",
+      "date_cet": "2027-01-10",
+      "time_cet": "19:00",
+      "blue_tag": "WHSK",
+      "red_tag": "VMEZ",
+      "format": "BO3"
+    },
+    {
+      "round": "Runde 4",
+      "date_cet": "2027-01-11",
+      "time_cet": "19:00",
+      "blue_tag": "OY",
+      "red_tag": "WHSK",
+      "format": "BO3"
+    },
+    {
+      "round": "Runde 5",
+      "date_cet": "2027-01-18",
+      "time_cet": "19:00",
+      "blue_tag": "WHSK",
+      "red_tag": "OYA",
+      "format": "BO3"
+    },
+    {
+      "round": "Runde 6",
+      "date_cet": "2027-01-25",
+      "time_cet": "19:00",
+      "blue_tag": "WHSK",
+      "red_tag": "DMG",
+      "format": "BO3"
+    },
+    {
+      "round": "Runde 7",
+      "date_cet": "2027-02-01",
+      "time_cet": "19:00",
+      "blue_tag": "PNCH",
+      "red_tag": "WHSK",
+      "format": "BO3"
+    },
+    {
+      "round": "Runde 8",
+      "date_cet": "2027-02-08",
+      "time_cet": "19:00",
+      "blue_tag": "WHSK",
+      "red_tag": "SW",
+      "format": "BO3"
+    }
+  ]
+}

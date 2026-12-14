@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, initial-scale=1">
+  <title>Shark Gaming-Ligaen — Post-Game Broadcast</title>
+  <link rel="stylesheet" href="/ui/tokens.css">
+  <link rel="stylesheet" href="/ui/postgame.css">
+</head>
+<body>
+  <div id="postgameCanvas" class="postgame-canvas cams-1">
+    <!-- ====================================================================
+         PHASE 1: POST-GAME DEBRIEF (Full Stat Page + 1/2 Cam Cutouts + Timer)
+         ==================================================================== -->
+    <section id="phaseDebrief" class="phase-screen active">
+      <header class="post-topbar">
+        <div class="post-brand-left">
+          <div id="dbWinLogo" class="post-header-logo blue"></div>
+          <div id="dbVictoryPill" class="victory-pill blue"><span>VICTORY</span></div>
+          <div>
+            <div id="dbHeadline" class="post-headline">WHISKY TAKES GAME 2</div>
+            <div id="dbSubline" class="post-subline">SHARK GAMING-LIGAEN · POST-GAME DEBRIEF · PATCH 26.22</div>
+          </div>
+        </div>
+
+        <div class="post-center-score">
+          <div class="pcs-team">
+            <div id="dbBlueMiniLogo" class="pcs-logo blue"></div>
+            <span id="dbBlueTag" class="pcs-tag blue">WHK</span>
+            <span id="dbBlueKills" class="pcs-kills tabular">0</span>
+          </div>
+          <span id="dbDuration" class="pcs-dur tabular">32:14</span>
+          <div class="pcs-team">
+            <span id="dbRedKills" class="pcs-kills tabular">0</span>
+            <span id="dbRedTag" class="pcs-tag red">MAJ</span>
+            <div id="dbRedMiniLogo" class="pcs-logo red"></div>
+          </div>
+        </div>
+
+        <div class="post-timer-right">
+          <div class="phase-timer-box">
+            <div>
+              <div id="dbNextLabel" class="ptb-label">UP NEXT: HIGHLIGHTS REEL</div>
+              <div id="dbMontageStatus" class="eyebrow" style="font-size:10px;color:var(--text-secondary);">BUILDING CLIPS...</div>
+            </div>
+            <div id="dbTimer" class="ptb-clock tabular">02:00</div>
+          </div>
+        </div>
+      </header>
+
+      <div class="debrief-body">
+        <div class="debrief-main">
+          <div class="debrief-stats-card">
+            <div class="pg-table-head">
+              <span>PLAYER / CHAMPION</span>
+              <span>KDA</span>
+              <span>CS (CS/M)</span>
+              <span>GOLD</span>
+              <span>DAMAGE TO CHAMPS</span>
+              <span style="text-align:center;">KP%</span>
+              <span>ITEMS</span>
+              <span style="text-align:right;">BUILD WPA</span>
+            </div>
+            <div id="dbStatsBody" class="db-stats-body"></div>
+          </div>
+
+          <div class="debrief-bottom-row">
+            <div class="debrief-graph-card">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <span class="eyebrow">GOLD DIFFERENCE TIMELINE</span>
+                <span id="dbGoldSummary" class="eyebrow tabular" style="color:var(--gold-bright);">+0G</span>
+              </div>
+              <svg id="dbGoldSvg" viewBox="0 0 680 156" preserveAspectRatio="none" style="width:100%;flex:1;"></svg>
+            </div>
+
+            <div class="debrief-obj-card">
+              <div class="eyebrow" style="margin-bottom:8px;">OBJECTIVES &amp; MACRO CONTROL</div>
+              <div id="dbObjSummary" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:1;"></div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="debrief-cam-col">
+          <div id="dbMvpCard" class="mvp-spotlight-mini"></div>
+
+          <div class="pg-cam-box debrief-cam-1">
+            <span class="pg-cam-corner tl"></span>
+            <span class="pg-cam-corner tr"></span>
+            <span class="pg-cam-corner bl"></span>
+            <span class="pg-cam-corner br"></span>
+            <div class="pg-cam-guide">
+              <span>CASTER 1 CAM · DEBRIEF CUTOUT</span>
+              <span style="font-size:10px;opacity:0.75;">488×274 · TRANSPARENT</span>
+            </div>
+            <div class="pg-cam-plate">
+              <div class="n" data-cam-name="0">CASTER 1</div>
+              <div class="h" data-cam-sub="0">LIVE DEBRIEF</div>
+            </div>
+          </div>
+
+          <div class="pg-cam-box debrief-cam-2">
+            <span class="pg-cam-corner tl"></span>
+            <span class="pg-cam-corner tr"></span>
+            <span class="pg-cam-corner bl"></span>
+            <span class="pg-cam-corner br"></span>
+            <div class="pg-cam-guide">
+              <span>CO-CASTER CAM · DEBRIEF CUTOUT</span>
+              <span style="font-size:10px;opacity:0.75;">488×274 · TRANSPARENT</span>
+            </div>
+            <div class="pg-cam-plate">
+              <div class="n" data-cam-name="1">CO-CASTER</div>
+              <div class="h" data-cam-sub="1">LIVE DEBRIEF</div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         PHASE 2: WORLDS CINEMATIC HIGHLIGHTS & VOICE COMMS MONTAGE STAGE
+         ==================================================================== -->
+    <section id="phaseMontage" class="phase-screen montage-screen">
+      <header class="post-topbar">
+        <div class="post-brand-left">
+          <div id="mtTopPill" class="victory-pill blue"><span>HIGHLIGHTS</span></div>
+          <div>
+            <div id="mtHeadline" class="post-headline">GAME 2 TOP PLAYS</div>
+            <div id="mtSubline" class="post-subline">WORLDS POST-GAME HIGHLIGHT STAGE · KEY FIGHTS &amp; OUTPLAYS</div>
+          </div>
+        </div>
+
+        <div class="post-center-score">
+          <span class="eyebrow" style="color:var(--gold-bright);">CLIP</span>
+          <span id="mtClipCounter" class="pcs-kills tabular" style="font-size:34px;">1 / 4</span>
+          <span id="mtClipTimestamp" class="pcs-dur tabular">@ 22:14</span>
+        </div>
+
+        <div class="post-timer-right">
+          <button id="btnUnmuteComms" class="audio-unmute-btn" type="button">🔊 CLICK TO ENABLE COMMS AUDIO</button>
+          <div class="phase-timer-box">
+            <div>
+              <div class="ptb-label">CLIP REMAINING</div>
+              <div id="mtPhaseNextHint" class="eyebrow" style="font-size:10px;color:var(--text-secondary);">UP NEXT: DEEP BREAKDOWN</div>
+            </div>
+            <div id="mtClipTimer" class="ptb-clock tabular">00:12</div>
+          </div>
+        </div>
+      </header>
+
+      <div class="montage-stage">
+        <div id="montageHero" class="montage-hero">
+          <!-- High-Res Splash Art Ken Burns Backdrop (active when no MP4 or underneath video) -->
+          <div id="mtSplashLayer" class="montage-splash-layer">
+            <img id="mtSplashImg" class="montage-splash-img hidden" alt="" loading="eager">
+          </div>
+          <div class="montage-vignette"></div>
+
+          <video id="montageVideo" class="montage-video" playsinline muted></video>
+          <audio id="montageAudio" preload="auto"></audio>
+
+          <!-- Subtle Worlds Cinematic Frame Accents -->
+          <span class="pg-cam-corner tl"></span>
+          <span class="pg-cam-corner tr"></span>
+          <span class="pg-cam-corner bl"></span>
+          <span class="pg-cam-corner br"></span>
+
+          <div class="montage-hero-top">
+            <div style="display:flex;align-items:center;gap:12px;">
+              <div id="mtKindPill" class="moment-kind-pill teamfight"><span>TEAMFIGHT HIGHLIGHT</span></div>
+              <div id="mtChampChip" class="mt-champ-chip"></div>
+            </div>
+            <div id="mtAudioStatus" class="mt-status-chip">● GAMEPLAY HIGHLIGHT REEL</div>
+          </div>
+
+          <div class="montage-center-copy">
+            <div id="mtEyebrow" class="eyebrow" style="color:var(--gold-bright);margin-bottom:6px;">GAMEPLAY HIGHLIGHT · @ 22:14</div>
+            <div id="mtTitle" class="montage-title">DRAGON SOUL TEAMFIGHT</div>
+            <div id="mtSub" class="montage-sub">Whisky wipes 4-for-1 around Dragon pit (+2.4K gold swing)</div>
+            <div id="mtTelemetryRow" class="mt-telemetry-row"></div>
+            <div id="mtTranscript" class="montage-transcript">"GO ON CARRY! GO ON CARRY! NICE ULT, WE TAKE SOUL!"</div>
+            <div id="mtSpeakers" class="montage-speakers"></div>
+          </div>
+
+          <!-- Normal Gameplay Montage Bottom Scrub Bar (visible when discord_comms=false) -->
+          <div id="mtScrubBox" class="mt-scrub-box">
+            <div class="mt-scrub-head">
+              <span class="eyebrow" style="color:var(--gold-bright);">HIGHLIGHT TIMELINE</span>
+              <span id="mtScrubClock" class="eyebrow tabular" style="color:#fff;">0.0s / 12.0s</span>
+            </div>
+            <div class="mt-scrub-track">
+              <div id="mtScrubFill" class="mt-scrub-fill" style="width:0%;"></div>
+              <div id="mtScrubDot" class="mt-scrub-dot" style="left:0%;"></div>
+            </div>
+            <div id="mtScrubSegs" class="mt-scrub-segs"></div>
+          </div>
+
+          <!-- Discord Voice Comms 64-Bar Waveform (visible only when discord_comms=true) -->
+          <div class="waveform-box">
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span class="eyebrow" style="color:var(--gold-bright);">TEAM VOICE COMMS · LIVE WAVEFORM</span>
+              <span id="mtProgressTxt" class="eyebrow tabular">0.0s / 12.0s</span>
+            </div>
+            <div id="waveformBars" class="waveform-bars"></div>
+          </div>
+        </div>
+
+        <aside class="montage-playlist">
+          <div class="montage-pl-head">
+            <span class="eyebrow" style="color:var(--gold-bright);">HIGHLIGHT REEL QUEUE</span>
+            <span id="mtPlaylistTotal" class="eyebrow tabular">4 CLIPS</span>
+          </div>
+          <div id="mtPlaylistItems" class="montage-pl-list"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         PHASE 3: AUTO-CYCLING DEEP BREAKDOWN SLIDES (4 Slides + Snapshot + Cam)
+         ==================================================================== -->
+    <section id="phaseBreakdown" class="phase-screen">
+      <header class="post-topbar">
+        <div class="post-brand-left">
+          <div class="victory-pill blue" style="background:var(--gold);color:#0b0f19;"><span>BREAKDOWN</span></div>
+          <div>
+            <div id="bdHeadline" class="post-headline">DEEP POST-GAME ANALYTICS</div>
+            <div id="bdSubline" class="post-subline">POST-GAME ANALYTICS · WPA · SERIES OUTLOOK</div>
+          </div>
+        </div>
+
+        <div class="post-center-score">
+          <span id="bdSlideLabel" class="eyebrow" style="color:var(--gold-bright);font-size:13px;">SLIDE 1 / 4 · COMBAT SHARE</span>
+        </div>
+
+        <div class="post-timer-right">
+          <div class="phase-timer-box">
+            <div>
+              <div class="ptb-label">UP NEXT: NEXT DRAFT</div>
+              <div class="eyebrow" style="font-size:10px;color:var(--text-secondary);">AUTO-CYCLING SLIDES</div>
+            </div>
+            <div id="bdTimer" class="ptb-clock tabular">02:00</div>
+          </div>
+        </div>
+      </header>
+
+      <div class="breakdown-body">
+        <div class="slide-deck-area">
+          <div class="slide-tabs">
+            <div id="tab_combat_share" class="slide-tab active">
+              <span class="slide-tab-lbl">1 · COMBAT &amp; DAMAGE SHARE</span>
+              <span class="slide-tab-bar"><span class="slide-tab-progress"></span></span>
+            </div>
+            <div id="tab_gold_wp_story" class="slide-tab">
+              <span class="slide-tab-lbl">2 · GOLD &amp; WIN PROB STORY</span>
+              <span class="slide-tab-bar"><span class="slide-tab-progress"></span></span>
+            </div>
+            <div id="tab_player_wpa" class="slide-tab">
+              <span class="slide-tab-lbl">3 · ROSTER WPA GRADES &amp; MVP</span>
+              <span class="slide-tab-bar"><span class="slide-tab-progress"></span></span>
+            </div>
+            <div id="tab_series_fearless" class="slide-tab">
+              <span class="slide-tab-lbl">4 · SERIES ODDS &amp; FEARLESS POOL</span>
+              <span class="slide-tab-bar"><span class="slide-tab-progress"></span></span>
+            </div>
+          </div>
+
+          <div class="slide-stage">
+            <div id="bdSlideOutgoing" class="slide-pane outgoing"></div>
+            <div id="bdSlideContent" class="slide-pane active"></div>
+          </div>
+        </div>
+
+        <aside class="bd-cam-col">
+          <!-- Compact Series & MVP Snapshot card above cam(s) to eliminate vertical void -->
+          <div id="bdSnapshotCard" class="bd-snapshot-card"></div>
+
+          <div class="pg-cam-box bd-cam-1">
+            <span class="pg-cam-corner tl"></span>
+            <span class="pg-cam-corner tr"></span>
+            <span class="pg-cam-corner bl"></span>
+            <span class="pg-cam-corner br"></span>
+            <div class="pg-cam-guide">
+              <span>CASTER 1 CAM · BREAKDOWN</span>
+              <span style="font-size:10px;opacity:0.75;">440×248 · TRANSPARENT</span>
+            </div>
+            <div class="pg-cam-plate">
+              <div class="n" data-cam-name="0">CASTER 1</div>
+              <div class="h" data-cam-sub="0">ANALYST DESK</div>
+            </div>
+          </div>
+
+          <div class="pg-cam-box bd-cam-2">
+            <span class="pg-cam-corner tl"></span>
+            <span class="pg-cam-corner tr"></span>
+            <span class="pg-cam-corner bl"></span>
+            <span class="pg-cam-corner br"></span>
+            <div class="pg-cam-guide">
+              <span>CO-CASTER CAM · BREAKDOWN</span>
+              <span style="font-size:10px;opacity:0.75;">440×248 · TRANSPARENT</span>
+            </div>
+            <div class="pg-cam-plate">
+              <div class="n" data-cam-name="1">CO-CASTER</div>
+              <div class="h" data-cam-sub="1">ANALYST DESK</div>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         PHASE 4: AWAITING NEXT DRAFT STANDBY SCREEN
+         ==================================================================== -->
+    <section id="phaseAwait" class="phase-screen">
+      <header class="post-topbar">
+        <div class="post-brand-left">
+          <div id="awStatusPill" class="victory-pill blue" style="background:var(--status-live);color:#0b0f19;"><span>READY</span></div>
+          <div>
+            <div id="awHeadline" class="post-headline">NEXT GAME READY · GAME 3</div>
+            <div id="awSubline" class="post-subline">AUTOMATIC DRAFT DETECTION ACTIVE</div>
+          </div>
+        </div>
+        <div class="post-center-score">
+          <div id="awBlueLogo" class="pcs-logo blue"></div>
+          <span id="awSeriesScore" class="pcs-kills tabular" style="font-size:32px;">WHK 1 — 0 MAJ</span>
+          <div id="awRedLogo" class="pcs-logo red"></div>
+        </div>
+        <div class="post-timer-right">
+          <div id="awSourceBadge" class="phase-timer-box">
+            <div class="ptb-label">DRAFT SOURCE: AUTO</div>
+          </div>
+        </div>
+      </header>
+
+      <div class="await-body">
+        <div class="await-left">
+          <div class="await-listening"><span class="await-dot"></span><span id="awListenText">LISTENING FOR NEXT DRAFT (AUTO: DRAFTER.LOL / IN-GAME LCU)</span></div>
+          <div id="awBigTitle" class="await-big">GAME 3 CHAMPION SELECT COMING UP</div>
+          <div id="awDesc" style="font-size:17px;color:var(--text-secondary);line-height:1.5;">
+            Overlay will automatically transition to Champion Select the moment the next draft room or League lobby starts.
+          </div>
+
+          <div id="awBurnedWrap">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+              <span class="eyebrow" style="color:var(--gold-bright);">UPDATED HARD-FEARLESS BURNED POOL</span>
+              <span id="awBurnedCount" class="eyebrow tabular">10 BURNED</span>
+            </div>
+            <div id="awBurnedGrid" class="pg-burned-pool-grid"></div>
+          </div>
+        </div>
+
+        <div class="await-cam-area">
+          <div class="pg-cam-box await-cam-1">
+            <span class="pg-cam-corner tl"></span>
+            <span class="pg-cam-corner tr"></span>
+            <span class="pg-cam-corner bl"></span>
+            <span class="pg-cam-corner br"></span>
+            <div class="pg-cam-guide">
+              <span>CASTER 1 CAM · INTERMISSION</span>
+              <span style="font-size:10px;opacity:0.75;">TRANSPARENT CUTOUT</span>
+            </div>
+            <div class="pg-cam-plate">
+              <div class="n" data-cam-name="0">CASTER 1</div>
+              <div class="h" data-cam-sub="0">LIVE DESK</div>
+            </div>
+          </div>
+          <div class="pg-cam-box await-cam-2">
+            <span class="pg-cam-corner tl"></span>
+            <span class="pg-cam-corner tr"></span>
+            <span class="pg-cam-corner bl"></span>
+            <span class="pg-cam-corner br"></span>
+            <div class="pg-cam-guide">
+              <span>CO-CASTER CAM · INTERMISSION</span>
+              <span style="font-size:10px;opacity:0.75;">TRANSPARENT CUTOUT</span>
+            </div>
+            <div class="pg-cam-plate">
+              <div class="n" data-cam-name="1">CO-CASTER</div>
+              <div class="h" data-cam-sub="1">LIVE DESK</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Broadcast Stinger Layer -->
+    <div id="stingerLayer" class="stinger-layer">
+      <div class="stinger-panel">
+        <div class="stinger-crest">
+          <div class="stinger-league">SHARK GAMING-LIGAEN</div>
+          <div class="stinger-sub">POST-GAME BROADCAST</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/ui/postgame.js"></script>
+</body>
+</html>

@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, initial-scale=1">
+  <title>Shark Gaming-Ligaen — Draft Broadcast Overlay</title>
+  <link rel="stylesheet" href="/ui/tokens.css">
+  <link rel="stylesheet" href="/ui/draft.css">
+</head>
+<body>
+  <div id="draftCanvas" class="draft-canvas">
+    <!-- ==================== FRAME SKIN: TOP HEADER ==================== -->
+    <header class="draft-header">
+      <div class="team-head blue">
+        <div id="blueLogo" class="team-logo-box"></div>
+        <div class="team-meta">
+          <div class="team-name-row">
+            <div id="blueName" class="team-name">WHISKY</div>
+            <div id="blueSideBadges" class="side-order-badges">
+              <span class="pill-side blue">BLUE SIDE</span>
+              <span id="blueFirstPick" class="pill-firstpick">1ST PICK</span>
+            </div>
+          </div>
+          <div class="series-pips-row">
+            <div id="bluePips" class="series-pips"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="header-center">
+        <div class="header-league-lockup">
+          <div id="draftLeagueCrest" class="draft-league-crest"></div>
+          <div class="header-league-text">
+            <div id="leagueTag" class="league-tag">SHARK GAMING-LIGAEN</div>
+            <div id="patchTag" class="patch-tag">PATCH 26.22 · GAME 2 · HARD FEARLESS</div>
+          </div>
+        </div>
+        <div class="timer-phase-row">
+          <div id="phaseBadge" class="phase-badge"><span>BAN PHASE 1</span></div>
+          <div id="draftTimer" class="draft-timer tabular">30</div>
+          <div id="draftReadyPlate" class="draft-ready-plate" style="display:none;"><span>LOCKED</span></div>
+        </div>
+      </div>
+
+      <div class="team-head red">
+        <div id="redLogo" class="team-logo-box"></div>
+        <div class="team-meta">
+          <div class="team-name-row">
+            <div id="redName" class="team-name">MAJESTICS</div>
+            <div id="redSideBadges" class="side-order-badges">
+              <span class="pill-side red">RED SIDE</span>
+              <span id="redFirstPick" class="pill-firstpick" style="display:none;">1ST PICK</span>
+            </div>
+          </div>
+          <div class="series-pips-row">
+            <div id="redPips" class="series-pips"></div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- ==================== FRAME SKIN: MAIN STAGE ==================== -->
+    <main class="frame-stage">
+      <section id="bluePicksCol" class="pick-column"></section>
+
+      <section class="center-column">
+        <div class="center-stage-box worlds-brackets">
+          <div id="stageStandby" class="stage-standby">
+            <div id="standbyCrest" class="standby-crest"></div>
+            <div id="standbyVs" class="big-vs">WHK VS MAJ</div>
+            <div id="standbySub" class="match-sub">HARD-FEARLESS CHAMPION SELECT</div>
+          </div>
+
+          <div id="draftCamsDock" class="draft-cams-dock cams-1">
+            <div class="draft-cam-box cam-1">
+              <div class="draft-cam-guide">
+                <span>CASTER 1 CAM · DRAFT CUTOUT</span>
+                <span style="font-size:10px;opacity:0.75;">TRANSPARENT 16:9</span>
+              </div>
+              <div class="draft-cam-plate">
+                <div id="draftCam1Name" class="n">CASTER 1</div>
+                <div id="draftCam1Sub" class="h">DRAFT DESK</div>
+              </div>
+            </div>
+            <div class="draft-cam-box cam-2">
+              <div class="draft-cam-guide">
+                <span>CO-CASTER CAM · DRAFT CUTOUT</span>
+                <span style="font-size:10px;opacity:0.75;">TRANSPARENT 16:9</span>
+              </div>
+              <div class="draft-cam-plate">
+                <div id="draftCam2Name" class="n">CO-CASTER</div>
+                <div id="draftCam2Sub" class="h">CO-CASTER</div>
+              </div>
+            </div>
+          </div>
+
+          <div id="lockinBurst" class="lockin-burst">
+            <div class="lockin-art">
+              <img id="lockinArtImg" class="lockin-art-img" alt="">
+            </div>
+            <div class="lockin-shade"></div>
+            <div class="lockin-slash"></div>
+            <div class="lockin-meta">
+              <div id="lockinEyebrow" class="lockin-eyebrow">BLUE PICK 1</div>
+              <div id="lockinTitle" class="lockin-title">CHAMPION</div>
+            </div>
+          </div>
+
+          <div id="draftCompleteStage" class="draft-complete-stage">
+            <div id="completeSlices" class="complete-slices"></div>
+            <div class="complete-banner">
+              <div class="big">DRAFT COMPLETE</div>
+              <div id="completeMatchup" class="sub">WHK VS MAJ</div>
+              <div id="completeCountdown" class="countdown-pill tabular" style="display:none;">GAME STARTING IN 10S</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Clean 3-Column Worlds Draft Footer: Win Probability | Comp Identity | Draft Edge -->
+        <div class="analytics-panel specular-surface">
+          <div class="ana-col winprob-col">
+            <div class="ana-head">
+              <span class="eyebrow">WIN PROBABILITY</span>
+              <span id="winProbTagPair" class="eyebrow ana-badge" style="color:var(--gold-bright);">BLU VS RED</span>
+            </div>
+            <div class="winprob-center">
+              <div class="xelo-bar-track">
+                <div id="xeloBarFill" class="xelo-bar-fill" style="width:52%;"></div>
+              </div>
+              <div class="xelo-numbers">
+                <span id="xeloBluePct" class="xelo-pct blue tabular">52%</span>
+                <span id="xeloRedPct" class="xelo-pct red tabular">48%</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="ana-col comp-col">
+            <div class="ana-head">
+              <span class="eyebrow">COMP IDENTITY</span>
+              <span id="dmgProfileBadge" class="eyebrow ana-badge" style="color:var(--gold-bright);">AD / AP MIX</span>
+            </div>
+            <div id="compTags" class="comp-tags"></div>
+            <div class="dmg-mix-stack">
+              <div class="dmg-mix-row">
+                <span id="dmgBlueTag" class="dmg-side-tag blue">BLU</span>
+                <div class="dmg-mix-track">
+                  <div id="dmgBluePhys" class="dmg-mix-phys" style="width:52%;"></div>
+                  <div id="dmgBlueMagic" class="dmg-mix-magic" style="width:48%;"></div>
+                </div>
+                <span id="dmgBlueVal" class="dmg-mix-val tabular">52 / 48</span>
+              </div>
+              <div class="dmg-mix-row">
+                <span id="dmgRedTag" class="dmg-side-tag red">RED</span>
+                <div class="dmg-mix-track">
+                  <div id="dmgRedPhys" class="dmg-mix-phys" style="width:50%;"></div>
+                  <div id="dmgRedMagic" class="dmg-mix-magic" style="width:50%;"></div>
+                </div>
+                <span id="dmgRedVal" class="dmg-mix-val tabular">50 / 50</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="ana-col verdict-col">
+            <div class="ana-head">
+              <span class="eyebrow">DRAFT EDGE</span>
+              <span id="verdictBadge" class="eyebrow ana-badge" style="color:var(--gold-bright);">EVEN</span>
+            </div>
+            <div class="verdict-visual">
+              <div id="verdictTitle" class="verdict-title even tabular">EVEN</div>
+              <div class="edge-tug-wrap">
+                <div class="edge-tug-labels">
+                  <span id="edgeBlueTag" class="edge-tug-side blue">BLU</span>
+                  <span class="edge-tug-zero-lbl">0%</span>
+                  <span id="edgeRedTag" class="edge-tug-side red">RED</span>
+                </div>
+                <div class="edge-tug-track">
+                  <div id="edgeTugBlue" class="edge-tug-fill blue" style="width:0%;"></div>
+                  <div id="edgeTugRed" class="edge-tug-fill red" style="width:0%;"></div>
+                  <div class="edge-tug-zero"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="redPicksCol" class="pick-column"></section>
+    </main>
+
+    <!-- ==================== FRAME SKIN: FOOTER BANS (EXACT 3+2 PHASE GROUPS) + FEARLESS ==================== -->
+    <footer class="draft-footer">
+      <div class="ban-side blue">
+        <div class="ban-groups-wrap">
+          <div class="ban-phase-group bp1">
+            <div class="ban-phase-label">BAN PHASE 1</div>
+            <div id="blueBansPhase1" class="ban-phase-slots"></div>
+          </div>
+          <div class="ban-phase-group bp2">
+            <div class="ban-phase-label">BAN PHASE 2</div>
+            <div id="blueBansPhase2" class="ban-phase-slots"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="fearless-tray">
+        <div class="fearless-head">
+          <span class="fearless-title">HARD-FEARLESS · BURNED POOL</span>
+          <span id="fearlessCount" class="fearless-count tabular">0 BURNED</span>
+        </div>
+        <div id="fearlessGrid" class="fearless-grid"></div>
+      </div>
+
+      <div class="ban-side red">
+        <div class="ban-groups-wrap">
+          <div class="ban-phase-group bp1">
+            <div class="ban-phase-label">BAN PHASE 1</div>
+            <div id="redBansPhase1" class="ban-phase-slots"></div>
+          </div>
+          <div class="ban-phase-group bp2">
+            <div class="ban-phase-label">BAN PHASE 2</div>
+            <div id="redBansPhase2" class="ban-phase-slots"></div>
+          </div>
+        </div>
+      </div>
+    </footer>
+
+    <!-- ==================== BOTTOM-BAR SKIN (?skin=bottom) ==================== -->
+    <div class="bottom-skin-wrap">
+      <div class="bottom-top-stage">
+        <div class="bottom-top-row">
+          <div class="bottom-fearless-floating">
+            <div class="fearless-head" style="margin-bottom:8px;">
+              <span class="fearless-title">HARD-FEARLESS BURNED</span>
+              <span id="bFearlessCount" class="fearless-count tabular">0 BURNED</span>
+            </div>
+            <div id="bFearlessGrid" class="fearless-grid"></div>
+          </div>
+
+          <div class="bottom-analytics-floating">
+            <div class="ana-head">
+              <span class="eyebrow">WIN PROBABILITY &amp; DRAFT EDGE</span>
+              <span id="bXeloSummary" class="eyebrow ana-badge" style="color:var(--gold-bright);">52% — 48%</span>
+            </div>
+            <div class="xelo-bar-track" style="height:10px;margin-bottom:8px;">
+              <div id="bXeloFill" class="xelo-bar-fill" style="width:52%;"></div>
+            </div>
+            <div id="bClashNotes" class="clash-notes" style="-webkit-line-clamp:2;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="bottom-ban-row">
+        <div id="bBlueBans" class="bottom-ban-group blue"></div>
+        <div id="bRedBans" class="bottom-ban-group red"></div>
+      </div>
+
+      <div class="bottom-bar-dock">
+        <div id="bBluePicks" class="bottom-picks-5"></div>
+        <div class="bottom-center-hub">
+          <div class="bottom-league-row">
+            <div id="bLeagueCrest" class="bottom-league-crest"></div>
+            <div>
+              <div id="bLeagueTag" class="league-tag" style="font-size:11px;">SHARK GAMING-LIGAEN</div>
+              <div id="bPatchTag" class="patch-tag">PATCH 26.22 · BO3</div>
+            </div>
+          </div>
+          <div class="bottom-teams-vs">
+            <div class="bottom-team-mini blue">
+              <div id="bBlueLogo" class="bottom-mini-logo"></div>
+              <div>
+                <div id="bBlueTag" class="bottom-tag blue">WHK</div>
+                <div id="bBluePips" class="series-pips" style="margin-top:4px;"></div>
+              </div>
+            </div>
+            <div id="bTimer" class="draft-timer tabular" style="font-size:44px;">30</div>
+            <div id="bReadyPlate" class="draft-ready-plate" style="display:none;"><span>LOCKED</span></div>
+            <div class="bottom-team-mini red">
+              <div id="bRedLogo" class="bottom-mini-logo"></div>
+              <div style="text-align:right;">
+                <div id="bRedTag" class="bottom-tag red">MAJ</div>
+                <div id="bRedPips" class="series-pips" style="margin-top:4px;justify-content:flex-end;"></div>
+              </div>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:5px;align-items:center;">
+            <div id="bPhaseBadge" class="phase-badge"><span>PICK PHASE 1</span></div>
+            <div id="bOrderNote" class="eyebrow" style="font-size:10px;color:var(--gold-bright);">BLUE SIDE · 1ST PICK</div>
+          </div>
+        </div>
+        <div id="bRedPicks" class="bottom-picks-5"></div>
+      </div>
+    </div>
+
+    <!-- 3-Blade Worlds Metallic Stinger Layer -->
+    <div id="stingerLayer" class="stinger-layer">
+      <div class="stinger-blade stinger-blade-lead"></div>
+      <div class="stinger-blade stinger-blade-core">
+        <div class="stinger-crest">
+          <div class="stinger-crest-emblem">
+            <img src="/assets/teams/shark_crest.png" alt="Shark Gaming-Ligaen" onerror="this.style.display='none'">
+          </div>
+          <div class="stinger-league">SHARK GAMING-LIGAEN</div>
+          <div class="stinger-sub">LIVE BROADCAST</div>
+        </div>
+      </div>
+      <div class="stinger-blade stinger-blade-trail"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/ui/draft.js"></script>
+</body>
+</html>

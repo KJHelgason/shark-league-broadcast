@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, initial-scale=1">
+  <title>Shark Gaming-Ligaen — Live Broadcast Overlay</title>
+  <link rel="stylesheet" href="/ui/tokens.css">
+  <link rel="stylesheet" href="/ui/overlay.css">
+</head>
+<body>
+  <div id="overlayCanvas" class="overlay-canvas">
+    <!-- Optional debug minimap safe-zone guide (visible only with ?preview=1 or ?debug=backdrop) -->
+    <div class="debug-minimap-guide">
+      RIOT SPECTATOR MINIMAP<br>HARD SAFE ZONE<br>X:1540–1920 · Y:770–1080
+    </div>
+
+    <!-- ==================== 1. TOP-LEFT OBJECTIVE & POWER-PLAY RAIL ==================== -->
+    <aside class="topleft-rail">
+      <div class="timer-strip">
+        <div id="patchPill" class="patch-pill tabular">26.22</div>
+        <div id="topPitPill" class="obj-timer-pill baron">
+          <span class="obj-timer-left">
+            <span id="topPitIco" class="obj-timer-ico"></span>
+            <span id="topPitLabel" class="obj-timer-label">GRUBS</span>
+          </span>
+          <span id="topPitVal" class="obj-timer-val tabular">08:00</span>
+        </div>
+        <div id="drakePill" class="obj-timer-pill drake">
+          <span class="obj-timer-left">
+            <span id="drakeIco" class="obj-timer-ico"></span>
+            <span id="drakeLabel" class="obj-timer-label">INFERNAL DRAGON</span>
+          </span>
+          <span id="drakeVal" class="obj-timer-val tabular">05:00</span>
+        </div>
+      </div>
+
+      <div id="powerPlayCollapse" class="powerplay-collapse">
+        <div class="powerplay-inner">
+          <div id="powerPlayBar" class="powerplay-bar">
+            <div class="pp-top">
+              <span id="ppTitle" class="pp-title">BARON POWER PLAY</span>
+              <span id="ppTeamTag" class="pp-team-tag blue">WHK</span>
+            </div>
+            <div class="pp-mid">
+              <span id="ppTimer" class="pp-timer tabular">02:58</span>
+              <span id="ppGold" class="pp-gold tabular">+0g</span>
+            </div>
+            <div id="ppMeta" class="pp-meta">
+              <span id="ppBuffed">5/5 BUFFED</span>
+              <span id="ppStats">0K · 0T</span>
+            </div>
+            <div class="pp-track">
+              <div id="ppFill" class="pp-fill" style="width:100%;"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ==================== 2. PERSISTENT TOP SCOREBAR (960px WORLDS HUB) ==================== -->
+    <header class="top-scorebar">
+      <div class="scorebar-row1">
+        <div id="sbBlueTeam" class="sb-team blue">
+          <div id="sbBluePips" class="sb-pips blue" title="Series Score"></div>
+          <div id="sbBlueCrest" class="sb-crest"></div>
+          <div class="sb-tag-col">
+            <div id="sbBlueTag" class="sb-tag">WHK</div>
+          </div>
+          <div class="sb-stats">
+            <div class="sb-stat-chip blue tabular" title="Towers">
+              <span id="sbBlueTowers">0</span>
+              <span id="sbBlueTurretIco" class="ico"></span>
+            </div>
+            <div class="sb-gold-wrap blue tabular">
+              <span id="sbBlueGoldIco" class="sb-gold-ico"></span>
+              <span class="sb-gold-num-anchor">
+                <span id="sbBlueGold" class="sb-gold-val">2.5K</span>
+                <span id="sbBlueGoldDiff" class="sb-gold-diff blue"></span>
+              </span>
+            </div>
+            <div id="sbBlueKills" class="sb-kills tabular">0</div>
+          </div>
+        </div>
+
+        <div class="sb-center-crest">
+          <div id="sbLeagueCrest" class="sb-league-crest-box"></div>
+          <div id="sbGameShort" class="game-short">GAME 1 · BO3</div>
+        </div>
+
+        <div id="sbRedTeam" class="sb-team red">
+          <div id="sbRedPips" class="sb-pips red" title="Series Score"></div>
+          <div id="sbRedCrest" class="sb-crest"></div>
+          <div class="sb-tag-col">
+            <div id="sbRedTag" class="sb-tag">MAJ</div>
+          </div>
+          <div class="sb-stats">
+            <div class="sb-stat-chip red tabular" title="Towers">
+              <span id="sbRedTurretIco" class="ico"></span>
+              <span id="sbRedTowers">0</span>
+            </div>
+            <div class="sb-gold-wrap red tabular">
+              <span class="sb-gold-num-anchor">
+                <span id="sbRedGold" class="sb-gold-val">2.5K</span>
+                <span id="sbRedGoldDiff" class="sb-gold-diff red"></span>
+              </span>
+              <span id="sbRedGoldIco" class="sb-gold-ico"></span>
+            </div>
+            <div id="sbRedKills" class="sb-kills tabular">0</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2px Dynamic Gold-Momentum Seam Bar along Row 1 / Row 2 divider -->
+      <div class="gold-seam-track" aria-hidden="true">
+        <div id="goldSeamBlue" class="gold-seam-fill blue" style="width:0%;"></div>
+        <div id="goldSeamRed" class="gold-seam-fill red" style="width:0%;"></div>
+        <div class="gold-seam-center"></div>
+      </div>
+
+      <div class="scorebar-row2">
+        <div class="sb-obj-strip blue">
+          <div id="sbBlueQuests" class="quest-pips" title="2026 Role Quests"></div>
+          <div class="obj-icons-group blue">
+            <span class="grub-slot blue tabular" title="Void Grubs">
+              <span id="sbBlueGrubs">0</span>
+              <span id="sbBlueGrubIco" class="grub-ico"></span>
+            </span>
+            <div id="sbBlueDrakes" class="drake-pips blue"></div>
+          </div>
+        </div>
+
+        <div id="sbClock" class="sb-clock tabular">00:00</div>
+
+        <div class="sb-obj-strip red">
+          <div id="sbRedQuests" class="quest-pips" title="2026 Role Quests"></div>
+          <div class="obj-icons-group red">
+            <span class="grub-slot red tabular" title="Void Grubs">
+              <span id="sbRedGrubIco" class="grub-ico"></span>
+              <span id="sbRedGrubs">0</span>
+            </span>
+            <div id="sbRedDrakes" class="drake-pips red"></div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- ==================== 3. MICRO-TOAST RAIL ==================== -->
+    <div id="microToast" class="micro-toast">
+      <div id="toastIcon" class="toast-icon-wrap"></div>
+      <div class="toast-body">
+        <div id="toastEyebrow" class="toast-eyebrow">ITEM SPIKE</div>
+        <div id="toastTitle" class="toast-title">Trinity Force Completed</div>
+        <div id="toastSub" class="toast-sub">Item Spike · +2.1% Win Prob</div>
+      </div>
+    </div>
+
+    <!-- ==================== 4. TOP-RIGHT CONTEXTUAL CARD (3 PERSISTENT SUB-VIEWS) ==================== -->
+    <aside id="topRightCard" class="topright-card worlds-brackets">
+      <!-- Sub-view 1: Win Probability -->
+      <div id="ctxWinProb" class="ctx-subview">
+        <div class="ctx-head">
+          <span class="ctx-eyebrow">LIVE WIN PROBABILITY</span>
+          <span id="wpPhaseBadge" class="ctx-badge">LIVE</span>
+        </div>
+        <div class="wp-nums">
+          <div class="wp-team-side">
+            <span id="wpBlueTag" class="wp-tag blue">WHK</span>
+            <span id="wpBlueVal" class="wp-big tabular">50%</span>
+          </div>
+          <div class="wp-team-side">
+            <span id="wpRedVal" class="wp-big tabular">50%</span>
+            <span id="wpRedTag" class="wp-tag red">MAJ</span>
+          </div>
+        </div>
+        <div class="wp-bar">
+          <div id="wpBarBlue" class="wp-bar-blue" style="width:50%;"></div>
+        </div>
+        <div class="wp-driver-row">
+          <span id="wpDriver" class="wp-driver-text">Live gold, towers &amp; objective pressure</span>
+          <span id="wpDelta" class="wp-delta tabular pos">Δ +0.0 pp</span>
+        </div>
+      </div>
+
+      <!-- Sub-view 2: Objective Setup -->
+      <div id="ctxObjSetup" class="ctx-subview">
+        <div class="ctx-head">
+          <span class="ctx-eyebrow">OBJECTIVE SETUP</span>
+          <span id="objPrecursor" class="ctx-badge" style="color:var(--gold-bright);">SETUP FORMING</span>
+        </div>
+        <div class="obj-setup-main">
+          <div id="objName" class="obj-setup-name">OBJECTIVE</div>
+          <div id="objEta" class="obj-setup-eta tabular">00:00</div>
+        </div>
+        <div class="obj-setup-grid">
+          <div class="obj-metric-cell">
+            <div class="k">GOLD DIFF</div>
+            <div id="objGoldDiff" class="v tabular">+0g</div>
+          </div>
+          <div class="obj-metric-cell">
+            <div class="k">ULTS READY</div>
+            <div id="objUlts" class="v tabular">5 v 5</div>
+          </div>
+          <div class="obj-metric-cell">
+            <div class="k">FLASHES UP</div>
+            <div id="objFlashes" class="v tabular">5 v 5</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sub-view 3: Featured Player Matchup -->
+      <div id="ctxMatchup" class="ctx-subview">
+        <div class="ctx-head">
+          <span id="matchupEyebrow" class="ctx-eyebrow">FEATURED MATCHUP · SPOTLIGHT</span>
+          <span id="matchupRole" class="ctx-badge">MID</span>
+        </div>
+        <div class="matchup-row">
+          <div class="matchup-player blue">
+            <div id="matchupBluePort" class="matchup-portrait"></div>
+            <div class="matchup-name-col">
+              <div id="matchupBlueName" class="matchup-pname">Player</div>
+              <div id="matchupBlueChamp" class="matchup-cname">Champion</div>
+            </div>
+          </div>
+          <div class="matchup-vs">VS</div>
+          <div class="matchup-player red">
+            <div id="matchupRedPort" class="matchup-portrait"></div>
+            <div class="matchup-name-col">
+              <div id="matchupRedName" class="matchup-pname">Opponent</div>
+              <div id="matchupRedChamp" class="matchup-cname">Champion</div>
+            </div>
+          </div>
+        </div>
+        <div class="matchup-stats-grid">
+          <div class="obj-metric-cell">
+            <div class="k">GOLD DIFF</div>
+            <div id="matchupGoldDiff" class="v tabular">+0g</div>
+          </div>
+          <div class="obj-metric-cell">
+            <div class="k">CS DIFF</div>
+            <div id="matchupCsDiff" class="v tabular">+0</div>
+          </div>
+          <div class="obj-metric-cell">
+            <div class="k">MATCHUP EDGE</div>
+            <div id="matchupWpaEdge" class="v tabular" style="color:var(--gold-bright);">+1.8%</div>
+          </div>
+        </div>
+        <div id="matchupNote" class="matchup-note">Lane Matchup Spotlight</div>
+      </div>
+    </aside>
+
+    <!-- ==================== 5. BOTTOM-CENTER PRIMARY DOCK (X:280..1500, Y:860..1080) ==================== -->
+    <section class="bottom-dock">
+      <!-- VIEW A: Standard 10-Player Scoreboard -->
+      <div id="viewScoreboard" class="dock-view active">
+        <div id="sb10Grid" class="sb10-grid"></div>
+      </div>
+
+      <!-- VIEW B: Teamfight Overlay Strip -->
+      <div id="viewTeamfight" class="dock-view">
+        <div id="tfWrap" class="tf-wrap">
+          <div class="tf-header">
+            <div class="tf-badge"><span class="tf-dot"></span>TEAMFIGHT LIVE</div>
+            <div id="tfSwing" class="tf-swing tabular">COMBAT ACTIVE</div>
+            <div id="tfDuration" class="eyebrow tabular" style="color:var(--text-primary);">00:00</div>
+          </div>
+          <div class="tf-body">
+            <div id="tfBlueCol" class="tf-team-col blue"></div>
+            <div class="dock-mid-divider"></div>
+            <div id="tfRedCol" class="tf-team-col red"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- VIEW C: Post-Fight Damage / Impact Breakdown Card -->
+      <div id="viewPostFight" class="dock-view">
+        <div class="pf-wrap">
+          <div class="pf-header">
+            <div class="pf-title-group">
+              <div id="pfTitle" class="pf-title">FIGHT IMPACT BREAKDOWN</div>
+              <span id="pfModePill" class="pf-mode-pill">EXACT TELEMETRY</span>
+            </div>
+            <div id="pfSummaryPills" class="pf-summary-pills tabular"></div>
+            <div id="pfLegend" class="pf-legend">
+              <span><i class="leg-dot" style="background:var(--dmg-phys);"></i>PHYS</span>
+              <span><i class="leg-dot" style="background:var(--dmg-magic);"></i>MAGIC</span>
+              <span><i class="leg-dot" style="background:var(--dmg-true);"></i>TRUE</span>
+            </div>
+          </div>
+          <div class="pf-body">
+            <div id="pfBlueCol" class="pf-team-col blue"></div>
+            <div class="dock-mid-divider"></div>
+            <div id="pfRedCol" class="pf-team-col red"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- VIEW D: Live Gold Difference Graph -->
+      <div id="viewGoldGraph" class="dock-view">
+        <div class="gg-wrap">
+          <div class="gg-header">
+            <div class="gg-title">TEAM GOLD DIFFERENCE OVER TIME</div>
+            <div id="ggCallouts" class="gg-callouts tabular"></div>
+          </div>
+          <div class="gg-body">
+            <svg id="goldGraphSvg" class="gg-svg" viewBox="0 0 1188 162" preserveAspectRatio="none"></svg>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3-Blade Worlds Metallic Stinger Wipe -->
+    <div id="stingerLayer" class="stinger-layer">
+      <div class="stinger-blade stinger-blade-lead"></div>
+      <div class="stinger-blade stinger-blade-core">
+        <div class="stinger-crest">
+          <div class="stinger-crest-emblem">
+            <img src="/assets/teams/shark_crest.png" alt="Shark Gaming-Ligaen" onerror="this.style.display='none'">
+          </div>
+          <div class="stinger-league">SHARK GAMING-LIGAEN</div>
+          <div class="stinger-sub">INSTANT REPLAY</div>
+        </div>
+      </div>
+      <div class="stinger-blade stinger-blade-trail"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/ui/overlay.js"></script>
+</body>
+</html>

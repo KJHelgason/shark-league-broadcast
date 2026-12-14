@@ -1,0 +1,839 @@
+/* ==========================================================================
+   Single-Caster 2nd-Monitor Control Deck (Companion UI)
+   Includes Auto-Camera Observer (F7), Shark Gaming-Ligaen Div 2 Team Presets,
+   and 22 Modular Broadcast Feature Toggles.
+   ========================================================================== */
+
+html, body {
+  min-height: 100vh;
+  background: #080c15;
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  user-select: auto;
+}
+
+.deck-app {
+  max-width: 1480px;
+  margin: 0 auto;
+  padding: 18px 22px 42px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* Top Status Bar */
+.deck-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 18px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-top: 3px solid var(--gold);
+}
+
+.deck-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.deck-brand h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 28px;
+  letter-spacing: 0.06em;
+  color: var(--text-cream);
+}
+.deck-brand .sub {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.st-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+}
+.st-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+.st-pill.ok .st-dot { background: var(--status-live); box-shadow: 0 0 8px var(--status-live); }
+.st-pill.warn .st-dot { background: var(--status-warn); box-shadow: 0 0 8px rgba(245, 158, 11, 0.5); }
+.st-pill.err .st-dot { background: var(--status-replay); }
+
+.preview-links {
+  display: flex;
+  gap: 8px;
+}
+.link-btn {
+  padding: 7px 12px;
+  background: rgba(43, 127, 255, 0.16);
+  border: 1px solid rgba(43, 127, 255, 0.45);
+  color: var(--blue-bright);
+  font-size: 12px;
+  font-weight: 700;
+  text-decoration: none;
+  border-radius: 3px;
+}
+.link-btn:hover {
+  background: rgba(43, 127, 255, 0.28);
+  color: #fff;
+}
+
+/* Replay Alert Banner (Always visible, glows when Replay Armed/Playing) */
+.replay-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+  background: linear-gradient(90deg, rgba(20, 27, 45, 0.96), rgba(32, 22, 36, 0.96));
+  border: 1px solid var(--border-strong);
+  border-left: 5px solid var(--text-muted);
+  transition: border-color 180ms, box-shadow 180ms;
+}
+.replay-banner.armed {
+  border-left-color: var(--gold-bright);
+  box-shadow: 0 0 26px rgba(232, 194, 102, 0.24);
+}
+.replay-banner.playing {
+  border-left-color: var(--red-bright);
+  box-shadow: 0 0 26px rgba(238, 62, 84, 0.28);
+}
+
+.replay-info {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.replay-state-title {
+  font-family: var(--font-display);
+  font-size: 24px;
+  letter-spacing: 0.05em;
+  color: #fff;
+}
+.replay-state-sub {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.replay-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.btn {
+  cursor: pointer;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 9px 14px;
+  border-radius: 4px;
+  transition: background 140ms, border-color 140ms, transform 100ms;
+}
+.btn:hover { background: #263352; border-color: rgba(255, 255, 255, 0.35); }
+.btn:active { transform: translateY(1px); }
+
+.btn-veto {
+  background: rgba(238, 62, 84, 0.22);
+  border-color: var(--red-primary);
+  color: #fff;
+  padding: 12px 22px;
+  font-size: 15px;
+}
+.btn-veto:hover { background: var(--red-primary); }
+
+.btn-force {
+  background: rgba(232, 194, 102, 0.20);
+  border-color: var(--gold);
+  color: var(--gold-bright);
+  padding: 12px 22px;
+  font-size: 15px;
+}
+.btn-force:hover { background: var(--gold); color: #0b0f19; }
+
+.btn-primary {
+  background: var(--blue-primary);
+  border-color: var(--blue-bright);
+  color: #fff;
+}
+.btn-primary:hover { background: #1c6ae6; }
+
+.btn-danger {
+  background: rgba(238, 62, 84, 0.22);
+  border-color: var(--red-primary);
+  color: #fecdd3;
+}
+.btn-danger:hover { background: var(--red-primary); color: #fff; }
+
+.btn.active-override {
+  background: var(--gold);
+  border-color: var(--gold-bright);
+  color: #0b0f19;
+}
+
+/* Main Dashboard Grid */
+.deck-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 16px;
+}
+
+@media (max-width: 1100px) {
+  .deck-grid { grid-template-columns: 1fr; }
+}
+
+.card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 10px;
+}
+.card-title {
+  font-family: var(--font-display);
+  font-size: 20px;
+  letter-spacing: 0.06em;
+  color: var(--text-cream);
+}
+
+/* Telemetry Meters */
+.meter-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+.meter-box {
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  padding: 10px 12px;
+}
+.meter-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+.meter-val {
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 700;
+  margin-top: 2px;
+  color: #fff;
+}
+.meter-track {
+  margin-top: 6px;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.10);
+  overflow: hidden;
+}
+.meter-fill {
+  height: 100%;
+  background: var(--blue-primary);
+  transition: width 150ms linear;
+}
+.meter-fill.hot { background: var(--red-bright); }
+.meter-fill.lull { background: var(--status-live); }
+
+.slot-table {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+.slot-chip {
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  padding: 8px 10px;
+  font-size: 12px;
+}
+.slot-chip .k { color: var(--text-muted); font-weight: 700; text-transform: uppercase; font-size: 10px; letter-spacing: 0.1em; }
+.slot-chip .v { color: var(--text-primary); font-weight: 700; margin-top: 2px; }
+
+/* ==========================================================================
+   AUTO-CAMERA OBSERVER (F7) CARD
+   ========================================================================== */
+.autocam-card {
+  border-color: rgba(232, 194, 102, 0.35);
+}
+.autocam-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+.autocam-focus-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--gold);
+}
+.autocam-port {
+  width: 48px;
+  height: 48px;
+  border: 1px solid var(--border-gold);
+  background: #0d1322;
+  overflow: hidden;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-size: 18px;
+  color: var(--gold-bright);
+}
+.autocam-port img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.autocam-focus-meta {
+  min-width: 0;
+  flex: 1;
+}
+.autocam-target {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  color: #fff;
+  line-height: 1.05;
+  margin-top: 2px;
+}
+.autocam-reason {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.autocam-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.autocam-mode-group {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.autocam-chips-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+.cam-chip-col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.cam-player-chip {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-left: 3px solid var(--blue-primary);
+  color: var(--text-primary);
+  text-align: left;
+  border-radius: 3px;
+  transition: background 120ms, border-color 120ms, transform 100ms;
+}
+.cam-player-chip.red {
+  border-left-color: var(--red-primary);
+}
+.cam-player-chip:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border-strong);
+}
+.cam-player-chip.focused {
+  border-color: var(--gold-bright);
+  border-left-color: var(--gold-bright);
+  background: rgba(232, 194, 102, 0.14);
+  box-shadow: 0 0 12px rgba(232, 194, 102, 0.22);
+}
+.cam-player-chip.dead {
+  opacity: 0.48;
+  filter: grayscale(0.7);
+}
+.cam-chip-port {
+  width: 26px;
+  height: 26px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.cam-chip-port img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.cam-chip-info {
+  min-width: 0;
+  flex: 1;
+}
+.cam-chip-name {
+  font-size: 12px;
+  font-weight: 700;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cam-chip-sub {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+.cam-chip-score {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 5px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--gold-bright);
+  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   SHARK GAMING-LIGAEN DIV 2 QUICK TEAM PRESET SELECTOR
+   ========================================================================== */
+.team-preset-box {
+  background: linear-gradient(135deg, rgba(43, 127, 255, 0.08), rgba(11, 15, 25, 0.85) 50%, rgba(238, 62, 84, 0.08));
+  border: 1px solid var(--border-gold);
+  padding: 12px 14px;
+  border-radius: 4px;
+}
+.team-preset-row {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 10px;
+  align-items: end;
+}
+.preset-select-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.preset-select-wrap select {
+  flex: 1;
+  min-width: 0;
+}
+.preset-mini-logo {
+  width: 34px;
+  height: 34px;
+  border-radius: 3px;
+  padding: 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+.preset-mini-logo.blue {
+  background: rgba(43, 127, 255, 0.16);
+  border: 1px solid rgba(92, 160, 255, 0.5);
+}
+.preset-mini-logo.red {
+  background: rgba(238, 62, 84, 0.16);
+  border: 1px solid rgba(255, 107, 125, 0.5);
+}
+.preset-mini-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.preset-mini-logo .team-crest {
+  width: 100%;
+  height: 100%;
+  font-size: 11px;
+}
+.preset-swap-btn {
+  padding: 8px 12px;
+  white-space: nowrap;
+}
+
+/* Override Button Grid */
+.override-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+/* Simulation Transport & Chapters */
+.transport-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.chapter-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.chapter-btn {
+  padding: 8px 10px;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.chapter-btn .ct { font-size: 12px; font-weight: 700; color: #fff; }
+.chapter-btn .cs { font-size: 10px; color: var(--text-secondary); }
+
+/* Quick Draft & Match Config Forms */
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.field label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+.field input,
+.field select {
+  background: var(--bg-inset);
+  border: 1px solid var(--border-strong);
+  color: #fff;
+  padding: 7px 10px;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  border-radius: 3px;
+}
+
+.deck-toast {
+  position: fixed;
+  right: 22px;
+  bottom: 22px;
+  background: #141b2d;
+  border: 1px solid var(--gold);
+  color: var(--gold-bright);
+  padding: 10px 16px;
+  font-size: 13px;
+  font-weight: 700;
+  opacity: 0;
+  transform: translateY(10px);
+  transition: opacity 180ms, transform 180ms;
+  pointer-events: none;
+  z-index: 999;
+}
+.deck-toast.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+/* ==========================================================================
+   Series Show Flow Bar, Post-Game Timers, VDO.Ninja & Comms
+   ========================================================================== */
+.showflow-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-gold);
+}
+
+.phase-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.phase-pill-btn {
+  cursor: pointer;
+  padding: 6px 11px;
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  border-radius: 3px;
+  transition: all 140ms;
+}
+.phase-pill-btn:hover {
+  border-color: var(--border-strong);
+  color: #fff;
+}
+.phase-pill-btn.active {
+  background: var(--gold);
+  border-color: var(--gold-bright);
+  color: #0b0f19;
+}
+
+.phase-arrow {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.showflow-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn-gold {
+  background: rgba(232, 194, 102, 0.18);
+  border-color: var(--gold);
+  color: var(--gold-bright);
+}
+.btn-gold:hover {
+  background: var(--gold);
+  color: #0b0f19;
+}
+
+.btn-funny {
+  background: rgba(168, 85, 247, 0.24);
+  border-color: var(--baron-purple);
+  color: #f3e8ff;
+  font-size: 14px;
+  padding: 11px 18px;
+}
+.btn-funny:hover {
+  background: var(--baron-purple);
+  color: #fff;
+}
+
+.timer-hero-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 10px 14px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+}
+.timer-hero-clock {
+  font-family: var(--font-display);
+  font-size: 38px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--gold-bright);
+}
+
+.btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.vdo-url-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vdo-url-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  padding: 6px 10px;
+}
+.vdo-url-row .lbl {
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--gold-bright);
+  min-width: 138px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.vdo-url-row code {
+  flex: 1;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.comms-meter-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+}
+.db-bar-wrap {
+  flex: 1;
+  height: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  border-radius: 2px;
+}
+.db-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #22c55e, #eab308, #ef4444);
+  transition: width 120ms linear;
+}
+
+/* ==========================================================================
+   Broadcast Feature Toggles Panel (22 Pill Switches + Presets)
+   ========================================================================== */
+.toggles-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-gold);
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.toggle-groups-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 1200px) {
+  .toggle-groups-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.toggle-group {
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  padding: 12px 12px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.toggle-group-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--gold-bright);
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.toggle-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.toggle-pill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  padding: 5px 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 4px;
+  transition: border-color 140ms, background 140ms;
+}
+.toggle-pill:hover {
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.06);
+}
+.toggle-pill.is-off {
+  opacity: 0.62;
+}
+.toggle-pill-lbl {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.switch-track {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  flex-shrink: 0;
+  transition: background 160ms;
+}
+.switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 160ms var(--ease-broadcast);
+}
+.toggle-pill.is-on .switch-track {
+  background: var(--status-live);
+  box-shadow: 0 0 10px rgba(34, 197, 94, 0.35);
+}
+.toggle-pill.is-on .switch-thumb {
+  transform: translateX(16px);
+}
+
+.btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+  filter: grayscale(0.6);
+}
