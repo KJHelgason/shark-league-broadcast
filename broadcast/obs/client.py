@@ -43,7 +43,7 @@ class OBSWebSocketClient:
         self._pending: Dict[str, asyncio.Future[Dict[str, Any]]] = {}
         self._event_callbacks: List[EventCallback] = []
         self._connected: bool = False
-        self._current_scene: str = self.config.scene_live
+        self._current_scene: str = ""
         self._replay_buffer_active: bool = False
         self._last_saved_path: Optional[str] = None
         self._recent_calls: List[str] = []
@@ -51,6 +51,10 @@ class OBSWebSocketClient:
     @property
     def connected(self) -> bool:
         return self._connected
+
+    @property
+    def current_scene(self) -> str:
+        return self._current_scene
 
     def on_event(self, cb: EventCallback) -> None:
         self._event_callbacks.append(cb)
@@ -91,6 +95,20 @@ class OBSWebSocketClient:
             self._connected = True
             self._reader_task = asyncio.create_task(self._read_loop())
             self._record_call(f"Connected ({uri})")
+            # Query OBS's real current program scene & replay buffer state so we never skip a switch
+            try:
+                sc_data = await self.request("GetCurrentProgramScene", timeout=2.0)
+                live_scene = sc_data.get("currentProgramSceneName") or sc_data.get("sceneName") or ""
+                if live_scene:
+                    self._current_scene = str(live_scene)
+            except Exception:
+                self._current_scene = ""
+            try:
+                rb_data = await self.request("GetReplayBufferStatus", timeout=2.0)
+                if "outputActive" in rb_data:
+                    self._replay_buffer_active = bool(rb_data["outputActive"])
+            except Exception:
+                pass
             return True
         except Exception as exc:
             self._connected = False
@@ -216,10 +234,17 @@ class OBSWebSocketClient:
         )
 
     async def set_current_scene_transition(self, transition_name: str) -> None:
-        await self.request(
-            "SetCurrentSceneTransition",
-            {"transitionName": transition_name},
-        )
+        if not transition_name:
+            return
+        try:
+            await self.request(
+                "SetCurrentSceneTransition",
+                {"transitionName": transition_name},
+            )
+        except Exception:
+            # Optional custom stinger/transition may not exist in user's OBS collection;
+            # keep OBS's active Fade/Cut transition and never block SetCurrentProgramScene!
+            pass
 
     async def set_current_program_scene(self, scene_name: str) -> None:
         await self.request(
@@ -254,11 +279,11 @@ class OBSWebSocketClient:
         return mapping.get(phase, self.config.scene_live)
 
     async def switch_scene(self, scene_name: str, *, use_stinger: bool = True) -> None:
-        if scene_name == self._current_scene:
+        if self._current_scene and scene_name == self._current_scene:
             return
-        if use_stinger:
+        if use_stinger and self.config.stinger_transition:
             await self.set_current_scene_transition(self.config.stinger_transition)
-        else:
+        elif self.config.default_transition:
             await self.set_current_scene_transition(self.config.default_transition)
         await self.set_current_program_scene(scene_name)
 

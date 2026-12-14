@@ -671,6 +671,7 @@ class BroadcastServerApp:
         self._last_replay_selection_name: Optional[str] = None
         self._last_replay_sel_poll_wall: float = 0.0
         self._camera_riot_directed: bool = False
+        self._was_liveclient_active: bool = False
         self._manual_phase_lock: Optional[str] = None
         self._external_draft_wf: Any = None
         self._loading_state: LoadingScreenState = LoadingScreenState(
@@ -1456,6 +1457,11 @@ class BroadcastServerApp:
             and frame.source_health.get("liveclient", False)
             and len(frame.players) >= 10
         )
+        # Rising edge: a brand-new live game / replay just connected -> clear any stale pre-game/loading manual lock!
+        if liveclient_active and not self._was_liveclient_active:
+            if self._manual_phase_lock in ("pregame", "draft", "loading", "awaiting_next_draft"):
+                self._manual_phase_lock = None
+        self._was_liveclient_active = liveclient_active
 
         # Unconditional live-mode transition: whenever LiveClient is up with 10 players
         # (and no manual caster phase lock is set), ALWAYS move pregame/draft/loading/
