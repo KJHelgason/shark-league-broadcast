@@ -60,6 +60,23 @@ Double-click **`3_TEST_SIMULATION.bat`**.
 
 ---
 
+## 2-Caster Setup (1 Host Livestreaming + 1 Remote Co-Caster)
+
+Only **Caster 1 (Host)** needs to run this app, League Spectator, and OBS. **Caster 2 (Co-Caster)** installs **nothing**.
+
+### Caster 1 (Host)
+1. **Monitor 1 (`1920×1080`):** Leave **League of Legends Spectator (Borderless)** clean and unobstructed so OBS Game Capture and the Rust CV engine read sidebars & minimap cleanly.
+2. **Monitor 2:** Right-click the OBS Preview → **`Fullscreen Projector (Preview)`** → **Monitor 2** (or **Windowed Projector (Preview)** beside the Companion Deck) so you watch the exact Worlds broadcast — overlays, post-fight damage graphs, instant replays, and scene cuts — at 60 fps with ~1 frame latency.
+3. **Share the feed with Caster 2:** In your Discord voice channel, click **Share Screen** → select the **OBS Projector** window at **1080p 60 fps**.
+   - *No-echo tip:* In OBS, capture League sound with **Application Audio Capture** (instead of full Desktop Audio) or share **OBS Virtual Camera** so Caster 2 never hears their own Discord voice echoed back.
+4. **Add Caster 2's webcam:** Copy the **VDO.Ninja Push Link** from the Companion Deck, send it to Caster 2, switch the Companion Deck to **`2 Cams`**, and make sure `VDO_CoCaster_Cam` is visible (eye icon ON) in `Scene_PreGame`, `Scene_Draft`, and `Scene_PostGame`.
+
+### Caster 2 (Co-Caster — Zero Install!)
+1. Join the Discord call and watch Caster 1's **OBS Projector** screenshare (~150 ms latency — you see the exact Worlds HUD, draft, damage charts, and instant replays in sync).
+2. Open the **VDO.Ninja link** from Caster 1 in Chrome/Edge and allow camera access (keep microphone muted in VDO.Ninja since voice goes through Discord).
+
+---
+
 ## Troubleshooting
 - **Need to change your OBS WebSocket password?** Delete `obs_local.json` (or run `2_START_LIVE.bat --reset-obs`).
 - **Want to run without Screen CV (API-only mode)?** Launch `2_START_LIVE.bat --no-cv`.
