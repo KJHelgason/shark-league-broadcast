@@ -54,8 +54,17 @@ SKIRMISH_MAX_HEIGHT_Y = 2850.0 # Cap skirmish / deadly-fight overhead height
 TEAMFIGHT_MAX_HEIGHT_Y = 3050.0 # Cap true 5v5 teamfight overhead height
 COMBAT_ENGAGED_ENEMY_RADIUS = 0.115  # Champion is actively engaged if enemy <= 0.115 (~1700u)
 COMBAT_CORE_RADIUS = 0.130           # Keep fight box tight around active combat core (~1930u)
-HUD_CENTER_Z_FACTOR = 0.720    # 56-deg pitch + 224px bottom dock -> centers Top/Mid/Bot at Y~440-480px
-SOUTH_SAFE_Z_FACTOR = 0.413    # South viewport margin so bottom support never clips behind HUD
+HUD_CENTER_Z_FACTOR = 0.692    # Harmonious 56-deg pitch centering across Top/Mid/Bot (above 224px bottom dock)
+SOUTH_SAFE_Z_FACTOR = 0.352    # Only nudge south if a champion would genuinely approach Y=856 scoreboard
+BOT_ALCOVE_MIN_Z = 1050.0      # Champion inside Bot alcove if min_z < 1050 or max_x > 13700
+BOT_ALCOVE_MAX_X = 13700.0
+BOT_INTERIOR_MAX_X = 13250.0   # Clamp Bot lane aim point inward off empty bottom-right wall/alcove
+BOT_INTERIOR_MIN_Z = 1650.0
+TOP_ALCOVE_MIN_X = 1050.0      # Champion inside Top alcove if min_x < 1050 or max_z > 13700
+TOP_ALCOVE_MAX_Z = 13700.0
+TOP_INTERIOR_MIN_X = 1850.0    # Clamp Top lane aim point inward off outer top-left wall/alcove
+TOP_INTERIOR_MAX_Z = 13150.0
+TOP_CORRIDOR_CENTER = (2400.0, 12650.0)  # Top lane center wave-clash corridor for solo-laner bias
 # Inside Riot's exact 255x255 minimap square (1654, 812, 1909, 1067), playable terrain has
 # ~7px (0.0275 norm) black padding on all 4 edges -> unpad to true [0..14870] world coords!
 MINIMAP_BORDER_PAD_NORM = 0.0275
@@ -1003,6 +1012,8 @@ class AutoCameraDirector:
         world_pts = [_norm_to_world((float(pt[0]), float(pt[1]))) for pt in pts_norm]
         xs = [wp[0] for wp in world_pts]
         zs = [wp[1] for wp in world_pts]
+        min_x_all, max_x_all = min(xs), max(xs)
+        min_z_all, max_z_all = min(zs), max(zs)
         if weights and len(weights) == len(xs):
             ws = [max(0.0, float(w)) for w in weights]
             w_sum = sum(ws)
@@ -1025,12 +1036,34 @@ class AutoCameraDirector:
             span_z = max(zs) - min(zs)
             min_z = min(zs)
 
+        # Harmonious Lane-Edge / Alcove Interior Framing:
+        # Never waste half the screen on empty Bot/Top alcoves or outer map walls UNLESS
+        # a champion is actually standing inside the alcove!
+        top_lane_corridor_boost = False
+        if cx > 8500.0 and cz < 4800.0:
+            # Bot lane (lower-right corner)
+            in_bot_alcove = (min_z_all < BOT_ALCOVE_MIN_Z) or (max_x_all > BOT_ALCOVE_MAX_X)
+            if not in_bot_alcove:
+                cx = min(cx, BOT_INTERIOR_MAX_X)
+                cz = max(cz, BOT_INTERIOR_MIN_Z)
+        elif cx < 5500.0 and cz > 9200.0:
+            # Top lane (upper-left corner)
+            in_top_alcove = (min_x_all < TOP_ALCOVE_MIN_X) or (max_z_all > TOP_ALCOVE_MAX_Z)
+            if not in_top_alcove:
+                if len(world_pts) == 1 and not in_fight and not teamfight_active:
+                    # Gently bias solo Top laner 25% toward Top wave-clash corridor so lane stays rich
+                    cx = 0.75 * cx + 0.25 * TOP_CORRIDOR_CENTER[0]
+                    cz = 0.75 * cz + 0.25 * TOP_CORRIDOR_CENTER[1]
+                    top_lane_corridor_boost = True
+                cx = max(cx, TOP_INTERIOR_MIN_X)
+                cz = min(cz, TOP_INTERIOR_MAX_Z)
+
         desired_fov = 48.0 if teamfight_active else (47.0 if in_fight else 46.0)
         # Safe viewport ground bounds calibrated to 56 deg pitch & 46 deg vFOV
         fov_scale = math.tan(math.radians(desired_fov * 0.5)) / math.tan(math.radians(23.0))
         req_y_x = (span_x + 700.0) / (1.365 * fov_scale)
         req_y_z = (span_z + 500.0) / (0.860 * fov_scale)
-        base_y = 2800.0 if teamfight_active else (2550.0 if in_fight else 2150.0)
+        base_y = 2800.0 if teamfight_active else (2550.0 if in_fight else (2250.0 if top_lane_corridor_boost else 2150.0))
         calm_cap = BOT_2V2_MAX_HEIGHT_Y if is_bot_2v2 else LANING_MAX_HEIGHT_Y
         max_y = TEAMFIGHT_MAX_HEIGHT_Y if teamfight_active else (SKIRMISH_MAX_HEIGHT_Y if in_fight else calm_cap)
         raw_y = max(base_y, min(max_y, max(req_y_x, req_y_z)))
@@ -1051,13 +1084,12 @@ class AutoCameraDirector:
         else:
             target_y = raw_y
 
-        # HUD-compensated camera Z: centers lane action at Y=468px (above 224px bottom dock)
-        # + southern foreshortening clamp so bottommost support never clips behind scoreboard
+        # Harmonious HUD-compensated camera Z: centers Top/Mid/Bot in [80..856px] above bottom dock
+        # + gentle south-margin clamp ONLY if a champion would genuinely approach Y=856 scoreboard
         cam_z = cz - target_y * HUD_CENTER_Z_FACTOR
         south_clamp = min_z - target_y * SOUTH_SAFE_Z_FACTOR
         if south_clamp < cam_z:
-            # Blend smoothly toward southern clamp (keep northernmost champion inside top bar)
-            cam_z = max(south_clamp, cz - target_y * 0.90)
+            cam_z = max(south_clamp, cz - target_y * 0.79)
         cam_z = max(-800.0, cam_z)
 
         # Live path: hand off to the rolling-horizon C++ /replay/sequence (or 60Hz fallback) thread!

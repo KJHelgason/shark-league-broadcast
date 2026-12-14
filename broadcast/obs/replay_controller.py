@@ -15,15 +15,16 @@ Lifecycle:
 from __future__ import annotations
 
 import asyncio
+import collections
 import logging
 import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Protocol
+from typing import Any, Callable, Deque, Dict, List, Optional, Protocol, Tuple
 
 from broadcast.director.teamfight import FightEvent
-from broadcast.schema import GameEvent, OBSConfig, OBSStatus, ReplayState, TelemetryFrame
+from broadcast.schema import GameEvent, OBSConfig, OBSStatus, PlayerFrame, ReplayState, TelemetryFrame
 
 logger = logging.getLogger("broadcast.obs.replay_controller")
 
@@ -96,22 +97,27 @@ class InstantReplayController:
             self.state = ReplayState(status="idle")
 
     def _archive_clip(self, fight_id: str, saved_path: Optional[str]) -> Optional[str]:
-        """Archive a saved OBS replay clip so MontageBuilder can stitch post-game reels."""
+        """Archive a saved OBS replay clip and ALWAYS return an absolute path OBS can open."""
         if not saved_path:
             return None
-        final_path = str(saved_path)
-        src = Path(saved_path)
+        raw_str = str(saved_path).strip()
+        if not raw_str:
+            return None
+        final_path = raw_str.replace("\\", "/")
+        src = Path(raw_str)
         if src.exists() and src.is_file():
+            abs_src = src.resolve()
+            final_path = abs_src.as_posix()
             try:
-                archive_dir = Path(self.config.highlight_archive_dir)
+                archive_dir = Path(self.config.highlight_archive_dir).resolve()
                 archive_dir.mkdir(parents=True, exist_ok=True)
-                ext = src.suffix or ".mkv"
-                dst = archive_dir / f"{fight_id}{ext}"
-                if src.resolve() != dst.resolve():
-                    shutil.copy2(src, dst)
-                final_path = str(dst)
+                ext = abs_src.suffix or ".mp4"
+                dst = (archive_dir / f"{fight_id}{ext}").resolve()
+                if abs_src != dst:
+                    shutil.copy2(abs_src, dst)
+                final_path = dst.as_posix()
             except Exception:
-                final_path = str(saved_path)
+                final_path = abs_src.as_posix()
         self.archived_clips[fight_id] = final_path
         if self.on_clip_archived is not None:
             try:
@@ -120,6 +126,24 @@ class InstantReplayController:
                 pass
         return final_path
 
+    def _resolve_playable_clip_path(self, clip_path: Optional[str]) -> Optional[str]:
+        """Resolve clip_path to an OBS-safe absolute path, verifying existence on disk for real OBS."""
+        if not clip_path or not str(clip_path).strip():
+            return None
+        raw = str(clip_path).strip()
+        p = Path(raw)
+        is_real_obs = hasattr(self.obs, "request")
+        if p.exists() and p.is_file():
+            abs_p = p.resolve()
+            if is_real_obs and abs_p.stat().st_size <= 1024:
+                return None
+            return abs_p.as_posix()
+        if is_real_obs:
+            # Real OBS cannot open a missing/non-existent file -> refuse launching blank Scene_Replay
+            return None
+        # MockOBSClient virtual clip path (e.g. C:/Broadcast/Replays/replay_001.mkv)
+        return raw.replace("\\", "/")
+
     def reset(self) -> None:
         self.state = ReplayState()
         self._queued: Optional[_QueuedClip] = None
@@ -127,12 +151,45 @@ class InstantReplayController:
         self._countdown_end_s: float = 0.0
         self._play_started_s: float = 0.0
         self._play_started_wall: float = 0.0
+        self._manual_launch_wall: float = 0.0
+        self._manual_launch_game_s: float = -999.0
         self._last_replay_end_s: float = -999.0
         self._last_game_s: float = 0.0
         self._abort_clear_at_s: float = 0.0
         self._media_ended_flag: bool = False
         self._launching: bool = False
         self._finishing: bool = False
+        self._play_hp_hist: Deque[Tuple[float, Dict[int, float]]] = collections.deque()
+
+    def _count_sides_taking_damage(self, t: float, players: List[PlayerFrame]) -> Tuple[int, int]:
+        """Count alive blue & red champions taking >= 5% HP drop within a rolling 2.0s window."""
+        curr: Dict[int, float] = {
+            p.slot: float(p.hp_pct)
+            for p in players
+            if not p.is_dead and float(p.hp_pct) > 0.0
+        }
+        self._play_hp_hist.append((t, curr))
+        while self._play_hp_hist and (t - self._play_hp_hist[0][0]) > 2.05:
+            self._play_hp_hist.popleft()
+        if len(self._play_hp_hist) < 2:
+            return 0, 0
+
+        blue_dmg = 0
+        red_dmg = 0
+        for p in players:
+            if p.is_dead or p.slot not in curr:
+                continue
+            now_hp = curr[p.slot]
+            peak_hp = max(
+                (snap[p.slot] for _, snap in self._play_hp_hist if p.slot in snap),
+                default=now_hp,
+            )
+            if (peak_hp - now_hp) >= 0.05:
+                if p.team == "blue":
+                    blue_dmg += 1
+                else:
+                    red_dmg += 1
+        return blue_dmg, red_dmg
 
     async def _on_obs_event(self, ev_type: str, ev_data: dict[str, Any]) -> None:
         if ev_type == "ReplayBufferSaved":
@@ -143,6 +200,20 @@ class InstantReplayController:
                 self.state.clip_path = self._queued.clip_path
         elif ev_type == "MediaInputPlaybackEnded":
             if ev_data.get("inputName") == self.config.replay_media_input:
+                # Ignore stale MediaInputPlaybackEnded fired by OBS during file swap / first 1.5s!
+                wall_elapsed_ms = (
+                    (time.monotonic() - self._play_started_wall) * 1000.0
+                    if self._play_started_wall > 0.0
+                    else 0.0
+                )
+                if self._launching or self.state.status != "playing" or wall_elapsed_ms < 1500.0:
+                    logger.debug(
+                        "Ignoring early/stale MediaInputPlaybackEnded (launching=%s, status=%s, elapsed=%.0fms)",
+                        self._launching,
+                        self.state.status,
+                        wall_elapsed_ms,
+                    )
+                    return
                 self._media_ended_flag = True
 
     def compute_trim(self, fight_dur_s: float) -> tuple[int, int]:
@@ -212,16 +283,26 @@ class InstantReplayController:
             self.state = ReplayState(status="idle", abort_reason=reason)
 
     async def _save_and_wait_clip_path(self, fight_id: str) -> Optional[str]:
-        """Request SaveReplayBuffer and wait briefly for OBS to flush the MP4 path."""
+        """Request SaveReplayBuffer and wait briefly for OBS to flush a valid MP4 path."""
+        is_real_obs = hasattr(self.obs, "request")
         prev_path = getattr(self.obs, "_last_saved_path", None)
+        if is_real_obs and not getattr(self.obs, "_replay_buffer_active", True):
+            try:
+                await self.obs.start_replay_buffer()
+            except Exception as exc:
+                logger.warning("Auto StartReplayBuffer warning: %s", exc)
         try:
             await self.obs.save_replay_buffer()
         except Exception as exc:
             logger.warning("SaveReplayBuffer warning: %s", exc)
+            if is_real_obs:
+                try:
+                    await self.obs.start_replay_buffer()
+                except Exception:
+                    pass
 
-        is_real_obs = hasattr(self.obs, "request")
         path: Optional[str] = None
-        attempts = 8 if is_real_obs else 1
+        attempts = 10 if is_real_obs else 1
         for i in range(attempts):
             if is_real_obs and i > 0:
                 await asyncio.sleep(0.15)
@@ -229,11 +310,19 @@ class InstantReplayController:
                 fetched = await self.obs.get_last_replay_buffer_replay()
             except Exception:
                 fetched = None
-            if fetched and (not is_real_obs or fetched != prev_path or i >= attempts - 1):
-                path = fetched
-                break
+            if fetched:
+                if not is_real_obs:
+                    path = fetched
+                    break
+                p_f = Path(str(fetched))
+                if p_f.is_file() and p_f.stat().st_size > 1024 and (
+                    fetched != prev_path or i >= attempts - 1
+                ):
+                    path = fetched
+                    break
         if not path and prev_path:
-            path = str(prev_path)
+            if not is_real_obs or (Path(str(prev_path)).is_file() and Path(str(prev_path)).stat().st_size > 1024):
+                path = str(prev_path)
         return self._archive_clip(fight_id, path) if path else None
 
     async def force_now(self, t_game_s: Optional[float] = None) -> bool:
@@ -267,8 +356,11 @@ class InstantReplayController:
             saved_path = await self._save_and_wait_clip_path(clip.fight_id)
             if saved_path:
                 clip.clip_path = saved_path
-        await self._launch_replay(clip, t)
-        return True
+        elif not self._resolve_playable_clip_path(clip.clip_path):
+            saved_path = await self._save_and_wait_clip_path(clip.fight_id)
+            if saved_path:
+                clip.clip_path = saved_path
+        return await self._launch_replay(clip, t, manual=True)
 
     # ------------------------------------------------------------------
     # Main 10 Hz Tick
@@ -299,23 +391,11 @@ class InstantReplayController:
         if self.state.status == "aborted" and t >= self._abort_clear_at_s:
             self.state = ReplayState(status="idle")
 
-        # 1. ACTIVE PLAYBACK -> check HARD AUTO-ABORT or clean completion
+        # 1. ACTIVE PLAYBACK -> check HARD AUTO-ABORT (2+ blue AND 2+ red taking damage) or completion
         if self.state.status == "playing":
-            urgent_event = any(
-                ev.event_name in ("ChampionKill", "BaronKill", "DragonKill", "HeraldKill")
-                for ev in events
-            )
-            re_engage = (
-                combat_intensity >= 0.50
-                or urgent_event
-                or multi_champ_hp_drop >= 2
-            )
-            if re_engage:
-                why = (
-                    "New kill/objective during replay"
-                    if urgent_event
-                    else f"Live re-engage detected (I={combat_intensity:.2f})"
-                )
+            blue_dmg, red_dmg = self._count_sides_taking_damage(t, frame.players)
+            if blue_dmg >= 2 and red_dmg >= 2:
+                why = f"Live teamfight breaking out ({blue_dmg}v{red_dmg} taking damage)"
                 await self._abort_replay(t, reason=why)
                 return self.state
 
@@ -331,7 +411,8 @@ class InstantReplayController:
                 self.state.progress_pct = round(
                     min(1.0, elapsed_ms / float(self.state.play_window_ms)), 3
                 )
-            if self._media_ended_flag or elapsed_ms >= self.state.play_window_ms:
+            media_done = self._media_ended_flag and wall_elapsed_ms >= 1500.0
+            if media_done or elapsed_ms >= self.state.play_window_ms:
                 await self._finish_replay(t)
             return self.state
 
@@ -405,22 +486,49 @@ class InstantReplayController:
     # OBS Execution Helpers
     # ------------------------------------------------------------------
 
-    async def _launch_replay(self, clip: _QueuedClip, t_game_s: float) -> None:
+    async def _launch_replay(
+        self, clip: _QueuedClip, t_game_s: float, *, manual: bool = False
+    ) -> bool:
         if self._launching or self.state.status == "playing":
-            return
+            return True
+
+        playable_path = self._resolve_playable_clip_path(clip.clip_path)
+        if not playable_path:
+            # Never switch OBS to a blank Scene_Replay when no saved clip exists!
+            if hasattr(self.obs, "request") and not getattr(self.obs, "_replay_buffer_active", True):
+                try:
+                    await self.obs.start_replay_buffer()
+                except Exception:
+                    pass
+            self._queued = None
+            self.state = ReplayState(
+                status="idle",
+                abort_reason="Start Replay Buffer in OBS first (no saved replay clip)",
+            )
+            logger.warning("Skipping replay launch: no playable clip file (%r)", clip.clip_path)
+            return False
+
+        clip.clip_path = playable_path
 
         # Lock state BEFORE first await so 10 Hz tick() can NEVER re-enter or spam OBS!
         self._launching = True
         self._media_ended_flag = False
+        self._play_hp_hist.clear()
         self._play_started_s = t_game_s
         self._play_started_wall = time.monotonic()
+        if manual:
+            self._manual_launch_wall = self._play_started_wall
+            self._manual_launch_game_s = t_game_s
+        else:
+            self._manual_launch_wall = 0.0
+            self._manual_launch_game_s = -999.0
         self._last_saved_clip = clip
         self._queued = None
         self.state = ReplayState(
             status="playing",
             fight_id=clip.fight_id,
             fight_timestamp_s=clip.t_start_s,
-            clip_path=clip.clip_path,
+            clip_path=playable_path,
             seek_start_ms=clip.seek_start_ms,
             play_window_ms=clip.play_window_ms,
             elapsed_ms=0,
@@ -432,24 +540,22 @@ class InstantReplayController:
         )
 
         try:
-            if clip.clip_path:
-                norm_path = str(clip.clip_path).replace("\\", "/")
-                try:
-                    await self.obs.set_input_settings(
-                        self.config.replay_media_input,
-                        {
-                            "local_file": norm_path,
-                            "is_local_file": True,
-                            "speed_percent": self.config.replay_speed_pct,
-                            "restart_on_activate": True,
-                            "looping": False,
-                            "close_when_inactive": True,
-                            "clear_on_media_end": False,
-                            "hw_decode": True,
-                        },
-                    )
-                except Exception as exc:
-                    logger.warning("OBS SetInputSettings warning: %s", exc)
+            try:
+                await self.obs.set_input_settings(
+                    self.config.replay_media_input,
+                    {
+                        "local_file": playable_path,
+                        "is_local_file": True,
+                        "speed_percent": self.config.replay_speed_pct,
+                        "restart_on_activate": True,
+                        "looping": False,
+                        "close_when_inactive": True,
+                        "clear_on_media_end": False,
+                        "hw_decode": True,
+                    },
+                )
+            except Exception as exc:
+                logger.warning("OBS SetInputSettings warning: %s", exc)
 
             try:
                 await self.obs.set_current_scene_transition(self.config.stinger_transition)
@@ -472,7 +578,7 @@ class InstantReplayController:
             seek_ms = max(0, int(clip.seek_start_ms))
             if hasattr(self.obs, "request"):
                 media_dur_ms: Optional[int] = None
-                for _ in range(6):
+                for _ in range(10):
                     try:
                         ms = await self.obs.request(
                             "GetMediaInputStatus",
@@ -481,10 +587,16 @@ class InstantReplayController:
                         )
                         if isinstance(ms, dict):
                             dur = ms.get("mediaDuration")
+                            cur = ms.get("mediaCursor")
                             mstate = str(ms.get("mediaState") or "")
                             if dur and int(dur) > 0:
                                 media_dur_ms = int(dur)
-                            if mstate == "OBS_MEDIA_STATE_PLAYING" and media_dur_ms:
+                            if (
+                                mstate == "OBS_MEDIA_STATE_PLAYING"
+                                and media_dur_ms
+                                and cur is not None
+                                and int(cur) >= 80
+                            ):
                                 break
                     except Exception:
                         break
@@ -506,8 +618,12 @@ class InstantReplayController:
                 except Exception as retry_exc:
                     logger.warning("SetMediaInputCursor retry warning (continuing playback): %s", retry_exc)
 
-            # Anchor wall-clock playback timer right after seek settles
+            # Anchor wall-clock playback timer right after seek settles & discard any stale EOF event
             self._play_started_wall = time.monotonic()
+            if manual:
+                self._manual_launch_wall = self._play_started_wall
+            self._media_ended_flag = False
+            return True
         finally:
             self._launching = False
 

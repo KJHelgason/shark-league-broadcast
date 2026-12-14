@@ -744,10 +744,29 @@ def test_instant_replay_capture_lull_launch_veto_force_and_hard_abort():
         assert "SetCurrentProgramScene" in req_names
         assert "SetMediaInputCursor" in req_names
 
-        # Test HARD AUTO-ABORT on live re-engage (I(t) >= 0.50)
-        st_abort = await rc.tick(_make_frame(1027.0), [], combat_intensity=0.72, p_lull=0.10)
+        # Test HARD AUTO-ABORT rule:
+        # 1) Baseline HP tick at t=1025.5
+        st_b = await rc.tick(_make_frame(1025.5, players=_make_players(hp_map={i: 1.0 for i in range(10)})), [], combat_intensity=0.65, p_lull=0.10)
+        assert st_b.status == "playing"
+
+        # 2) 1v1 trade (slot 2 vs slot 7) & 2-on-1 poke (slots 2,3 vs slot 7) MUST NOT abort even at high combat_intensity!
+        st_1v1 = await rc.tick(_make_frame(1026.0, players=_make_players(hp_map={2: 0.70, 7: 0.72})), [], combat_intensity=0.72, p_lull=0.10)
+        assert st_1v1.status == "playing"
+        assert obs.current_scene == obs.config.scene_replay
+
+        st_2v1 = await rc.tick(_make_frame(1026.5, players=_make_players(hp_map={2: 0.68, 3: 0.80, 7: 0.65})), [], combat_intensity=0.75, p_lull=0.10)
+        assert st_2v1.status == "playing"
+        assert obs.current_scene == obs.config.scene_replay
+
+        # 3) Real multi-man fight breaking out (2+ blue AND 2+ red taking >=5% HP damage within 2s) -> HARD AUTO-ABORT!
+        st_abort = await rc.tick(
+            _make_frame(1027.0, players=_make_players(hp_map={2: 0.68, 3: 0.80, 7: 0.65, 8: 0.78})),
+            [],
+            combat_intensity=0.72,
+            p_lull=0.10,
+        )
         assert st_abort.status == "aborted"
-        assert st_abort.abort_reason and "re-engage" in st_abort.abort_reason.lower()
+        assert st_abort.abort_reason and "teamfight" in st_abort.abort_reason.lower()
         assert obs.current_scene == obs.config.scene_live
         assert any(
             c["request"] == "TriggerMediaInputAction"
@@ -821,6 +840,61 @@ def test_instant_replay_no_reentrancy_loop_and_cursor_error_recovery():
         st_fin = await rc.tick(_make_frame(517.2), [], combat_intensity=0.05, p_lull=0.85)
         assert st_fin.status == "idle"
         assert obs.current_scene == obs.config.scene_live
+
+    asyncio.run(_run())
+
+
+def test_instant_replay_absolute_path_early_eof_guard_and_missing_clip(tmp_path: Path):
+    """Verify _archive_clip returns absolute path, early MediaInputPlaybackEnded is ignored, and missing clip never flashes Scene_Replay."""
+
+    class _NoClipOBS(MockOBSClient):
+        async def save_replay_buffer(self) -> None:
+            self._log("SaveReplayBuffer", {"savedReplayPath": None})
+
+        async def get_last_replay_buffer_replay(self) -> Optional[str]:
+            self._log("GetLastReplayBufferReplay")
+            return None
+
+    class _EarlyEofOBS(MockOBSClient):
+        async def set_input_settings(self, input_name: str, input_settings: dict, *, overlay: bool = True) -> None:
+            await super().set_input_settings(input_name, input_settings, overlay=overlay)
+            # Simulate OBS firing MediaInputPlaybackEnded for previous clip during file swap!
+            await self._emit("MediaInputPlaybackEnded", {"inputName": input_name})
+
+    async def _run():
+        # 1. _archive_clip MUST return an absolute path (even when highlight_archive_dir is relative!)
+        src_clip = tmp_path / "Replay 2026.mp4"
+        src_clip.write_bytes(b"FAKE_MP4_DATA" * 200)
+        obs0 = MockOBSClient(OBSConfig(highlight_archive_dir=str(tmp_path / "clips")))
+        rc0 = InstantReplayController(obs=obs0, config=obs0.config)
+        archived = rc0._archive_clip("pick_001", str(src_clip))
+        assert archived is not None
+        assert Path(archived).is_absolute() and Path(archived).is_file()
+
+        # 2. force_now() with NO saved clip path stays cleanly on Scene_Live with helpful abort_reason
+        obs_empty = _NoClipOBS(OBSConfig())
+        rc_empty = InstantReplayController(obs=obs_empty, config=obs_empty.config)
+        launched = await rc_empty.force_now(t_game_s=300.0)
+        assert launched is False
+        assert rc_empty.state.status == "idle"
+        assert rc_empty.state.abort_reason and "replay buffer" in rc_empty.state.abort_reason.lower()
+        assert obs_empty.current_scene == obs_empty.config.scene_live
+        assert not any(
+            c["request"] == "SetCurrentProgramScene" and c["data"].get("sceneName") == obs_empty.config.scene_replay
+            for c in obs_empty.calls
+        )
+
+        # 3. MediaInputPlaybackEnded fired during _launch_replay() OR < 1.5s into playback MUST NOT cancel replay
+        obs_eof = _EarlyEofOBS(OBSConfig())
+        rc_eof = InstantReplayController(obs=obs_eof, config=obs_eof.config)
+        ok = await rc_eof.force_now(t_game_s=600.0)
+        assert ok is True
+        assert rc_eof.state.status == "playing"
+        # Fire another early EOF right after launch (< 1.5s) -> still ignored!
+        await obs_eof._emit("MediaInputPlaybackEnded", {"inputName": obs_eof.config.replay_media_input})
+        st1 = await rc_eof.tick(_make_frame(600.5), [], combat_intensity=0.80, p_lull=0.05)
+        assert st1.status == "playing"
+        assert obs_eof.current_scene == obs_eof.config.scene_replay
 
     asyncio.run(_run())
 
@@ -1194,6 +1268,72 @@ def test_auto_camera_worlds_opening_fountain_intro_and_invade_preempt():
     assert "Deadly" in st_inv.reason
     assert api_inv.pos_calls[-1]["x"] == pytest.approx(0.495 * 14870.0, abs=1000.0)
     assert api_inv.pos_calls[-1]["y"] > 2150.0
+
+
+def test_auto_camera_lane_framing_harmony_and_alcove_avoidance():
+    import math
+    from broadcast.director.auto_camera import (
+        BOT_INTERIOR_MAX_X,
+        BOT_INTERIOR_MIN_Z,
+        HUD_CENTER_Z_FACTOR,
+        TOP_INTERIOR_MAX_Z,
+        TOP_INTERIOR_MIN_X,
+        _norm_to_world,
+    )
+
+    def _project_screen_y(ground_z: float, cam_z: float, cam_y: float, fov_deg: float = 46.0) -> float:
+        dz = max(1.0, ground_z - cam_z)
+        theta_deg = math.degrees(math.atan2(cam_y, dz))
+        return 540.0 + 540.0 * math.tan(math.radians(theta_deg - 56.0)) / math.tan(math.radians(fov_deg * 0.5))
+
+    # 1) Mid Lane harmonious centering: HUD_CENTER_Z_FACTOR in [0.685, 0.700] centers Mid cleanly
+    assert 0.685 <= HUD_CENTER_Z_FACTOR <= 0.700
+    api_mid = _FakeReplayAPI()
+    cam_mid = AutoCameraDirector(replay_api=api_mid, enabled=True, mode="free_centroid")
+    cam_mid._send_framed_group([(0.50, 0.50)], 200.0, force=True)
+    pm = api_mid.pos_calls[-1]
+    mid_wx, mid_wz = _norm_to_world((0.50, 0.50))
+    mid_sy = _project_screen_y(mid_wz, pm["z"], pm["y"], pm["field_of_view"])
+    assert 485.0 <= mid_sy <= 535.0, f"Mid screen Y out of harmonious center: {mid_sy}"
+
+    # 2) Bot Lane 2v2 outside alcove: clamps inward off empty bottom-right wall/alcove & centers all 4 laners
+    api_bot = _FakeReplayAPI()
+    cam_bot = AutoCameraDirector(replay_api=api_bot, enabled=True, mode="free_centroid")
+    # 4 Bot laners near outer bot lane (world ~13400, 1450..2100 -> NOT inside alcove min_z<1050/max_x>13700)
+    bot_lane_pts = [(0.88, 0.12), (0.87, 0.115), (0.89, 0.145), (0.885, 0.155)]
+    cam_bot._send_framed_group(bot_lane_pts, 220.0, is_bot_2v2=True, force=True)
+    pb = api_bot.pos_calls[-1]
+    assert pb["x"] <= BOT_INTERIOR_MAX_X + 1.0, f"Bot cam wasted space on right wall/alcove: {pb}"
+    # Verify all 4 Bot laners land harmoniously inside [240..815px] (not shoved to top third, not behind Y=856 dock!)
+    bot_ys = [_project_screen_y(_norm_to_world(pt)[1], pb["z"], pb["y"], pb["field_of_view"]) for pt in bot_lane_pts]
+    assert min(bot_ys) >= 240.0 and max(bot_ys) <= 815.0, f"Bot 2v2 vertical framing unharmonious: {bot_ys}"
+    assert sum(bot_ys) / len(bot_ys) >= 430.0, f"Bot 2v2 shoved too high on screen: {bot_ys}"
+
+    # 3) Bot Alcove override: champion actually inside Bot alcove (world z < 1050 / x > 13700) releases clamp!
+    api_bot_alc = _FakeReplayAPI()
+    cam_bot_alc = AutoCameraDirector(replay_api=api_bot_alc, enabled=True, mode="free_centroid")
+    cam_bot_alc._send_framed_group([(0.955, 0.08)], 225.0, is_bot_2v2=True, force=True)
+    pba = api_bot_alc.pos_calls[-1]
+    assert pba["x"] > BOT_INTERIOR_MAX_X + 400.0, f"Bot alcove fight was wrongly clamped inward: {pba}"
+
+    # 4) Top Lane solo laner hugging outer top-left wall (NOT in alcove): clamps inward + biases toward corridor!
+    api_top = _FakeReplayAPI()
+    cam_top = AutoCameraDirector(replay_api=api_top, enabled=True, mode="free_centroid")
+    # world ~ (1350, 13450): near outer wall but min_x >= 1050 and max_z <= 13700
+    cam_top._send_framed_group([(0.115, 0.88)], 240.0, force=True)
+    pt = api_top.pos_calls[-1]
+    assert pt["x"] >= TOP_INTERIOR_MIN_X - 1.0, f"Top cam hugged left border wall: {pt}"
+    assert pt["y"] >= 2250.0, f"Solo Top lane should frame corridor richly (>=2250u): {pt}"
+    # Aimed ground Z must be pulled inward <= TOP_INTERIOR_MAX_Z
+    aimed_top_z = pt["z"] + pt["y"] * HUD_CENTER_Z_FACTOR
+    assert aimed_top_z <= TOP_INTERIOR_MAX_Z + 5.0, f"Top cam hugged north wall: aimed_z={aimed_top_z}"
+
+    # 5) Top Alcove override: champion actually inside Top alcove (world x < 1050 / z > 13700) releases clamp!
+    api_top_alc = _FakeReplayAPI()
+    cam_top_alc = AutoCameraDirector(replay_api=api_top_alc, enabled=True, mode="free_centroid")
+    cam_top_alc._send_framed_group([(0.06, 0.96)], 245.0, force=True)
+    pta = api_top_alc.pos_calls[-1]
+    assert pta["x"] < TOP_INTERIOR_MIN_X - 400.0, f"Top alcove fight was wrongly clamped inward: {pta}"
 
 
 def test_rust_screen_cv_sidebar_and_minimap_locator():
