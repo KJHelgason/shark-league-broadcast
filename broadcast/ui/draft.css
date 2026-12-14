@@ -8,7 +8,11 @@ html, body {
   width: 1920px;
   height: 1080px;
   overflow: hidden;
-  background: #090d16;
+  background: transparent;
+}
+
+body.preview-mode {
+  background: #070b14;
 }
 
 body.transparent-bg {

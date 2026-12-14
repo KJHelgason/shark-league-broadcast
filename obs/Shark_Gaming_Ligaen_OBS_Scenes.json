@@ -262,11 +262,11 @@
             "name": "VDO_CoCaster_Cam",
             "id": 1,
             "visible": true,
-            "pos": { "x": 976.0, "y": 212.0 },
+            "pos": { "x": 970.0, "y": 284.0 },
             "scale": { "x": 1.0, "y": 1.0 },
             "bounds_type": 2,
             "bounds_align": 0,
-            "bounds": { "x": 464.0, "y": 261.0 }
+            "bounds": { "x": 496.0, "y": 279.0 }
           },
           {
             "name": "Overlay_Draft",
