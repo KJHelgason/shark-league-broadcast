@@ -1415,7 +1415,10 @@ class BroadcastServerApp:
                         )
                     except Exception as exc:
                         logger.warning("Comms recorder arm failed: %s", exc)
-                if phase == "draft" and self._manual_phase_lock is None:
+                if (
+                    (phase == "draft" or (self.mode == "live" and phase == "pregame" and frame.source_health.get("liveclient", False)))
+                    and self._manual_phase_lock is None
+                ):
                     sf.set_phase("live")
                     await self._sync_obs_scene_for_phase("live")
                     phase = sf.state.phase
