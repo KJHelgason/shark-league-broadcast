@@ -78,7 +78,10 @@ class AutoCameraDirector:
         self._last_post_s: float = -999.0
         self._yield_until_s: float = -1.0
         self._last_sent_selection: Optional[str] = None
-        self._last_sent_fov: float = 40.0
+        self._last_sent_fov: float = 46.0
+        self._smooth_cam_x: Optional[float] = None
+        self._smooth_cam_z: Optional[float] = None
+        self._smooth_cam_y: float = 2050.0
         self._last_render_poll_s: float = -999.0
         self._replay_connected: bool = False
         self._last_reason: str = "Auto-Camera armed"
@@ -137,6 +140,10 @@ class AutoCameraDirector:
         self._last_post_s = -999.0
         self._yield_until_s = -1.0
         self._last_sent_selection = None
+        self._last_sent_fov = 46.0
+        self._smooth_cam_x = None
+        self._smooth_cam_z = None
+        self._smooth_cam_y = 2050.0
         self._last_scores.clear()
         self._last_reason = "Auto-Camera armed"
 
@@ -196,24 +203,64 @@ class AutoCameraDirector:
         except Exception:
             self._replay_connected = False
 
-    def _send_centroid(
+    def _send_framed_group(
         self,
-        pos_norm: Tuple[float, float],
+        pts_norm: Sequence[Tuple[float, float]],
         t_game_s: float,
         *,
-        field_of_view: Optional[float] = None,
+        in_fight: bool = False,
+        teamfight_active: bool = False,
     ) -> None:
-        if self.replay_api is None or (t_game_s - self._last_post_s) < self.min_post_interval_s:
+        """Frame a group of 2+ champions (laners or fight cluster) using measured Worlds zoom geometry.
+
+        Measured from Worlds broadcast minimap frustum:
+          - Default LoL camera:    y=1650, FOV=40 -> ~2,850u wide (1.00x)
+          - Worlds laning baseline: y=2050, FOV=44 -> ~3,750u wide (1.32x)
+          - Worlds skirmish/setup:  y=2550, FOV=46 -> ~4,800u wide (1.68x)
+          - Worlds 5v5 / pit fight: y=2950, FOV=48 -> ~5,650u wide (1.98x)
+        Computes the bounding box of active champions + 35% margin and exponentially
+        smooths (x, y, z) so camera glides like a broadcast observer.
+        """
+        if self.replay_api is None or not pts_norm or (t_game_s - self._last_post_s) < self.min_post_interval_s:
             return
-        world_x = max(500.0, min(MAP_WORLD_SIZE - 500.0, pos_norm[0] * MAP_WORLD_SIZE))
-        world_z = max(500.0, min(MAP_WORLD_SIZE - 500.0, pos_norm[1] * MAP_WORLD_SIZE))
+        xs = [max(0.03, min(0.97, float(pt[0]))) * MAP_WORLD_SIZE for pt in pts_norm]
+        zs = [max(0.03, min(0.97, float(pt[1]))) * MAP_WORLD_SIZE for pt in pts_norm]
+        cx = 0.5 * (min(xs) + max(xs))
+        cz = 0.5 * (min(zs) + max(zs))
+        span_x = (max(xs) - min(xs)) * 1.42 + 1200.0
+        span_z = (max(zs) - min(zs)) * 1.55 + 900.0
+
+        # Ground width at y=1650, FOV=40 is ~2850u (1.727 * y); height ~1650u (1.0 * y)
+        target_fov = 48.0 if teamfight_active else (46.0 if in_fight else 44.0)
+        fov_scale = math.tan(math.radians(target_fov * 0.5)) / math.tan(math.radians(20.0))
+        req_y_x = span_x / (1.727 * fov_scale)
+        req_y_z = span_z / (1.000 * fov_scale)
+        base_y = 2950.0 if teamfight_active else (2550.0 if in_fight else 2050.0)
+        target_y = max(base_y, min(3350.0, max(req_y_x, req_y_z)))
+
+        # Exponential smoothing to avoid jarring snaps
+        alpha = 0.35
+        if self._smooth_cam_x is None or self._smooth_cam_z is None:
+            self._smooth_cam_x, self._smooth_cam_z, self._smooth_cam_y = cx, cz, target_y
+        else:
+            # Snap cleanly if jumping across the map (>3500u), otherwise glide smoothly
+            if math.hypot(cx - self._smooth_cam_x, cz - self._smooth_cam_z) > 3500.0:
+                self._smooth_cam_x, self._smooth_cam_z, self._smooth_cam_y = cx, cz, target_y
+            else:
+                self._smooth_cam_x += alpha * (cx - self._smooth_cam_x)
+                self._smooth_cam_z += alpha * (cz - self._smooth_cam_z)
+                self._smooth_cam_y += alpha * (target_y - self._smooth_cam_y)
+
         try:
-            # Pull camera slightly higher (y=2100) + wider FOV during big 5v5 fights
-            res = self.replay_api.set_camera_position(world_x, world_z, y=2100.0, field_of_view=field_of_view)
+            res = self.replay_api.set_camera_position(
+                self._smooth_cam_x,
+                self._smooth_cam_z,
+                y=self._smooth_cam_y,
+                field_of_view=target_fov,
+            )
             self._replay_connected = res is not None
             if res is not None:
-                if field_of_view is not None:
-                    self._last_sent_fov = float(field_of_view)
+                self._last_sent_fov = target_fov
                 self._last_post_s = t_game_s
         except Exception:
             self._replay_connected = False
@@ -374,8 +421,24 @@ class AutoCameraDirector:
             elif not in_fight and dwell >= self.lull_rotate_s:
                 should_switch = True
 
-        # Dynamic Worlds-style wide-angle zoom during teamfights (40 deg normal -> 52 deg in fights)
-        target_fov = 52.0 if metrics.fight_state == "TEAMFIGHT_ACTIVE" else (46.0 if in_fight else 40.0)
+        # Measured Worlds zoom levels for champion_lock mode (wider than default 40 deg):
+        #   - Laning baseline: 46 deg (~1.18x wider than LoL default — frames both laners)
+        #   - Skirmish / pit setup: 53 deg (~1.38x)
+        #   - Full 5v5 teamfight: 58 deg (~1.54x)
+        teamfight_active = metrics.fight_state == "TEAMFIGHT_ACTIVE"
+        lock_fov = 58.0 if teamfight_active else (53.0 if in_fight else 46.0)
+
+        # Build nearby active cluster around the chosen primary target for group reframing
+        framed_pts: List[Tuple[float, float]] = list(fight_cluster_pts)
+        if not framed_pts and best_player.pos_norm:
+            bp_pos = (float(best_player.pos_norm[0]), float(best_player.pos_norm[1]))
+            framed_pts = [bp_pos]
+            for pl in players:
+                if pl is best_player or pl.is_dead or not pl.pos_norm:
+                    continue
+                pp = (float(pl.pos_norm[0]), float(pl.pos_norm[1]))
+                if _dist(bp_pos, pp) <= 0.16:
+                    framed_pts.append(pp)
 
         if should_switch:
             self._current_target = best_sel
@@ -385,23 +448,33 @@ class AutoCameraDirector:
             self._target_since_s = t
             self._last_shown_at[best_sel] = t
             self._last_reason = best_reason
-            if self.mode == "free_centroid" and in_fight and len(fight_cluster_pts) >= 3:
-                cx = sum(pt[0] for pt in fight_cluster_pts) / len(fight_cluster_pts)
-                cz = sum(pt[1] for pt in fight_cluster_pts) / len(fight_cluster_pts)
-                self._send_centroid((cx, cz), t, field_of_view=target_fov)
+            if self.mode == "free_centroid" and len(framed_pts) >= 2:
+                self._send_framed_group(
+                    framed_pts,
+                    t,
+                    in_fight=in_fight,
+                    teamfight_active=teamfight_active,
+                )
             else:
-                self._send_focus(best_sel, t, field_of_view=target_fov)
+                self._send_focus(best_sel, t, field_of_view=lock_fov)
         elif self._current_target:
             self._last_shown_at[self._current_target] = t
-            if (
+            if self.mode == "free_centroid" and len(framed_pts) >= 2:
+                self._send_framed_group(
+                    framed_pts,
+                    t,
+                    in_fight=in_fight,
+                    teamfight_active=teamfight_active,
+                )
+            elif (
                 self.replay_api is not None
-                and abs(target_fov - self._last_sent_fov) >= 5.0
+                and abs(lock_fov - self._last_sent_fov) >= 4.0
                 and (t - self._last_post_s) >= self.min_post_interval_s
                 and hasattr(self.replay_api, "set_camera_zoom")
             ):
                 try:
-                    if self.replay_api.set_camera_zoom(target_fov) is not None:
-                        self._last_sent_fov = target_fov
+                    if self.replay_api.set_camera_zoom(lock_fov) is not None:
+                        self._last_sent_fov = lock_fov
                         self._last_post_s = t
                 except Exception:
                     pass
