@@ -377,6 +377,48 @@ html, body {
   box-shadow: 0 0 16px rgba(245, 158, 11, 0.52);
 }
 
+/* Break / BRB Show Flow Control & Mics-Muted Alert Badge */
+.phase-sep {
+  color: rgba(255, 255, 255, 0.18);
+  font-size: 13px;
+  padding: 0 2px;
+}
+.phase-break-btn {
+  border-color: rgba(245, 158, 11, 0.65) !important;
+  background: rgba(245, 158, 11, 0.12) !important;
+  color: #fbbf24 !important;
+}
+.phase-break-btn:hover {
+  background: rgba(245, 158, 11, 0.24) !important;
+  color: #fef3c7 !important;
+}
+.phase-break-btn.active {
+  background: #f59e0b !important;
+  border-color: #fbbf24 !important;
+  color: #0b0f19 !important;
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.55) !important;
+}
+.break-muted-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 4px;
+  background: rgba(238, 62, 84, 0.22);
+  border: 1px solid var(--red-bright);
+  color: #ffe4e6;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  box-shadow: 0 0 16px rgba(238, 62, 84, 0.32);
+}
+.showflow-bar.on-break {
+  border-color: rgba(245, 158, 11, 0.72);
+  box-shadow: 0 0 20px rgba(245, 158, 11, 0.16);
+}
+
 .autocam-chips-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);

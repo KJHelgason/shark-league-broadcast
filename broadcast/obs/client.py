@@ -33,6 +33,29 @@ def compute_obs_auth(password: str, salt: str, challenge: str) -> str:
     return base64.b64encode(auth_hash).decode("ascii")
 
 
+BREAK_AUDIO_KINDS = {
+    "wasapi_input_capture",
+    "wasapi_process_output_capture",
+    "coreaudio_input_capture",
+    "pulse_input_capture",
+}
+BREAK_AUDIO_KEYWORDS = ("mic", "voice", "discord", "caster", "aux")
+BREAK_AUDIO_EXCLUDES = ("replay_media", "montage_media", "music", "bgm")
+
+
+def is_break_mutable_input(input_name: str, input_kind: str = "") -> bool:
+    """Return True if an OBS audio input is a caster mic/voice/discord source to mute on break."""
+    low_name = str(input_name or "").strip().lower()
+    low_kind = str(input_kind or "").strip().lower()
+    if not low_name:
+        return False
+    if any(ex in low_name for ex in BREAK_AUDIO_EXCLUDES):
+        return False
+    if low_kind in BREAK_AUDIO_KINDS:
+        return True
+    return any(kw in low_name for kw in BREAK_AUDIO_KEYWORDS)
+
+
 class OBSWebSocketClient:
     """Async OBS WebSocket v5 client for scene switching and Replay Buffer automation."""
 
@@ -47,6 +70,7 @@ class OBSWebSocketClient:
         self._replay_buffer_active: bool = False
         self._last_saved_path: Optional[str] = None
         self._recent_calls: List[str] = []
+        self._break_muted_inputs: List[str] = []
 
     @property
     def connected(self) -> bool:
@@ -122,7 +146,7 @@ class OBSWebSocketClient:
             self._reader_task.cancel()
             try:
                 await self._reader_task
-            except Exception:
+            except (asyncio.CancelledError, Exception):
                 pass
             self._reader_task = None
         if self._ws is not None:
@@ -275,8 +299,51 @@ class OBSWebSocketClient:
             "postgame_montage": self.config.scene_montage,
             "postgame_breakdown": self.config.scene_postgame,
             "awaiting_next_draft": self.config.scene_postgame,
+            "break": self.config.scene_break,
         }
         return mapping.get(phase, self.config.scene_live)
+
+    async def mute_break_audio(self) -> List[str]:
+        """Mute active caster mic / Discord voice inputs on Break, remembering ONLY inputs we muted."""
+        if not self._connected:
+            return []
+        try:
+            data = await self.request("GetInputList", timeout=2.0)
+        except Exception:
+            return list(self._break_muted_inputs)
+        inputs = data.get("inputs") or []
+        for item in inputs:
+            if not isinstance(item, dict):
+                continue
+            name = str(item.get("inputName") or "").strip()
+            kind = str(item.get("inputKind") or item.get("unversionedInputKind") or "").strip()
+            if not is_break_mutable_input(name, kind):
+                continue
+            if name in self._break_muted_inputs:
+                continue
+            try:
+                m_res = await self.request("GetInputMute", {"inputName": name}, timeout=1.5)
+                if not bool(m_res.get("inputMuted", False)):
+                    await self.request("SetInputMute", {"inputName": name, "inputMuted": True}, timeout=1.5)
+                    self._break_muted_inputs.append(name)
+            except Exception:
+                continue
+        return list(self._break_muted_inputs)
+
+    async def restore_break_audio(self) -> List[str]:
+        """Unmute ONLY the audio inputs muted by mute_break_audio() and clear the tracked list."""
+        to_restore = list(self._break_muted_inputs)
+        self._break_muted_inputs.clear()
+        if not self._connected or not to_restore:
+            return []
+        restored: List[str] = []
+        for name in to_restore:
+            try:
+                await self.request("SetInputMute", {"inputName": name, "inputMuted": False}, timeout=1.5)
+                restored.append(name)
+            except Exception:
+                continue
+        return restored
 
     async def switch_scene(self, scene_name: str, *, use_stinger: bool = True) -> None:
         if self._current_scene and scene_name == self._current_scene:

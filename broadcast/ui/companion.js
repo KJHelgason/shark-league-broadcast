@@ -729,10 +729,24 @@ function render(state) {
     ? `OBS MOCK (${obs.current_scene || 'Scene_Live'})`
     : 'OBS OFFLINE';
 
-  // Show Flow Phase Pills
+  // Show Flow Phase Pills & Break / Mics-Muted Banner
+  const isBreakPhase = showFlow.phase === 'break';
   document.querySelectorAll('[data-show-phase]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.showPhase === showFlow.phase);
   });
+  const showflowBar = document.querySelector('.showflow-bar');
+  if (showflowBar) showflowBar.classList.toggle('on-break', isBreakPhase);
+  const breakBadge = el('breakMutedBadge');
+  if (breakBadge) {
+    if (isBreakPhase) {
+      breakBadge.style.display = 'inline-flex';
+      breakBadge.textContent = showFlow.break_mics_muted
+        ? '🔇 BREAK ACTIVE · MICS MUTED'
+        : '☕ BREAK ACTIVE · NO CAMS';
+    } else {
+      breakBadge.style.display = 'none';
+    }
+  }
 
   // Show Timer, Spectator Delay & Breakdown Slides
   el('pgPhaseMeta').textContent = `MONTAGE: ${String(showFlow.montage_status || 'IDLE').toUpperCase()}`;

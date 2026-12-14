@@ -271,7 +271,13 @@ class MontageBuilder:
         mp4_path: Optional[Path] = None
         mp4_url: Optional[str] = None
         ffmpeg_used = False
-        video_clips = [m for m in compiled if m.video_clip_path and Path(m.video_clip_path).is_file()]
+        video_clips = [
+            m
+            for m in compiled
+            if m.video_clip_path
+            and Path(m.video_clip_path).is_file()
+            and Path(m.video_clip_path).stat().st_size > 1024
+        ]
         ffmpeg_bin = shutil.which("ffmpeg")
         if ffmpeg_bin and video_clips:
             target_mp4 = out_dir / f"montage_game{game_number}.mp4"
@@ -281,10 +287,16 @@ class MontageBuilder:
                 out_dir,
                 target_mp4,
                 include_comms=use_comms,
-            ):
+            ) and target_mp4.is_file() and target_mp4.stat().st_size > 1024:
                 mp4_path = target_mp4
                 mp4_url = f"/api/montage/{target_mp4.name}"
                 ffmpeg_used = True
+            else:
+                try:
+                    if target_mp4.exists():
+                        target_mp4.unlink()
+                except Exception:
+                    pass
 
         # 5. Write manifest.json for server/UI inspection
         manifest_path = out_dir / "manifest.json"
@@ -496,7 +508,7 @@ class MontageBuilder:
                         str(seg_out),
                     ]
                 proc = subprocess.run(cmd, capture_output=True, timeout=60, check=False)
-                if proc.returncode == 0 and seg_out.is_file():
+                if proc.returncode == 0 and seg_out.is_file() and seg_out.stat().st_size > 1024:
                     segment_paths.append(seg_out)
 
             if not segment_paths:
@@ -508,11 +520,25 @@ class MontageBuilder:
                 encoding="utf-8",
             )
             proc = subprocess.run(
-                [ffmpeg_bin, "-y", "-f", "concat", "-safe", "0", "-i", str(concat_list), "-c", "copy", str(target_mp4)],
+                [
+                    ffmpeg_bin,
+                    "-y",
+                    "-f",
+                    "concat",
+                    "-safe",
+                    "0",
+                    "-i",
+                    str(concat_list),
+                    "-c",
+                    "copy",
+                    "-movflags",
+                    "+faststart",
+                    str(target_mp4),
+                ],
                 capture_output=True,
                 timeout=60,
                 check=False,
             )
-            return proc.returncode == 0 and target_mp4.is_file()
+            return proc.returncode == 0 and target_mp4.is_file() and target_mp4.stat().st_size > 1024
         except Exception:
             return False

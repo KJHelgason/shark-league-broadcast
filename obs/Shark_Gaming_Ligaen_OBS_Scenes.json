@@ -11,7 +11,8 @@
     { "name": "Scene_Live" },
     { "name": "Scene_Replay" },
     { "name": "Scene_PostGame" },
-    { "name": "Scene_Montage" }
+    { "name": "Scene_Montage" },
+    { "name": "Scene_Break" }
   ],
   "sources": [
     {
@@ -161,6 +162,24 @@
       "versioned_id": "browser_source",
       "settings": {
         "url": "http://127.0.0.1:8787/postgame",
+        "width": 1920,
+        "height": 1080,
+        "fps": 60,
+        "fps_custom": true,
+        "shutdown": false,
+        "restart_when_active": false
+      },
+      "mixers": 0,
+      "volume": 1.0,
+      "muted": false,
+      "enabled": true
+    },
+    {
+      "name": "Overlay_Break",
+      "id": "browser_source",
+      "versioned_id": "browser_source",
+      "settings": {
+        "url": "http://127.0.0.1:8787/break",
         "width": 1920,
         "height": 1080,
         "fps": 60,
@@ -362,6 +381,26 @@
         "items": [
           {
             "name": "Overlay_PostGame",
+            "id": 1,
+            "visible": true,
+            "pos": { "x": 0.0, "y": 0.0 },
+            "scale": { "x": 1.0, "y": 1.0 },
+            "bounds_type": 2,
+            "bounds_align": 0,
+            "bounds": { "x": 1920.0, "y": 1080.0 }
+          }
+        ]
+      }
+    },
+    {
+      "name": "Scene_Break",
+      "id": "scene",
+      "versioned_id": "scene",
+      "settings": {
+        "id_counter": 2,
+        "items": [
+          {
+            "name": "Overlay_Break",
             "id": 1,
             "visible": true,
             "pos": { "x": 0.0, "y": 0.0 },

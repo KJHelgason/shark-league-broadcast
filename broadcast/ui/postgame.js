@@ -831,16 +831,41 @@ function renderMontage(pg, showFlow, config) {
     setText(el('mtAudioStatus'), '● VISUAL REEL MODE');
   }
 
-  // Optional MP4 montage video
+  // Optional MP4 montage video (safe HTTP/relative URL only, zero 10Hz .src churn, clean error/end handling)
   const video = el('montageVideo');
-  const vUrl = clip.video_clip_path || showFlow.montage_video_url || null;
-  if (vUrl && vUrl !== activeVideoUrl) {
-    activeVideoUrl = vUrl;
-    video.src = vUrl;
-    video.classList.add('has-src');
-    video.play().catch(() => {});
-  } else if (!vUrl) {
-    video.classList.remove('has-src');
+  if (video) {
+    if (video.dataset.bound !== '1') {
+      video.dataset.bound = '1';
+      video.playsInline = true;
+      video.loop = false;
+      video.onerror = () => {
+        video.classList.remove('has-src');
+        try { video.pause(); } catch {}
+        video.removeAttribute('src');
+        // Keep activeVideoUrl set so 10Hz ticks don't re-attempt a broken clip URL
+      };
+      video.onended = () => {
+        try { video.pause(); } catch {}
+      };
+    }
+    const rawVUrl = clip.video_clip_path || showFlow.montage_video_url || null;
+    const vUrl = rawVUrl && /^(\/|https?:\/\/)/i.test(String(rawVUrl).trim()) ? String(rawVUrl).trim() : null;
+    if (vUrl && vUrl !== activeVideoUrl) {
+      activeVideoUrl = vUrl;
+      video.src = vUrl;
+      video.currentTime = 0;
+      video.classList.add('has-src');
+      video.play().catch(() => {
+        video.classList.remove('has-src');
+      });
+    } else if (!vUrl && activeVideoUrl !== null) {
+      activeVideoUrl = null;
+      video.classList.remove('has-src');
+      try { video.pause(); } catch {}
+      video.removeAttribute('src');
+    } else if (!vUrl) {
+      video.classList.remove('has-src');
+    }
   }
 
   // Animate 64-bar waveform synced to clip progress (only when comms enabled)
@@ -1518,6 +1543,16 @@ function render(state) {
     : 'postgame_debrief';
 
   transitionToPhase(targetPhase, cfg, slots.stinger_label || null);
+
+  if (targetPhase !== 'postgame_montage' && activeVideoUrl !== null) {
+    const video = el('montageVideo');
+    if (video) {
+      video.classList.remove('has-src');
+      try { video.pause(); } catch {}
+      video.removeAttribute('src');
+    }
+    activeVideoUrl = null;
+  }
 
   if (targetPhase === 'postgame_debrief') {
     renderDebrief(pg, showFlow, cfg);

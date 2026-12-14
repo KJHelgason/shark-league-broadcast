@@ -29,7 +29,8 @@ Double-click **`1_SETUP.bat`** inside the extracted folder. It automatically:
 1. Open **OBS Studio** → **`Settings → Video`** → confirm Base & Output Resolution are **`1920×1080`**, **`60 fps`**.
 2. Top menu: **`Scene Collection → Import`** → browse to **`obs\Shark_Gaming_Ligaen_OBS_Scenes.json`** → click **Import**.
 3. Click **`Scene Collection`** again and select **`Shark Gaming-Ligaen Broadcast`**.
-   - All **7 scenes** (`Scene_PreGame`, `Scene_Draft`, `Scene_Loading`, `Scene_Live`, `Scene_Replay`, `Scene_PostGame`, `Scene_Montage`) are pre-built and pre-wired to `http://127.0.0.1:8787/...`.
+   - All **8 scenes** (`Scene_PreGame`, `Scene_Draft`, `Scene_Loading`, `Scene_Live`, `Scene_Replay`, `Scene_PostGame`, `Scene_Montage`, `Scene_Break`) are pre-built and pre-wired to `http://127.0.0.1:8787/...`.
+   - *(Already imported the older 7-scene collection? Either re-import `obs\Shark_Gaming_Ligaen_OBS_Scenes.json` or manually add 1 scene named **`Scene_Break`** containing a single `1920×1080` Browser Source pointing to `http://127.0.0.1:8787/break` with no webcams.)*
 4. Add your webcam source **under** the `Overlay_*` Browser Source in `Scene_PreGame`, `Scene_Draft`, and `Scene_PostGame` (drag it below the overlay in the Sources list so it shines through the gold cutout).
 
 ### Step C — Enable OBS WebSocket & Replay Buffer
@@ -61,6 +62,7 @@ Almost the entire Bo3 series runs **hands-free**. Here are the **only** manual c
 | **Draft Ends → Game Starts** | **Nothing!** Just open League Spectator at **`1920×1080` Borderless** on Monitor 1 | All 10 picks lock → OBS auto-cuts to **`Scene_Loading`** (3:00 countdown) → the second League Spectator connects, OBS auto-cuts to **`Scene_Live`**, hides Riot's duplicate top/bottom HUD automatically, and starts the Worlds Auto-Camera. |
 | **During Live Game** | **Nothing!** (100% hands-free) | Top scorebar, bottom scoreboard (HP/Mana/items/gold), Selected Champion Stats, 30s rotating player-cam cards, Teamfight strip, Post-Fight damage chart, Gold Graph, Win Probability, Instant Replays, and 60–240 FPS Auto-Camera all run automatically. |
 | **Game Ends (Post-Game)** | **Nothing!** *(Optional: `+30s` / `-30s` / `Skip Phase` to adjust talk time)* | Nexus explodes → OBS auto-cuts to **`Scene_PostGame`** (Debrief → Highlight Montage if clips saved → Stats Breakdown), **automatically updates the series score** and **Hard-Fearless burned pool**. |
+| **Caster Break / BRB (Optional)** | Click **`☕ BREAK / BRB`** at the top of Companion *(use `+30s` / `-30s` / `Pause` to adjust timer; click **`1. PRE-GAME`** or **`Start Next Draft`** when back)* | OBS cuts to **`Scene_Break`** (zero webcams, live Series Score, `05:00` countdown → `STARTING SOON`, Hard-Fearless pool) and **automatically mutes caster mics** in OBS; leaving Break automatically unmutes only the mics it muted! |
 | **Between Games (Game 2 / Game 3)** | 1. Click **`Swap Sides`** if teams swapped Blue/Red<br>2. Paste Game 2's **`drafter.lol`** URL (if it's a new room) → **Sync Draft** *(or click **`Start Next Draft`**)* | OBS switches to **`Scene_Draft`** with Game 2's updated series score and Hard-Fearless burned champions already loaded! |
 
 ### Emergency & Live Hotkeys (Companion Deck)

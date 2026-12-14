@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, initial-scale=1">
+  <title>Shark Gaming-Ligaen — Intermission</title>
+  <link rel="stylesheet" href="/ui/tokens.css">
+  <link rel="stylesheet" href="/ui/break.css">
+</head>
+<body>
+  <div id="breakCanvas" class="break-canvas">
+    <!-- ==================== TOP BROADCAST HEADER (1920 x 112) ==================== -->
+    <header class="brk-header">
+      <div class="brk-brand-left">
+        <div id="brkLeagueCrest" class="brk-league-crest"></div>
+        <div class="brk-brand-copy">
+          <div id="brkLeagueName" class="brk-league-name">SHARK GAMING-LIGAEN</div>
+          <div id="brkLeagueSub" class="brk-league-sub">2. DIVISION · BO3 · PATCH 26.22</div>
+        </div>
+      </div>
+
+      <div class="brk-status-pill">
+        <span class="brk-status-dot"></span>
+        <span>INTERMISSION · WE'LL BE RIGHT BACK</span>
+      </div>
+    </header>
+
+    <!-- ==================== CENTERPIECE: MATCHUP + SERIES SCORE + COUNTDOWN ==================== -->
+    <main class="brk-stage">
+      <section class="brk-matchup-hero" aria-label="Series Matchup">
+        <div class="brk-team blue">
+          <div id="brkBlueLogo" class="brk-logo-frame blue"></div>
+          <div class="brk-team-info">
+            <span class="brk-side-lbl">BLUE SIDE</span>
+            <h1 id="brkBlueName" class="brk-team-name">BLUE TEAM</h1>
+            <div id="brkBluePips" class="brk-pips"></div>
+          </div>
+        </div>
+
+        <div class="brk-score-center">
+          <div id="brkSeriesFormat" class="brk-score-eyebrow">BEST OF 3</div>
+          <div class="brk-score-nums tabular">
+            <span id="brkBlueScore" class="brk-score-val blue">0</span>
+            <span class="brk-score-dash">—</span>
+            <span id="brkRedScore" class="brk-score-val red">0</span>
+          </div>
+          <div id="brkMatchLabel" class="brk-score-sub">SHARK GAMING-LIGAEN · 2. DIVISION</div>
+        </div>
+
+        <div class="brk-team red">
+          <div id="brkRedLogo" class="brk-logo-frame red"></div>
+          <div class="brk-team-info">
+            <span class="brk-side-lbl">RED SIDE</span>
+            <h1 id="brkRedName" class="brk-team-name">RED TEAM</h1>
+            <div id="brkRedPips" class="brk-pips"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="brk-countdown-card" aria-label="Break Countdown">
+        <div class="brk-cd-head">
+          <span id="brkCdEyebrow" class="brk-cd-eyebrow">NEXT GAME IN</span>
+          <span id="brkCdStateBadge" class="brk-cd-badge">INTERMISSION</span>
+        </div>
+        <div id="brkCdClock" class="brk-cd-clock tabular">05:00</div>
+        <div class="brk-cd-track">
+          <div id="brkCdFill" class="brk-cd-fill" style="width:100%;"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- ==================== LOWER STRIP: UP NEXT + HARD-FEARLESS BURNED POOL ==================== -->
+    <footer class="brk-footer">
+      <div class="brk-upnext-box">
+        <span class="brk-upnext-eyebrow">UP NEXT</span>
+        <div id="brkUpNextTitle" class="brk-upnext-title">GAME 2 · CHAMPION SELECT</div>
+        <div id="brkUpNextMeta" class="brk-upnext-meta">HARD-FEARLESS DRAFT · PATCH 26.22</div>
+      </div>
+
+      <div id="brkFearlessSection" class="brk-fearless-box">
+        <div class="brk-fearless-head">
+          <span class="brk-fearless-title">HARD-FEARLESS BURNED CHAMPIONS</span>
+          <span id="brkBurnedCount" class="brk-fearless-count tabular">0 BURNED</span>
+        </div>
+        <div id="brkBurnedRow" class="brk-burned-row"></div>
+      </div>
+    </footer>
+
+    <!-- Broadcast Stinger Layer -->
+    <div id="stingerLayer" class="stinger-layer">
+      <div class="stinger-panel">
+        <div class="stinger-crest">
+          <div class="stinger-league">SHARK GAMING-LIGAEN</div>
+          <div class="stinger-sub">LIVE BROADCAST</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="/ui/break.js"></script>
+</body>
+</html>

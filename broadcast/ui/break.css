@@ -1,0 +1,480 @@
+/* ==========================================================================
+   Worlds-Grade Caster Break / Intermission Screen (1920x1080 OBS Browser Source)
+   - ZERO webcams — safe full-bleed obsidian-gold studio canvas while casters
+     step away between games (OBS Scene_Break mutes caster mics automatically).
+   ========================================================================== */
+
+html, body {
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  background: #070b14;
+}
+
+.break-canvas {
+  position: relative;
+  width: 1920px;
+  height: 1080px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background:
+    radial-gradient(ellipse 920px 540px at 14% 48%, rgba(43, 127, 255, 0.18), transparent 68%),
+    radial-gradient(ellipse 920px 540px at 86% 48%, rgba(238, 62, 84, 0.18), transparent 68%),
+    radial-gradient(ellipse 720px 420px at 50% 54%, rgba(232, 194, 102, 0.11), transparent 72%),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.016) 0 1px, transparent 1px 64px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.016) 0 1px, transparent 1px 64px),
+    linear-gradient(180deg, #0b101d 0%, #060912 100%);
+}
+
+@keyframes brkFadeDown {
+  from { opacity: 0; transform: translateY(-18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes brkRiseIn {
+  from { opacity: 0; transform: translateY(20px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* ==========================================================================
+   TOP BROADCAST HEADER (1920 x 112)
+   ========================================================================== */
+.brk-header {
+  height: 112px;
+  flex-shrink: 0;
+  padding: 0 56px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: linear-gradient(180deg, rgba(11, 15, 25, 0.96) 0%, rgba(8, 12, 22, 0.88) 100%);
+  border-bottom: 1px solid var(--border-strong);
+  border-top: 3px solid var(--gold-bright);
+  box-shadow: var(--shadow-panel);
+  animation: brkFadeDown 420ms var(--ease-broadcast) both;
+}
+
+.brk-brand-left {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.brk-league-crest {
+  width: 60px;
+  height: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.65));
+}
+.brk-league-crest img,
+.brk-league-crest .league-crest-img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+.brk-brand-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.brk-league-name {
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--gold-bright);
+  line-height: 1;
+}
+.brk-league-sub {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.brk-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 22px;
+  background: rgba(232, 194, 102, 0.14);
+  border: 1px solid var(--border-gold);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--gold-bright);
+  box-shadow: 0 0 24px rgba(232, 194, 102, 0.16);
+}
+.brk-status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--gold-bright);
+  box-shadow: 0 0 12px var(--gold-bright);
+  animation: pulseLive 1.8s infinite;
+}
+
+/* ==========================================================================
+   CENTERPIECE STAGE: MATCHUP HERO + COUNTDOWN MODULE
+   ========================================================================== */
+.brk-stage {
+  flex: 1;
+  min-height: 0;
+  padding: 40px 80px 32px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 48px;
+}
+
+.brk-matchup-hero {
+  width: 100%;
+  max-width: 1640px;
+  display: grid;
+  grid-template-columns: 1fr 340px 1fr;
+  align-items: center;
+  gap: 36px;
+  animation: brkRiseIn 460ms var(--ease-broadcast) 90ms both;
+}
+
+.brk-team {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding: 28px 32px;
+  background: linear-gradient(90deg, rgba(43, 127, 255, 0.16) 0%, rgba(13, 18, 32, 0.92) 72%);
+  border: 1px solid var(--border-strong);
+  border-left: 4px solid var(--blue-primary);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+.brk-team.red {
+  flex-direction: row-reverse;
+  text-align: right;
+  background: linear-gradient(270deg, rgba(238, 62, 84, 0.16) 0%, rgba(13, 18, 32, 0.92) 72%);
+  border-left: 1px solid var(--border-strong);
+  border-right: 4px solid var(--red-primary);
+}
+
+.brk-logo-frame {
+  width: 132px;
+  height: 132px;
+  padding: 12px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.brk-logo-frame.blue {
+  background: linear-gradient(145deg, rgba(43, 127, 255, 0.24), rgba(10, 16, 30, 0.94));
+  border: 1px solid rgba(92, 160, 255, 0.55);
+  box-shadow: 0 0 32px rgba(43, 127, 255, 0.28);
+}
+.brk-logo-frame.red {
+  background: linear-gradient(145deg, rgba(238, 62, 84, 0.24), rgba(26, 10, 18, 0.94));
+  border: 1px solid rgba(255, 107, 125, 0.55);
+  box-shadow: 0 0 32px rgba(238, 62, 84, 0.28);
+}
+.brk-logo-frame .team-logo-wrap,
+.brk-logo-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.brk-team-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.brk-team.red .brk-team-info {
+  align-items: flex-end;
+}
+.brk-side-lbl {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+}
+.brk-team.blue .brk-side-lbl { color: var(--blue-bright); }
+.brk-team.red .brk-side-lbl { color: var(--red-bright); }
+
+.brk-team-name {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 64px;
+  font-weight: 700;
+  line-height: 0.94;
+  letter-spacing: 0.03em;
+  color: #fff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.brk-pips {
+  display: flex;
+  gap: 10px;
+  margin-top: 4px;
+}
+.brk-team.red .brk-pips {
+  justify-content: flex-end;
+}
+.brk-pip {
+  width: 48px;
+  height: 11px;
+  transform: skewX(-16deg);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.05);
+}
+.brk-pip.won.blue { background: var(--blue-bright); border-color: var(--blue-bright); box-shadow: 0 0 14px var(--blue-glow); }
+.brk-pip.won.red { background: var(--red-bright); border-color: var(--red-bright); box-shadow: 0 0 14px var(--red-glow); }
+
+.brk-score-center {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+}
+.brk-score-eyebrow {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  color: var(--gold-bright);
+  text-transform: uppercase;
+}
+.brk-score-nums {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  font-family: var(--font-display);
+  font-size: 112px;
+  font-weight: 700;
+  line-height: 0.9;
+}
+.brk-score-val.blue { color: var(--blue-bright); text-shadow: 0 0 32px rgba(43, 127, 255, 0.42); }
+.brk-score-val.red { color: var(--red-bright); text-shadow: 0 0 32px rgba(238, 62, 84, 0.42); }
+.brk-score-dash { color: rgba(255, 255, 255, 0.35); font-size: 72px; }
+.brk-score-sub {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+}
+
+/* Dead-Center Countdown Card */
+.brk-countdown-card {
+  width: 680px;
+  padding: 26px 40px 28px;
+  background: linear-gradient(180deg, rgba(14, 20, 36, 0.96) 0%, rgba(8, 12, 22, 0.98) 100%);
+  border: 1px solid var(--border-gold);
+  border-top: 3px solid var(--gold-bright);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.68), 0 0 38px rgba(232, 194, 102, 0.12);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  animation: brkRiseIn 480ms var(--ease-broadcast) 180ms both;
+}
+
+.brk-cd-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.brk-cd-eyebrow {
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+}
+.brk-cd-badge {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  padding: 4px 12px;
+  background: rgba(232, 194, 102, 0.14);
+  border: 1px solid rgba(232, 194, 102, 0.45);
+  color: var(--gold-bright);
+  text-transform: uppercase;
+}
+.brk-cd-badge.paused {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: #f59e0b;
+  color: #fbbf24;
+}
+
+.brk-cd-clock {
+  font-family: var(--font-display);
+  font-size: 116px;
+  font-weight: 700;
+  line-height: 0.94;
+  letter-spacing: 0.06em;
+  color: #ffffff;
+  text-shadow: 0 0 34px rgba(232, 194, 102, 0.28);
+}
+.brk-cd-clock.soon {
+  font-size: 74px;
+  color: var(--gold-bright);
+  letter-spacing: 0.12em;
+  padding: 16px 0;
+  text-shadow: 0 0 36px rgba(232, 194, 102, 0.48);
+}
+
+.brk-cd-track {
+  width: 100%;
+  height: 10px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 2px;
+  overflow: hidden;
+}
+.brk-cd-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #b88b35, var(--gold-bright), #fff1c2);
+  box-shadow: 0 0 14px rgba(232, 194, 102, 0.55);
+  transition: width 350ms linear;
+}
+
+/* ==========================================================================
+   LOWER STRIP (1920 x 154): UP NEXT + HARD-FEARLESS BURNED POOL
+   ========================================================================== */
+.brk-footer {
+  height: 154px;
+  flex-shrink: 0;
+  padding: 20px 56px;
+  background: linear-gradient(180deg, rgba(11, 15, 25, 0.96) 0%, rgba(6, 9, 17, 0.99) 100%);
+  border-top: 2px solid var(--border-gold);
+  display: grid;
+  grid-template-columns: 440px 1fr;
+  gap: 36px;
+  align-items: center;
+  animation: brkRiseIn 440ms var(--ease-broadcast) 260ms both;
+}
+
+.brk-upnext-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-right: 28px;
+  border-right: 1px solid rgba(255, 255, 255, 0.10);
+}
+.brk-upnext-eyebrow {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  color: var(--gold-bright);
+  text-transform: uppercase;
+}
+.brk-upnext-title {
+  font-family: var(--font-display);
+  font-size: 38px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #fff;
+  line-height: 1;
+}
+.brk-upnext-meta {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+}
+
+.brk-fearless-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.brk-fearless-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.brk-fearless-title {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  color: var(--gold-bright);
+  text-transform: uppercase;
+}
+.brk-fearless-count {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--text-secondary);
+}
+
+.brk-burned-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+.brk-burned-empty {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  padding: 12px 18px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed rgba(232, 194, 102, 0.28);
+}
+.brk-burned-tile {
+  position: relative;
+  width: 66px;
+  height: 66px;
+  border: 1px solid rgba(232, 194, 102, 0.48);
+  background: #0d1220;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.brk-burned-tile img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  filter: grayscale(0.72) brightness(0.76);
+}
+.brk-burned-tile::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  background: linear-gradient(135deg, transparent 46.5%, rgba(232, 194, 102, 0.85) 48.5%, rgba(232, 194, 102, 0.85) 51.5%, transparent 53.5%);
+  pointer-events: none;
+}
+.brk-burned-more {
+  height: 66px;
+  min-width: 66px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(232, 194, 102, 0.16);
+  border: 1px solid var(--border-gold);
+  font-family: var(--font-display);
+  font-size: 28px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  flex-shrink: 0;
+}

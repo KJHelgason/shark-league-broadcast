@@ -1146,3 +1146,74 @@ def test_broadcast_server_loading_wave_e2e(tmp_path: Path):
             await app.stop()
 
     asyncio.run(_run())
+
+
+def test_montage_empty_clip_clean_skip_and_valid_clip_playback_to_breakdown(tmp_path: Path):
+    """Empty montage skips cleanly straight to postgame_breakdown (Scene_PostGame); valid montage advances cleanly."""
+    from broadcast.ingest.hybrid import SimFileIngestor
+    from broadcast.schema import HighlightMoment
+
+    cfg = load_match_config()
+    cfg.postgame_timing.debrief_duration_s = 10
+    cfg.postgame_timing.breakdown_duration_s = 30
+    cfg.postgame_timing.auto_advance = True
+
+    ing = SimFileIngestor(SIM_MATCH_PATH, config=cfg, speed=1.0, autoplay=True)
+    ing.seek_chapter("baron_powerplay")
+    frame, _, _ = ing.step(0.1)
+    bstate = BroadcastState(config=cfg, frame=frame)
+
+    # 1. Empty-clip clean skip: zero archived clips / no valid MP4 -> NEVER enters Scene_Montage!
+    sf_empty = ShowFlowController(config=cfg, initial_phase="live")
+    sf_empty.on_game_end(bstate, winner_side="blue")
+    assert sf_empty.state.phase == "postgame_debrief"
+    sf_empty.set_montage_ready([], montage_video_url=None)
+    assert sf_empty.postgame is not None and sf_empty.postgame.highlights == []
+
+    # Debrief ends -> skips straight to postgame_breakdown (never strands OBS on Scene_Montage!)
+    nxt = sf_empty.tick(11.0)
+    assert nxt == "postgame_breakdown"
+    assert sf_empty.state.phase == "postgame_breakdown"
+
+    # Explicit set_phase("postgame_montage") with empty highlights also skips straight to postgame_breakdown
+    forced = sf_empty.set_phase("postgame_montage")
+    assert forced == "postgame_breakdown"
+    assert sf_empty.state.phase == "postgame_breakdown"
+
+    # 2. Valid-clip montage playback -> plays cleanly -> advances to postgame_breakdown
+    sf_valid = ShowFlowController(config=cfg, initial_phase="live")
+    sf_valid.on_game_end(bstate, winner_side="blue")
+    valid_hl = [
+        HighlightMoment(
+            moment_id="hl_baron_01",
+            t_start_s=1200.0,
+            t_end_s=1208.0,
+            kind="baron",
+            title="BARON TEAMFIGHT",
+            duration_s=8.0,
+            comms_audio_url="/api/comms/clip/hl_baron_01.wav",
+        )
+    ]
+    sf_valid.set_montage_ready(valid_hl, montage_video_url="/api/montage/montage_game1.mp4")
+    nxt2 = sf_valid.tick(11.0)
+    assert nxt2 == "postgame_montage"
+    assert sf_valid.state.phase == "postgame_montage"
+    assert sf_valid.state.montage_status == "playing"
+    assert sf_valid.state.montage_video_url == "/api/montage/montage_game1.mp4"
+
+    # Advance past clip duration -> cleanly transitions to postgame_breakdown
+    end_ph = sf_valid.tick(9.0)
+    assert end_ph == "postgame_breakdown"
+    assert sf_valid.state.phase == "postgame_breakdown"
+    assert sf_valid.state.montage_status == "done"
+
+    # 3. Wall-clock safety cap forces exit to postgame_breakdown even if clips stall
+    sf_cap = ShowFlowController(config=cfg, initial_phase="live")
+    sf_cap.on_game_end(bstate, winner_side="blue")
+    sf_cap.set_montage_ready(valid_hl, montage_video_url="/api/montage/montage_game1.mp4")
+    sf_cap.set_phase("postgame_montage")
+    assert sf_cap.state.phase == "postgame_montage"
+    sf_cap._montage_wall_started -= 200.0
+    cap_ph = sf_cap.tick(0.1)
+    assert cap_ph == "postgame_breakdown"
+    assert sf_cap.state.phase == "postgame_breakdown"

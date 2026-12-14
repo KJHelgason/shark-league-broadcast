@@ -24,6 +24,7 @@ ShowPhase = Literal[
     "postgame_montage",
     "postgame_breakdown",
     "awaiting_next_draft",
+    "break",
 ]
 
 BreakdownSlideKind = Literal[
@@ -80,6 +81,7 @@ class PostGameTimingConfig(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     spectator_delay_s: int = Field(default=180, ge=0, le=600)
+    break_duration_s: int = Field(default=300, ge=10, le=3600)
     debrief_duration_s: int = Field(default=120, ge=5, le=1800)
     breakdown_duration_s: int = Field(default=120, ge=5, le=1800)
     breakdown_slide_duration_s: int = Field(default=20, ge=3, le=300)
@@ -154,6 +156,7 @@ class OBSConfig(BaseModel):
     scene_replay: str = "Scene_Replay"
     scene_postgame: str = "Scene_PostGame"
     scene_montage: str = "Scene_Montage"
+    scene_break: str = "Scene_Break"
     stinger_transition: str = "Transition_Stinger"
     default_transition: str = "Cut"
     replay_media_input: str = "Replay_Media"
@@ -596,6 +599,7 @@ class ShowFlowState(BaseModel):
     comms_level_db: float = -60.0
     comms_funny_peaks: int = 0
     pregame_spotlight: Literal["desk", "blue", "red"] = "desk"
+    break_mics_muted: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -634,7 +638,7 @@ class DirectorSlots(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    scene: Literal["pregame", "draft", "loading", "live", "replay", "postgame", "montage"] = "live"
+    scene: Literal["pregame", "draft", "loading", "live", "replay", "postgame", "montage", "break"] = "live"
     bottom_dock: SlotPayload = Field(default_factory=lambda: SlotPayload(kind="scoreboard", priority=10))
     top_right_card: Optional[SlotPayload] = None
     micro_toast: Optional[SlotPayload] = None

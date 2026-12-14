@@ -32,6 +32,7 @@
         <a class="link-btn" href="/overlay?preview=1" target="_blank" rel="noopener">Overlay ↗</a>
         <a class="link-btn" href="/replay-hud?preview=1" target="_blank" rel="noopener">Replay ↗</a>
         <a class="link-btn" href="/postgame?preview=1" target="_blank" rel="noopener">Post-Game ↗</a>
+        <a class="link-btn" href="/break?preview=1" target="_blank" rel="noopener">Break ↗</a>
       </div>
     </header>
 
@@ -53,8 +54,11 @@
         <button class="phase-pill-btn" data-show-phase="postgame_breakdown" type="button">7. Breakdown</button>
         <span class="phase-arrow">→</span>
         <button class="phase-pill-btn" data-show-phase="awaiting_next_draft" type="button">Next Draft</button>
+        <span class="phase-sep" aria-hidden="true">|</span>
+        <button id="btnPhaseBreak" class="phase-pill-btn phase-break-btn" data-show-phase="break" type="button" title="Switch to Scene_Break (no cams) and auto-mute caster mics">☕ BREAK / BRB</button>
       </div>
       <div class="showflow-actions">
+        <span id="breakMutedBadge" class="break-muted-badge" style="display:none;">🔇 BREAK ACTIVE · MICS MUTED</span>
         <button id="btnTriggerGameEnd" class="btn btn-gold" type="button">🏁 End Game → Post-Game</button>
         <button id="btnStartNextDraft" class="btn btn-primary" type="button">▶ Start Next Draft</button>
       </div>

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
+from broadcast.obs.client import is_break_mutable_input
 from broadcast.schema import OBSConfig, OBSStatus, ShowPhase
 
 EventCallback = Callable[[str, Dict[str, Any]], Awaitable[None] | None]
@@ -25,6 +26,14 @@ class MockOBSClient:
         self._event_callbacks: List[EventCallback] = []
         self._input_settings: Dict[str, Dict[str, Any]] = {}
         self._media_cursors: Dict[str, int] = {}
+        self.mock_inputs: List[Dict[str, Any]] = [
+            {"inputName": "Mic/Aux", "inputKind": "wasapi_input_capture", "muted": False},
+            {"inputName": "Discord_Comms", "inputKind": "wasapi_process_output_capture", "muted": False},
+            {"inputName": "CoCaster_PreMuted_Mic", "inputKind": "wasapi_input_capture", "muted": True},
+            {"inputName": "Break_BGM_Music", "inputKind": "ffmpeg_source", "muted": False},
+            {"inputName": "Replay_Media", "inputKind": "ffmpeg_source", "muted": False},
+        ]
+        self._break_muted_inputs: List[str] = []
 
     def on_event(self, cb: EventCallback) -> None:
         self._event_callbacks.append(cb)
@@ -96,8 +105,40 @@ class MockOBSClient:
             "postgame_montage": self.config.scene_montage,
             "postgame_breakdown": self.config.scene_postgame,
             "awaiting_next_draft": self.config.scene_postgame,
+            "break": self.config.scene_break,
         }
         return mapping.get(phase, self.config.scene_live)
+
+    async def mute_break_audio(self) -> List[str]:
+        """Mute matching unmuted mock audio/mic/discord inputs and record ONLY the ones we muted."""
+        self._log("GetInputList")
+        for inp in self.mock_inputs:
+            name = str(inp.get("inputName") or "")
+            kind = str(inp.get("inputKind") or "")
+            if not is_break_mutable_input(name, kind):
+                continue
+            if name in self._break_muted_inputs:
+                continue
+            self._log("GetInputMute", {"inputName": name})
+            if not bool(inp.get("muted", False)):
+                inp["muted"] = True
+                self._break_muted_inputs.append(name)
+                self._log("SetInputMute", {"inputName": name, "inputMuted": True})
+        return list(self._break_muted_inputs)
+
+    async def restore_break_audio(self) -> List[str]:
+        """Unmute ONLY the inputs muted by mute_break_audio() and clear the tracked list."""
+        to_restore = list(self._break_muted_inputs)
+        self._break_muted_inputs.clear()
+        restored: List[str] = []
+        for name in to_restore:
+            for inp in self.mock_inputs:
+                if inp.get("inputName") == name:
+                    inp["muted"] = False
+                    restored.append(name)
+                    self._log("SetInputMute", {"inputName": name, "inputMuted": False})
+                    break
+        return restored
 
     async def switch_scene(self, scene_name: str, *, use_stinger: bool = True) -> None:
         if scene_name == self.current_scene:

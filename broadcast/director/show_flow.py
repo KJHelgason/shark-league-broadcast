@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import re
+import time
 from typing import Any, Callable, Dict, List, Literal, Optional, Sequence, Tuple
 
 from broadcast.director.teamfight import FightEvent
@@ -41,6 +42,7 @@ PHASE_TO_OBS_SCENE_KEY: Dict[ShowPhase, str] = {
     "postgame_montage": "scene_montage",
     "postgame_breakdown": "scene_postgame",
     "awaiting_next_draft": "scene_postgame",
+    "break": "scene_break",
 }
 
 
@@ -94,6 +96,8 @@ class ShowFlowController:
         self._series_score_applied_for_game: Optional[int] = None
         self.loading_delay_source: Literal["configured", "lcu_auto", "live_detected"] = "configured"
         self.loading_live_client_ready: bool = False
+        self._montage_wall_started: float = 0.0
+        self._montage_max_duration_s: float = 0.0
 
     @property
     def features(self) -> FeatureToggles:
@@ -187,6 +191,18 @@ class ShowFlowController:
         self.loading_live_client_ready = False
         self._fire_stinger("LOADING INTO RIFT")
         return "loading"
+
+    def enter_break(self, *, duration_s: Optional[float] = None) -> ShowPhase:
+        """Enter dedicated Caster Break / Intermission phase (holds cleanly at 00:00)."""
+        dur = float(duration_s if duration_s is not None else self.config.postgame_timing.break_duration_s)
+        dur = max(0.0, dur)
+        self.state.phase = "break"
+        self.state.phase_elapsed_s = 0.0
+        self.state.phase_duration_s = round(dur, 1)
+        self.state.phase_remaining_s = round(dur, 1)
+        self.state.timer_paused = False
+        self._fire_stinger("INTERMISSION")
+        return "break"
 
     def on_draft_complete(
         self,
@@ -619,11 +635,15 @@ class ShowFlowController:
         highlights: List[HighlightMoment],
         *,
         montage_video_url: Optional[str] = None,
-    ) -> None:
-        if self.postgame is not None and highlights:
+    ) -> Optional[ShowPhase]:
+        if self.postgame is not None:
             self.postgame.highlights = list(highlights)
-        if montage_video_url is not None:
-            self.state.montage_video_url = montage_video_url
+        self.state.montage_video_url = montage_video_url
+        if not highlights and not montage_video_url:
+            self.state.montage_status = "done"
+            if self.state.phase == "postgame_montage":
+                return self._enter_breakdown()
+            return None
         if self.state.phase == "postgame_montage":
             self.state.montage_status = "playing"
             # Recompute total montage duration from updated clip durations
@@ -631,8 +651,10 @@ class ShowFlowController:
                 total_dur = sum(max(4.0, float(h.duration_s)) for h in self.postgame.highlights)
                 self.state.phase_duration_s = round(total_dur, 1)
                 self.state.phase_remaining_s = round(max(0.0, total_dur - self.state.phase_elapsed_s), 1)
+                self._montage_max_duration_s = min(150.0, max(15.0, total_dur + 8.0))
         elif self.state.montage_status in ("idle", "building"):
             self.state.montage_status = "ready"
+        return None
 
     # ------------------------------------------------------------------
     # Real-Time Tick & Auto-Advancement
@@ -663,14 +685,31 @@ class ShowFlowController:
             if self.state.phase_remaining_s <= 0.0 and auto_adv:
                 return self._enter_montage()
 
+        elif phase == "break":
+            self.state.phase_elapsed_s = round(self.state.phase_elapsed_s + dt, 2)
+            self.state.phase_remaining_s = round(
+                max(0.0, self.state.phase_duration_s - self.state.phase_elapsed_s), 2
+            )
+            # Hold cleanly on "break" at 00:00 (UI flips to STARTING SOON) — never auto-jump!
+
         elif phase == "postgame_montage":
             highlights = self.postgame.highlights if self.postgame else []
             if not highlights:
+                self.state.montage_status = "done"
                 return self._enter_breakdown()
 
             self.state.montage_status = "playing"
             self.state.phase_elapsed_s = round(self.state.phase_elapsed_s + dt, 2)
             self.state.montage_clip_elapsed_s = round(self.state.montage_clip_elapsed_s + dt, 2)
+
+            # Wall-clock safety cap so Scene_Montage can NEVER hang indefinitely
+            if (
+                self._montage_wall_started > 0.0
+                and self._montage_max_duration_s > 0.0
+                and (time.monotonic() - self._montage_wall_started) >= self._montage_max_duration_s
+            ):
+                self.state.montage_status = "done"
+                return self._enter_breakdown()
 
             idx = min(self.state.montage_active_index, len(highlights) - 1)
             clip_dur = max(3.0, float(highlights[idx].duration_s))
@@ -719,6 +758,8 @@ class ShowFlowController:
     def set_phase(self, phase: ShowPhase) -> ShowPhase:
         if phase == "loading":
             return self.enter_loading(force=True)
+        if phase == "break":
+            return self.enter_break()
         if phase == "postgame_montage":
             return self._enter_montage()
         if phase == "postgame_breakdown":
@@ -755,7 +796,14 @@ class ShowFlowController:
         breakdown_duration_s: Optional[int] = None,
         breakdown_slide_duration_s: Optional[int] = None,
         spectator_delay_s: Optional[int] = None,
+        break_duration_s: Optional[int] = None,
     ) -> Optional[ShowPhase]:
+        if break_duration_s is not None:
+            self.config.postgame_timing.break_duration_s = max(10, min(3600, int(break_duration_s)))
+            if self.state.phase == "break":
+                new_dur = float(self.config.postgame_timing.break_duration_s)
+                self.state.phase_duration_s = round(new_dur, 1)
+                self.state.phase_remaining_s = round(max(0.0, new_dur - self.state.phase_elapsed_s), 1)
         if spectator_delay_s is not None:
             self.config.postgame_timing.spectator_delay_s = max(0, min(600, int(spectator_delay_s)))
             if self.state.phase == "loading":
@@ -804,6 +852,8 @@ class ShowFlowController:
             return self.set_phase("awaiting_next_draft")
         if self.state.phase == "awaiting_next_draft":
             return self.set_phase("draft")
+        if self.state.phase == "break":
+            return self.set_phase("pregame")
         return None
 
     def set_breakdown_slide(self, slide: int | str) -> BreakdownSlideKind:
@@ -919,6 +969,8 @@ class ShowFlowController:
         self.state.montage_status = "playing"
         self.state.montage_active_index = 0
         self.state.montage_clip_elapsed_s = 0.0
+        self._montage_wall_started = time.monotonic()
+        self._montage_max_duration_s = min(150.0, max(15.0, total_dur + 8.0))
         self._fire_stinger("HIGHLIGHTS & VOICE COMMS" if self.config.features.discord_comms else "GAME HIGHLIGHTS")
         return "postgame_montage"
 

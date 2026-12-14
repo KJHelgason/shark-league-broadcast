@@ -585,6 +585,7 @@ class BroadcastServerApp:
         "/overlay": "overlay.html",
         "/replay-hud": "replay-hud.html",
         "/postgame": "postgame.html",
+        "/break": "break.html",
         "/companion": "companion.html",
     }
 
@@ -674,6 +675,7 @@ class BroadcastServerApp:
         self._last_replay_selection_name: Optional[str] = None
         self._last_replay_sel_poll_wall: float = 0.0
         self._camera_riot_directed: bool = False
+        self._in_break_audio_muted: bool = False
         self._was_liveclient_active: bool = False
         self._manual_phase_lock: Optional[str] = None
         self._external_draft_wf: Any = None
@@ -1326,13 +1328,15 @@ class BroadcastServerApp:
                 except Exception:
                     pass
 
-        # 1. Poll ingestor (pause advancing sim ticks while in post-game phases or manual loading lock)
-        in_manual_loading = (
+        # 1. Poll ingestor (pause advancing sim ticks while in post-game phases, break, or manual loading lock)
+        in_manual_loading_or_break = (
             self.show_flow is not None
-            and self.show_flow.state.phase == "loading"
-            and self._manual_phase_lock == "loading"
+            and (
+                (self.show_flow.state.phase == "loading" and self._manual_phase_lock == "loading")
+                or self.show_flow.state.phase == "break"
+            )
         )
-        if self.ingestor is not None and not (self.mode == "sim" and (in_postgame_phase or in_manual_loading)):
+        if self.ingestor is not None and not (self.mode == "sim" and (in_postgame_phase or in_manual_loading_or_break)):
             polled = await self._poll_ingestor(dt)
             frame, events, draft_update = polled
 
@@ -1979,12 +1983,23 @@ class BroadcastServerApp:
             state.slots.scene = "draft"
         elif ph == "loading":
             state.slots.scene = "loading"
+        elif ph == "break":
+            state.slots.scene = "break"
         elif ph == "postgame_montage":
             state.slots.scene = "montage"
         elif ph in ("postgame_debrief", "postgame_breakdown", "awaiting_next_draft"):
             state.slots.scene = "postgame"
-        elif ph == "live" and state.slots.scene in ("pregame", "loading", "postgame", "montage"):
+        elif ph == "live" and state.slots.scene in ("pregame", "loading", "break", "postgame", "montage"):
             state.slots.scene = "replay" if state.replay.status == "playing" else "live"
+
+    def _persist_match_config(self) -> None:
+        """Persist MatchConfig to disk while NEVER writing obs.password into tracked config JSON."""
+        from broadcast.config.match_config import save_match_config
+
+        cfg_to_save = self.config.model_copy(deep=True)
+        if cfg_to_save.obs.password:
+            cfg_to_save.obs.password = ""
+        save_match_config(cfg_to_save, self.config_path)
 
     async def _sync_obs_scene_for_phase(self, phase: ShowPhase) -> None:
         if self.obs_client is None:
@@ -1998,6 +2013,7 @@ class BroadcastServerApp:
             "postgame_montage": self.config.obs.scene_montage,
             "postgame_breakdown": self.config.obs.scene_postgame,
             "awaiting_next_draft": self.config.obs.scene_postgame,
+            "break": self.config.obs.scene_break,
         }
         target_scene = scene_map.get(phase)
         if not target_scene:
@@ -2009,6 +2025,31 @@ class BroadcastServerApp:
                 await self.obs_client.set_current_program_scene(target_scene)
         except Exception as exc:
             logger.debug("OBS scene sync warning for %s: %s", phase, exc)
+
+        # Automatic caster mic mute on Break and selective restore when leaving Break
+        if phase == "break":
+            if not self._in_break_audio_muted:
+                if hasattr(self.obs_client, "mute_break_audio"):
+                    try:
+                        await self.obs_client.mute_break_audio()
+                    except Exception as exc:
+                        logger.debug("OBS mute_break_audio warning: %s", exc)
+                self._in_break_audio_muted = True
+            if self.show_flow is not None:
+                self.show_flow.state.break_mics_muted = True
+            self._state.show_flow.break_mics_muted = True
+        elif self._in_break_audio_muted or (
+            self.show_flow is not None and self.show_flow.state.break_mics_muted
+        ):
+            if hasattr(self.obs_client, "restore_break_audio"):
+                try:
+                    await self.obs_client.restore_break_audio()
+                except Exception as exc:
+                    logger.debug("OBS restore_break_audio warning: %s", exc)
+            self._in_break_audio_muted = False
+            if self.show_flow is not None:
+                self.show_flow.state.break_mics_muted = False
+            self._state.show_flow.break_mics_muted = False
 
     async def _trigger_game_end(
         self,
@@ -2088,21 +2129,47 @@ class BroadcastServerApp:
                     **build_kwargs,
                 )
                 self._latest_montage_dir = res.output_dir
-                if self.show_flow is not None:
-                    self.show_flow.set_montage_ready(
-                        res.highlights,
-                        montage_video_url=res.montage_video_url,
+                valid_mp4_url = res.montage_video_url
+                if res.montage_video_path is not None:
+                    if not (
+                        res.montage_video_path.is_file()
+                        and res.montage_video_path.stat().st_size > 1024
+                    ):
+                        valid_mp4_url = None
+
+                # In live mode, if no valid stitched MP4, archived clip, or comms WAV exists,
+                # skip montage cleanly so OBS is NEVER stranded on an empty Scene_Montage.
+                final_highlights = list(res.highlights)
+                if self.mode == "live" and not valid_mp4_url:
+                    has_playable_media = any(
+                        (
+                            h.video_clip_path
+                            and Path(h.video_clip_path).is_file()
+                            and Path(h.video_clip_path).stat().st_size > 1024
+                        )
+                        or bool(h.comms_audio_url)
+                        for h in final_highlights
                     )
+                    if not has_playable_media:
+                        final_highlights = []
+
+                if self.show_flow is not None:
+                    new_ph = self.show_flow.set_montage_ready(
+                        final_highlights,
+                        montage_video_url=valid_mp4_url,
+                    )
+                    if new_ph is not None:
+                        await self._sync_obs_scene_for_phase(new_ph)
                     self._sync_state_with_show_flow(self._state)
                     await self.ws_hub.broadcast_state(self._state)
                 logger.info(
                     "Montage ready for %s: %d clips in %s (comms=%s, funny=%s, mp4=%s)",
                     match_id,
-                    len(res.highlights),
+                    len(final_highlights),
                     res.output_dir,
                     include_comms,
                     include_funny,
-                    res.montage_video_url or "browser-reel",
+                    valid_mp4_url or "browser-reel",
                 )
                 return
         except asyncio.CancelledError:
@@ -3110,9 +3177,7 @@ class BroadcastServerApp:
             await self._apply_features_live(self.config.features)
             if payload.get("persist"):
                 try:
-                    from broadcast.config.match_config import save_match_config
-
-                    save_match_config(self.config, self.config_path)
+                    self._persist_match_config()
                     result["persisted"] = True
                 except Exception as exc:
                     result["persist_error"] = str(exc)
@@ -3130,9 +3195,7 @@ class BroadcastServerApp:
             await self._apply_features_live(new_features)
             if payload.get("persist", True):
                 try:
-                    from broadcast.config.match_config import save_match_config
-
-                    save_match_config(self.config, self.config_path)
+                    self._persist_match_config()
                     result["persisted"] = True
                 except Exception as exc:
                     result["persist_error"] = str(exc)
@@ -3143,9 +3206,7 @@ class BroadcastServerApp:
             await self._apply_features_live(new_features)
             if payload.get("persist", True):
                 try:
-                    from broadcast.config.match_config import save_match_config
-
-                    save_match_config(self.config, self.config_path)
+                    self._persist_match_config()
                     result["persisted"] = True
                 except Exception as exc:
                     result["persist_error"] = str(exc)
@@ -3162,10 +3223,11 @@ class BroadcastServerApp:
                 "postgame_montage",
                 "postgame_breakdown",
                 "awaiting_next_draft",
+                "break",
             )
             if phase not in valid_phases:
                 return {"ok": False, "error": f"Unknown show phase: {phase}"}
-            self._manual_phase_lock = phase if phase in ("pregame", "draft", "loading") else None
+            self._manual_phase_lock = phase if phase in ("pregame", "draft", "loading", "break") else None
             if phase == "loading":
                 if self.mode == "sim" and self.ingestor is not None and hasattr(self.ingestor, "pause"):
                     try:
@@ -3180,6 +3242,11 @@ class BroadcastServerApp:
                 if self.show_flow is not None:
                     result["show_flow"] = self.show_flow.state.model_dump()
             else:
+                if phase == "break" and self.mode == "sim" and self.ingestor is not None and hasattr(self.ingestor, "pause"):
+                    try:
+                        self.ingestor.pause()
+                    except Exception:
+                        pass
                 if phase in ("postgame_debrief", "postgame_montage", "postgame_breakdown", "awaiting_next_draft"):
                     if self.show_flow is not None and self.show_flow.postgame is None:
                         await self._trigger_game_end(winner_side=payload.get("winner_side"))
@@ -3189,10 +3256,14 @@ class BroadcastServerApp:
                             except Exception:
                                 pass
                 if self.show_flow is not None:
-                    self.show_flow.set_phase(phase)  # type: ignore[arg-type]
-                    if phase == "live" and self.mode == "sim" and self.ingestor is not None and hasattr(self.ingestor, "play"):
+                    if phase == "break" and payload.get("duration_s") is not None and hasattr(self.show_flow, "enter_break"):
+                        self.show_flow.enter_break(duration_s=float(payload["duration_s"]))
+                    else:
+                        self.show_flow.set_phase(phase)  # type: ignore[arg-type]
+                    actual_phase = self.show_flow.state.phase
+                    if actual_phase == "live" and self.mode == "sim" and self.ingestor is not None and hasattr(self.ingestor, "play"):
                         self.ingestor.play()
-                    await self._sync_obs_scene_for_phase(phase)  # type: ignore[arg-type]
+                    await self._sync_obs_scene_for_phase(actual_phase)
                     result["show_flow"] = self.show_flow.state.model_dump()
 
         elif action == "adjust_timer":
@@ -3240,6 +3311,8 @@ class BroadcastServerApp:
             adj_sig = inspect.signature(self.show_flow.adjust_timer)
             if "spectator_delay_s" in adj_sig.parameters and payload.get("spectator_delay_s") is not None:
                 adj_kwargs["spectator_delay_s"] = self.config.postgame_timing.spectator_delay_s
+            if "break_duration_s" in adj_sig.parameters and payload.get("break_duration_s") is not None:
+                adj_kwargs["break_duration_s"] = int(payload["break_duration_s"])
 
             new_phase = self.show_flow.adjust_timer(**adj_kwargs)
             if new_phase is not None:
@@ -3438,9 +3511,7 @@ class BroadcastServerApp:
                     self.camera_director.set_enabled(en)
                     if payload.get("persist"):
                         try:
-                            from broadcast.config.match_config import save_match_config
-
-                            save_match_config(self.config, self.config_path)
+                            self._persist_match_config()
                             result["persisted"] = True
                         except Exception as exc:
                             result["persist_error"] = str(exc)
@@ -3501,7 +3572,7 @@ class BroadcastServerApp:
 
             if payload.get("persist"):
                 try:
-                    save_match_config(self.config, self.config_path)
+                    self._persist_match_config()
                     result["persisted"] = True
                 except Exception as exc:
                     result["persist_error"] = str(exc)

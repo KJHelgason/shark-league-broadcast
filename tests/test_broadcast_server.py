@@ -1066,3 +1066,112 @@ def test_live_mode_hud_hiding_reverify_and_watchdog(tmp_path: Path):
         assert stub_api.calls[0].get("hide_side_frames", False) is False
 
     asyncio.run(_run())
+
+
+def test_break_scene_route_timer_hold_and_selective_mic_mute_restore(tmp_path: Path):
+    """Verify /break route, Scene_Break switch, selective mic mute/restore, 00:00 hold, password redaction & OBS JSON."""
+    from broadcast.obs.mock_obs import MockOBSClient
+
+    # 1. Validate OBS scene collection JSON has Scene_Break + Overlay_Break with ZERO cams/game capture
+    obs_json_path = WORKTREE_ROOT / "obs" / "Shark_Gaming_Ligaen_OBS_Scenes.json"
+    obs_data = json.loads(obs_json_path.read_text(encoding="utf-8"))
+    scene_names = [s["name"] for s in obs_data["scene_order"]]
+    assert "Scene_Break" in scene_names
+    sources_by_name = {s["name"]: s for s in obs_data["sources"]}
+    assert "Overlay_Break" in sources_by_name
+    assert sources_by_name["Overlay_Break"]["settings"]["url"].endswith("/break")
+    break_items = [it["name"] for it in sources_by_name["Scene_Break"]["settings"]["items"]]
+    assert break_items == ["Overlay_Break"]
+
+    async def _run():
+        cfg = load_match_config()
+        cfg.obs.enabled = False
+        cfg.obs.password = "super_secret_should_never_persist"
+        tmp_cfg = tmp_path / "break_cfg.json"
+        save_match_config(cfg, tmp_cfg)
+
+        app = BroadcastServerApp(
+            mode="sim",
+            host="127.0.0.1",
+            port=0,
+            config_path=tmp_cfg,
+            sim_file=SIM_MATCH_PATH,
+            speed=1.0,
+            enable_cv=False,
+        )
+        mock_obs = MockOBSClient(config=app.config.obs)
+        app.obs_client = mock_obs
+        app.config.obs.password = "super_secret_should_never_persist"
+
+        await app.start()
+        base = f"http://127.0.0.1:{app.bound_port}"
+        try:
+            async with httpx.AsyncClient(base_url=base, timeout=5.0) as client:
+                # 2. GET /break serves break.html
+                r_brk = await client.get("/break")
+                assert r_brk.status_code == 200
+                assert "text/html" in r_brk.headers["content-type"]
+
+                # 3. Enter Break -> OBS switches to Scene_Break & mutes ONLY active mic/discord inputs
+                r_enter = await client.post(
+                    "/api/command",
+                    json={"action": "set_show_phase", "payload": {"phase": "break"}},
+                )
+                assert r_enter.status_code == 200 and r_enter.json()["ok"] is True
+                sf_st = r_enter.json()["show_flow"]
+                assert sf_st["phase"] == "break"
+                assert sf_st["break_mics_muted"] is True
+                assert sf_st["phase_remaining_s"] == pytest.approx(300.0, abs=1.0)
+                assert mock_obs.current_scene == app.config.obs.scene_break
+
+                mutes = {inp["inputName"]: inp["muted"] for inp in mock_obs.mock_inputs}
+                assert mutes["Mic/Aux"] is True
+                assert mutes["Discord_Comms"] is True
+                assert mutes["CoCaster_PreMuted_Mic"] is True
+                assert mutes["Break_BGM_Music"] is False
+                assert mutes["Replay_Media"] is False
+
+                # 4. Timer adjustments (+30s / -30s / hold cleanly at 00:00 without auto-jumping!)
+                r_add = await client.post(
+                    "/api/command",
+                    json={"action": "adjust_timer", "payload": {"delta_s": 30}},
+                )
+                assert r_add.status_code == 200
+                assert r_add.json()["show_flow"]["phase_remaining_s"] >= 325.0
+
+                assert app.show_flow is not None
+                # Tick well past 00:00 -> MUST stay on "break" at 0.0s!
+                nxt = app.show_flow.tick(400.0)
+                assert nxt is None
+                assert app.show_flow.state.phase == "break"
+                assert app.show_flow.state.phase_remaining_s == 0.0
+
+                # 5. Leave Break -> restores ONLY the mics we muted (CoCaster_PreMuted_Mic stays muted!)
+                r_leave = await client.post(
+                    "/api/command",
+                    json={"action": "set_show_phase", "payload": {"phase": "pregame"}},
+                )
+                assert r_leave.status_code == 200 and r_leave.json()["ok"] is True
+                assert r_leave.json()["show_flow"]["phase"] == "pregame"
+                assert r_leave.json()["show_flow"]["break_mics_muted"] is False
+                assert mock_obs.current_scene == app.config.obs.scene_pregame
+
+                mutes_after = {inp["inputName"]: inp["muted"] for inp in mock_obs.mock_inputs}
+                assert mutes_after["Mic/Aux"] is False
+                assert mutes_after["Discord_Comms"] is False
+                assert mutes_after["CoCaster_PreMuted_Mic"] is True
+                assert mutes_after["Break_BGM_Music"] is False
+
+                # 6. Persisting config from Companion NEVER writes obs.password to disk!
+                r_save = await client.post(
+                    "/api/command",
+                    json={"action": "update_config", "payload": {"game_number": 2, "persist": True}},
+                )
+                assert r_save.status_code == 200 and r_save.json().get("persisted") is True
+                saved_raw = json.loads(tmp_cfg.read_text(encoding="utf-8"))
+                assert saved_raw["obs"]["password"] == ""
+                assert app.config.obs.password == "super_secret_should_never_persist"
+        finally:
+            await app.stop()
+
+    asyncio.run(_run())
