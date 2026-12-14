@@ -285,7 +285,7 @@ struct PreparedTemplate {
 /// Returns `Vec<(slot_id, nx, ny, confidence)>` where `(nx, ny)` is normalized Summoner's Rift
 /// coordinates (`0..1`, bottom-left origin matching Riot world coordinates).
 #[pyfunction]
-#[pyo3(signature = (buf, width, height, channels, templates, prev_positions, min_score=0.38))]
+#[pyo3(signature = (buf, width, height, channels, templates, prev_positions, min_score=0.50))]
 fn locate_minimap_champions(
     buf: &[u8],
     width: usize,
@@ -295,37 +295,53 @@ fn locate_minimap_champions(
     prev_positions: Vec<(usize, f32, f32)>,
     min_score: f32,
 ) -> Vec<(usize, f32, f32, f32)> {
-    const T_SIZE: usize = 16;
-    const HALF: i32 = 8;
     if width < 32 || height < 32 || channels < 3 || buf.len() < width * height * channels || templates.is_empty() {
         return Vec::new();
     }
 
-    // Build circular interior mask (r <= 6.2) and circular team ring border mask (7.0 <= r <= 9.2)
-    let mut inner_offsets: Vec<(i32, i32, usize)> = Vec::with_capacity(140);
-    for ty in 0..T_SIZE {
-        for tx in 0..T_SIZE {
-            let dx = (tx as f32) - 7.5;
-            let dy = (ty as f32) - 7.5;
-            if dx * dx + dy * dy <= 6.2 * 6.2 {
-                inner_offsets.push((tx as i32 - HALF, ty as i32 - HALF, (ty * T_SIZE + tx) * 3));
+    // Auto-detect template dimension: 22x22 (1452 bytes, native 1080p minimap) or legacy 16x16 (768 bytes)
+    let t_size: usize = if templates.iter().any(|(_, _, rgb)| rgb.len() >= 22 * 22 * 3) {
+        22
+    } else {
+        16
+    };
+    let half: i32 = (t_size / 2) as i32;
+    let center_f: f32 = (t_size as f32 - 1.0) * 0.5;
+    let inner_r: f32 = (t_size as f32) * 0.40;
+
+    // Build circular interior mask (r <= 0.40 * t_size)
+    let mut inner_offsets: Vec<(i32, i32, usize)> = Vec::with_capacity(260);
+    for ty in 0..t_size {
+        for tx in 0..t_size {
+            let dx = (tx as f32) - center_f;
+            let dy = (ty as f32) - center_f;
+            if dx * dx + dy * dy <= inner_r * inner_r {
+                inner_offsets.push((tx as i32 - half, ty as i32 - half, (ty * t_size + tx) * 3));
             }
         }
     }
 
-    // Sample circular team ring at both r=8.8 and r=11.0 (matches both 20px and 24px minimap portraits)
-    let mut ring_inner: Vec<(i32, i32)> = Vec::with_capacity(24);
-    let mut ring_outer: Vec<(i32, i32)> = Vec::with_capacity(24);
-    for k in 0..24 {
-        let ang = (k as f32) * (std::f32::consts::TAU / 24.0);
-        ring_inner.push(((ang.cos() * 8.8).round() as i32, (ang.sin() * 8.8).round() as i32));
-        ring_outer.push(((ang.cos() * 11.0).round() as i32, (ang.sin() * 11.0).round() as i32));
+    // Sample circular team ring across 3 radii matching LoL 1080p minimap rings (r=10.5, 11.8, 13.0)
+    // plus r=8.8 when running legacy 16x16 templates
+    let radii: Vec<f32> = if t_size >= 22 {
+        vec![10.5, 11.8, 13.0]
+    } else {
+        vec![8.8, 10.5, 11.8]
+    };
+    let mut rings: Vec<Vec<(i32, i32)>> = Vec::with_capacity(radii.len());
+    for rad in radii {
+        let mut pts = Vec::with_capacity(24);
+        for k in 0..24 {
+            let ang = (k as f32) * (std::f32::consts::TAU / 24.0);
+            pts.push(((ang.cos() * rad).round() as i32, (ang.sin() * rad).round() as i32));
+        }
+        rings.push(pts);
     }
 
     // Pre-normalize champion portrait templates (zero-mean unit-norm RGB over circular interior)
     let mut prep: Vec<PreparedTemplate> = Vec::with_capacity(templates.len());
     for (slot_id, team_id, rgb) in templates {
-        if rgb.len() < T_SIZE * T_SIZE * 3 {
+        if rgb.len() < t_size * t_size * 3 {
             continue;
         }
         let n = inner_offsets.len() * 3;
@@ -369,12 +385,12 @@ fn locate_minimap_champions(
     }
 
     let stride = width * channels;
-    let margin = 12usize;
+    let margin = 13usize;
     if width <= margin * 2 || height <= margin * 2 {
         return Vec::new();
     }
 
-    // Stage 1: Coarse stride-2 dual-radius ring scan to locate blue & red champion circles
+    // Stage 1: Coarse stride-2 bright saturated team-ring scan (ignores muted Winter Rift river/base)
     let mut raw_cands: [Vec<(f32, i32, i32)>; 2] = [Vec::new(), Vec::new()];
     let mut cy = margin;
     while cy < height - margin {
@@ -382,7 +398,7 @@ fn locate_minimap_champions(
         while cx < width - margin {
             let mut best_blue = 0u32;
             let mut best_red = 0u32;
-            for ring in [&ring_inner, &ring_outer] {
+            for ring in &rings {
                 let mut b_hits = 0u32;
                 let mut r_hits = 0u32;
                 for &(rx, ry) in ring {
@@ -392,9 +408,9 @@ fn locate_minimap_champions(
                     let b = buf[idx] as i32;
                     let g = buf[idx + 1] as i32;
                     let r = buf[idx + 2] as i32;
-                    if b >= 110 && b - r >= 30 {
+                    if b >= 150 && b - r >= 70 {
                         b_hits += 1;
-                    } else if r >= 120 && r - b >= 40 && r - g >= 18 {
+                    } else if r >= 150 && r - b >= 65 && r - g >= 35 {
                         r_hits += 1;
                     }
                 }
@@ -416,18 +432,18 @@ fn locate_minimap_champions(
         cy += 2;
     }
 
-    // Non-maximum suppression per team (radius 7 px, keep top 24 candidates)
+    // Non-maximum suppression per team (radius 6 px, generous top 96 cap prevents terrain eviction)
     let mut nms_cands: [Vec<(i32, i32)>; 2] = [Vec::new(), Vec::new()];
     for team in 0..2 {
         let list = &mut raw_cands[team];
         list.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
         for &(_, cx, cy) in list.iter() {
-            if nms_cands[team].len() >= 24 {
+            if nms_cands[team].len() >= 96 {
                 break;
             }
             let too_close = nms_cands[team]
                 .iter()
-                .any(|&(ox, oy)| (cx - ox) * (cx - ox) + (cy - oy) * (cy - oy) <= 49);
+                .any(|&(ox, oy)| (cx - ox) * (cx - ox) + (cy - oy) * (cy - oy) <= 36);
             if !too_close {
                 nms_cands[team].push((cx, cy));
             }
@@ -502,7 +518,7 @@ fn locate_minimap_champions(
                 for dx in -1..=1 {
                     let cx = base_cx + dx;
                     let cy = base_cy + dy;
-                    if cx < HALF || cy < HALF || (cx + HALF) >= width as i32 || (cy + HALF) >= height as i32 {
+                    if cx < half || cy < half || (cx + half) >= width as i32 || (cy + half) >= height as i32 {
                         continue;
                     }
                     if !eval_patch(cx, cy, &mut patch_buf) {

@@ -11,17 +11,18 @@ Buffer).
 """
 from __future__ import annotations
 
-import warnings
+import threading
 from typing import Any, Dict, Optional
 
 import requests
+from requests.adapters import HTTPAdapter
 import urllib3
 
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 
 class ReplayAPIClient:
-    """Read/render client for the local LoL Replay & Spectator API."""
+    """Thread-safe read/render client for the local LoL Replay & Spectator API."""
 
     def __init__(
         self,
@@ -32,21 +33,38 @@ class ReplayAPIClient:
         self.base_url = base_url.rstrip("/")
         self.timeout_s = float(timeout_s)
         self.live_mode = bool(live_mode)
-        self.session = requests.Session()
-        self.session.verify = False
-        self.session.trust_env = False
+        self._tls = threading.local()
+        # Keep primary .session attribute for backward compatibility & detection
+        self.session = self._make_session()
+        self._tls.session = self.session
         self.last_error: Optional[str] = None
 
+    def _make_session(self) -> requests.Session:
+        sess = requests.Session()
+        sess.verify = False
+        sess.trust_env = False
+        adapter = HTTPAdapter(pool_connections=4, pool_maxsize=4, max_retries=0)
+        sess.mount("https://", adapter)
+        sess.mount("http://", adapter)
+        return sess
+
+    def _get_session(self) -> requests.Session:
+        """Return a dedicated keep-alive Session per thread (zero cross-thread lock contention)."""
+        sess = getattr(self._tls, "session", None)
+        if sess is None:
+            sess = self._make_session()
+            self._tls.session = sess
+        return sess
+
     def _request(self, method: str, path: str, json_body: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
+        sess = self._get_session()
         try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                resp = self.session.request(
-                    method,
-                    f"{self.base_url}{path}",
-                    json=json_body,
-                    timeout=(0.5, self.timeout_s),
-                )
+            resp = sess.request(
+                method,
+                f"{self.base_url}{path}",
+                json=json_body,
+                timeout=(0.4, self.timeout_s),
+            )
             if resp.status_code == 200:
                 self.last_error = None
                 return resp.json() if resp.content else {}
@@ -178,3 +196,11 @@ class ReplayAPIClient:
     def set_camera_zoom(self, field_of_view: float) -> Optional[Dict[str, Any]]:
         """Adjust Worlds-style Spectator camera fieldOfView (default ~40 deg; wider ~52 deg in teamfights)."""
         return self.set_render(fieldOfView=float(field_of_view))
+
+    def set_sequence(self, sequence: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Apply a Riot /replay/sequence keyframe track (or ``{}`` to clear)."""
+        return self._request("POST", "/replay/sequence", json_body=sequence)
+
+    def clear_sequence(self) -> Optional[Dict[str, Any]]:
+        """Remove any active /replay/sequence override."""
+        return self._request("POST", "/replay/sequence", json_body={})

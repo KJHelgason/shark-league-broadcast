@@ -667,6 +667,9 @@ class BroadcastServerApp:
         self._last_external_draft_poll_wall: float = 0.0
         self._last_lcu_gameflow_poll_wall: float = 0.0
         self._last_obs_reconnect_wall: float = 0.0
+        self._replay_sel_client: Any = None
+        self._last_replay_selection_name: Optional[str] = None
+        self._last_replay_sel_poll_wall: float = 0.0
         self._manual_phase_lock: Optional[str] = None
         self._external_draft_wf: Any = None
         self._loading_state: LoadingScreenState = LoadingScreenState(
@@ -1331,6 +1334,9 @@ class BroadcastServerApp:
                 state.camera = self._state.camera
             except Exception as exc:
                 logger.debug("AutoCameraDirector step warning: %s", exc)
+
+        # 4c. Populate live Selected Champion Stats for bottom-left Worlds Champion Focus Panel
+        await self._populate_selected_champion_stats(state)
 
         # 5. Broadcast 10Hz frame to all connected OBS & Companion WS clients
         await self.ws_hub.broadcast_state(state)
@@ -2344,6 +2350,194 @@ class BroadcastServerApp:
                     ev.payload["impact_label"] = f"{val:+.1f}% Win Prob"
                 except Exception:
                     pass
+
+        self._populate_selected_champion_stats_sync(frame)
+
+    @staticmethod
+    def _match_player_by_name(players: List[Any], candidate: Optional[str]) -> Optional[Any]:
+        if not candidate or not players:
+            return None
+        needle = str(candidate).strip().lower()
+        if not needle:
+            return None
+        needle_base = needle.split("#", 1)[0].strip()
+        # Pass 1: exact match on display_name, riot_id, riot_id base, champion, or champion_key
+        for p in players:
+            disp = str(getattr(p, "display_name", "") or "").strip().lower()
+            rid = str(getattr(p, "riot_id", "") or "").strip().lower()
+            rid_base = rid.split("#", 1)[0].strip()
+            champ = str(getattr(p, "champion", "") or "").strip().lower()
+            ckey = str(getattr(p, "champion_key", "") or "").strip().lower()
+            if needle in (disp, rid, rid_base, champ, ckey) or (
+                needle_base and needle_base in (disp, rid_base, champ, ckey)
+            ):
+                return p
+        # Pass 2: substring fallback (e.g. featured_player='Sigginn' matches 'SigginnV2')
+        for p in players:
+            disp = str(getattr(p, "display_name", "") or "").strip().lower()
+            rid_base = str(getattr(p, "riot_id", "") or "").split("#", 1)[0].strip().lower()
+            if needle_base and (needle_base in disp or needle_base in rid_base):
+                return p
+        return None
+
+    def _select_focused_player(
+        self, frame: TelemetryFrame, live_selection_name: Optional[str] = None
+    ) -> Optional[Any]:
+        players = list(frame.players or [])
+        if not players:
+            return None
+        cam = self._state.camera
+        cam_target = cam.target_name if cam is not None else None
+        cam_yielded = bool(
+            cam is not None
+            and (not cam.enabled or cam.mode == "manual_yield" or not cam_target)
+        )
+
+        # Build prioritized name candidates:
+        # - In live mode when caster has manual control (or AutoCamera is disabled/yielded),
+        #   prefer Riot /replay/render selectionName first; otherwise prefer camera.target_name.
+        candidates: List[Optional[str]] = []
+        if self.mode == "live" and live_selection_name and cam_yielded:
+            candidates.append(live_selection_name)
+            candidates.append(cam_target)
+        else:
+            candidates.append(cam_target)
+            candidates.append(live_selection_name)
+
+        # Also check AutoCameraDirector's last known Riot selectionName if present
+        if self.camera_director is not None:
+            last_sel = getattr(self.camera_director, "_last_sent_selection", None)
+            if last_sel:
+                candidates.append(str(last_sel))
+
+        candidates.extend(
+            [
+                self.config.featured_player,
+                self.config.featured_player_blue,
+                self.config.featured_player_red,
+            ]
+        )
+
+        for cand in candidates:
+            matched = self._match_player_by_name(players, cand)
+            if matched is not None:
+                return matched
+
+        for p in players:
+            if not getattr(p, "is_dead", False):
+                return p
+        return players[0]
+
+    def _populate_selected_champion_stats_sync(
+        self, frame: TelemetryFrame, live_selection_name: Optional[str] = None
+    ) -> None:
+        if not frame.players:
+            frame.selected_champion_stats = None
+            return
+        p = self._select_focused_player(frame, live_selection_name=live_selection_name)
+        if p is None:
+            frame.selected_champion_stats = None
+            return
+
+        eff_hp_pct = 0.0 if p.is_dead else float(p.hp_pct)
+        eff_mana_pct = float(p.mana_pct)
+        ckey = p.champion_key or p.champion
+
+        combat_stats: Dict[str, Any]
+        if self.models is not None and hasattr(self.models, "estimate_champion_combat_stats"):
+            try:
+                combat_stats = self.models.estimate_champion_combat_stats(
+                    ckey,
+                    p.level,
+                    p.items,
+                    hp_pct=eff_hp_pct,
+                    mana_pct=eff_mana_pct,
+                )
+            except Exception:
+                combat_stats = {}
+        else:
+            combat_stats = {}
+
+        if not combat_stats:
+            hp_max = max(1, int(round(float(p.max_hp_est or 650.0))))
+            mana_max = 0 if p.resource_type == "none" else int(round(340.0 + (max(1, p.level) - 1) * 45.0))
+            combat_stats = {
+                "ad": int(round(62 + (max(1, p.level) - 1) * 3.2)),
+                "ap": 0,
+                "armor": int(round(34 + (max(1, p.level) - 1) * 4.5)),
+                "mr": int(round(31 + (max(1, p.level) - 1) * 1.8)),
+                "attack_speed": round(0.65 * (1.0 + (max(1, p.level) - 1) * 0.022), 2),
+                "ability_haste": 0,
+                "crit_pct": 0,
+                "move_speed": 335,
+                "hp_cur": int(round(hp_max * max(0.0, min(1.0, eff_hp_pct)))),
+                "hp_max": hp_max,
+                "mana_cur": int(round(mana_max * max(0.0, min(1.0, eff_mana_pct)))) if mana_max > 0 else 0,
+                "mana_max": mana_max,
+                "resource_type": str(p.resource_type or "mana"),
+            }
+
+        team_tag = frame.blue.tag if p.team == "blue" else frame.red.tag
+        frame.selected_champion_stats = {
+            "display_name": p.display_name,
+            "champion": p.champion,
+            "champion_key": p.champion_key or ckey,
+            "team": p.team,
+            "team_tag": team_tag,
+            "role": p.role,
+            "level": int(p.level),
+            "kills": int(p.kills),
+            "deaths": int(p.deaths),
+            "assists": int(p.assists),
+            "cs": int(p.cs),
+            "is_dead": bool(p.is_dead),
+            "respawn_s": round(float(p.respawn_s or 0.0), 1),
+            "hp_pct": round(max(0.0, min(1.0, eff_hp_pct)), 4),
+            "mana_pct": round(max(0.0, min(1.0, eff_mana_pct)), 4),
+            "keystone": p.keystone,
+            "items": [int(i) for i in (p.items or []) if i],
+            "summs": [
+                s.model_dump() if hasattr(s, "model_dump") else dict(s)
+                for s in (p.summs or [])
+            ],
+            **combat_stats,
+        }
+
+    async def _poll_live_replay_selection_name(self, frame: TelemetryFrame) -> Optional[str]:
+        """Poll Riot /replay/render selectionName in live mode via an isolated client (no Session contention)."""
+        if (
+            self.mode != "live"
+            or self._replay_api is None
+            or not frame.source_health.get("liveclient", False)
+        ):
+            return None
+        now_w = time.monotonic()
+        if (now_w - self._last_replay_sel_poll_wall) < 1.0:
+            return self._last_replay_selection_name
+        self._last_replay_sel_poll_wall = now_w
+        if self._replay_sel_client is None:
+            try:
+                from broadcast.ingest.replay_api import ReplayAPIClient
+
+                self._replay_sel_client = ReplayAPIClient(
+                    base_url=self.config.spectator.replay_api_url,
+                    timeout_s=0.35,
+                    live_mode=True,
+                )
+            except Exception:
+                return self._last_replay_selection_name
+        try:
+            cam = await asyncio.to_thread(self._replay_sel_client.get_camera_state)
+            if isinstance(cam, dict):
+                sel = str(cam.get("selectionName") or "").strip()
+                self._last_replay_selection_name = sel or None
+        except Exception:
+            pass
+        return self._last_replay_selection_name
+
+    async def _populate_selected_champion_stats(self, state: BroadcastState) -> None:
+        live_sel = await self._poll_live_replay_selection_name(state.frame)
+        self._populate_selected_champion_stats_sync(state.frame, live_selection_name=live_sel)
 
     async def _advance_director_and_replay(
         self, frame: TelemetryFrame, events: List[GameEvent], dt: float

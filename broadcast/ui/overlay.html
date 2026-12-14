@@ -11,13 +11,126 @@
   <div id="overlayCanvas" class="overlay-canvas">
     <!-- Optional debug minimap safe-zone guide (visible only with ?preview=1 or ?debug=backdrop) -->
     <div class="debug-minimap-guide">
-      RIOT SPECTATOR MINIMAP<br>HARD SAFE ZONE<br>X:1540–1920 · Y:770–1080
+      RIOT MINIMAP<br>284 × 284<br>TRANSPARENT APERTURE
     </div>
 
-    <!-- Worlds Broadcast Minimap Frame (transparent interior, crisp obsidian-gold border around 284x284 minimap) -->
-    <div class="worlds-minimap-frame" aria-hidden="true">
-      <span class="mm-corner-accent"></span>
-    </div>
+    <!-- Worlds Broadcast Minimap Container (284x284 100% transparent interior + metallic top bezel & left casing) -->
+    <aside class="worlds-minimap-frame" aria-hidden="true">
+      <div class="mm-top-bezel">
+        <span class="mm-bezel-left">
+          <span class="mm-live-dot"></span>
+          <span class="mm-bezel-title">SUMMONER'S RIFT</span>
+        </span>
+        <span id="mmPatchTag" class="mm-bezel-patch tabular">26.22</span>
+      </div>
+      <div class="mm-left-casing"></div>
+      <div class="mm-aperture">
+        <span class="mm-corner tl"></span>
+        <span class="mm-corner tr"></span>
+        <span class="mm-corner bl"></span>
+      </div>
+    </aside>
+
+    <!-- ==================== 5A. BOTTOM-LEFT SELECTED CHAMPION STATS PANEL (X:12..288, Y:856..1080) ==================== -->
+    <aside id="champFocusPanel" class="champ-focus-panel blue" aria-label="Selected Champion Stats">
+      <div class="cf-header">
+        <div class="cf-head-left">
+          <span id="cfTeamTag" class="cf-team-tag blue">BLU</span>
+          <span id="cfPlayerName" class="cf-player-name">—</span>
+        </div>
+        <span id="cfChampName" class="cf-champ-name">—</span>
+      </div>
+
+      <div class="cf-hero">
+        <div class="cf-portrait-wrap">
+          <div id="cfPortrait" class="cf-portrait"></div>
+          <span id="cfLevel" class="cf-level tabular">1</span>
+          <span id="cfDeadOverlay" class="cf-dead-overlay tabular"></span>
+        </div>
+
+        <div class="cf-vitals">
+          <div class="cf-bar cf-hp-bar">
+            <div id="cfHpFill" class="cf-bar-fill hp" style="width:100%;"></div>
+            <span id="cfHpText" class="cf-bar-text tabular">640 / 640</span>
+          </div>
+          <div id="cfManaWrap" class="cf-bar cf-mana-bar">
+            <div id="cfManaFill" class="cf-bar-fill mana" style="width:100%;"></div>
+            <span id="cfManaText" class="cf-bar-text tabular">360 / 360</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="cf-stats-grid tabular">
+        <div class="cf-stat-item">
+          <span class="cf-stat-ico ad" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="currentColor"><path d="M13.5 2.5L9.8 3.2L4.2 8.8L2.8 7.4L1.7 8.5L3.8 10.6L2 12.4L3.6 14L5.4 12.2L7.5 14.3L8.6 13.2L7.2 11.8L12.8 6.2L13.5 2.5Z"/></svg>
+          </span>
+          <span class="cf-stat-lbl">AD</span>
+          <span id="cfStatAd" class="cf-stat-val">0</span>
+        </div>
+        <div class="cf-stat-item">
+          <span class="cf-stat-ico ap" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5L9.8 6.2L14.5 8L9.8 9.8L8 14.5L6.2 9.8L1.5 8L6.2 6.2L8 1.5Z"/></svg>
+          </span>
+          <span class="cf-stat-lbl">AP</span>
+          <span id="cfStatAp" class="cf-stat-val">0</span>
+        </div>
+        <div class="cf-stat-item">
+          <span class="cf-stat-ico arm" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5L13.5 3.6V8.1C13.5 11.4 11.1 13.8 8 14.8C4.9 13.8 2.5 11.4 2.5 8.1V3.6L8 1.5Z"/></svg>
+          </span>
+          <span class="cf-stat-lbl">ARM</span>
+          <span id="cfStatArm" class="cf-stat-val">0</span>
+        </div>
+        <div class="cf-stat-item">
+          <span class="cf-stat-ico mr" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5L13.5 4.7V11.3L8 14.5L2.5 11.3V4.7L8 1.5ZM8 4.4L5 6.1V9.9L8 11.6L11 9.9V6.1L8 4.4Z"/></svg>
+          </span>
+          <span class="cf-stat-lbl">MR</span>
+          <span id="cfStatMr" class="cf-stat-val">0</span>
+        </div>
+        <div class="cf-stat-item">
+          <span class="cf-stat-ico as" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="currentColor"><path d="M9.2 1.5L3.2 8.8H7.5L6.8 14.5L12.8 7.2H8.5L9.2 1.5Z"/></svg>
+          </span>
+          <span class="cf-stat-lbl">AS</span>
+          <span id="cfStatAs" class="cf-stat-val">0.65</span>
+        </div>
+        <div class="cf-stat-item">
+          <span class="cf-stat-ico ah" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="currentColor"><path d="M4 2H12V3.8L9.3 7.5L12 11.2V13H4V11.2L6.7 7.5L4 3.8V2ZM5.8 3.6L8 6.4L10.2 3.6H5.8Z"/></svg>
+          </span>
+          <span class="cf-stat-lbl">AH</span>
+          <span id="cfStatAh" class="cf-stat-val">0</span>
+        </div>
+        <div class="cf-stat-item">
+          <span class="cf-stat-ico crit" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1.5L9.4 5.4L13.5 4.6L10.8 7.9L13.5 11.4L9.4 10.6L8 14.5L6.6 10.6L2.5 11.4L5.2 7.9L2.5 4.6L6.6 5.4L8 1.5Z"/></svg>
+          </span>
+          <span class="cf-stat-lbl">CRIT</span>
+          <span id="cfStatCrit" class="cf-stat-val">0%</span>
+        </div>
+        <div class="cf-stat-item">
+          <span class="cf-stat-ico ms" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="currentColor"><path d="M2.5 10.8C5.8 10.8 8.3 9.2 10.1 6.3L11.8 4.4L13.8 5.2L11.4 9.6L13.5 11.4V13H2.5V10.8ZM3 6.2H7.2L5.8 7.8H2.2L3 6.2Z"/></svg>
+          </span>
+          <span class="cf-stat-lbl">MS</span>
+          <span id="cfStatMs" class="cf-stat-val">335</span>
+        </div>
+      </div>
+
+      <div class="cf-footer">
+        <div class="cf-footer-pills tabular">
+          <span id="cfKda" class="cf-kda">0/0/0</span>
+          <span class="cf-sep">·</span>
+          <span id="cfCs" class="cf-cs">0 CS</span>
+        </div>
+        <div class="cf-summs">
+          <div id="cfSumm0" class="cf-summ"></div>
+          <div id="cfSumm1" class="cf-summ"></div>
+        </div>
+      </div>
+    </aside>
 
     <!-- ==================== 1. TOP-LEFT OBJECTIVE & POWER-PLAY RAIL ==================== -->
     <aside class="topleft-rail">
@@ -253,7 +366,7 @@
       </div>
     </aside>
 
-    <!-- ==================== 5. BOTTOM-CENTER PRIMARY DOCK (X:280..1500, Y:860..1080) ==================== -->
+    <!-- ==================== 5. BOTTOM-CENTER PRIMARY DOCK (DEAD-CENTER X:420..1500, Y:856..1080) ==================== -->
     <section class="bottom-dock">
       <!-- VIEW A: Standard 10-Player Scoreboard -->
       <div id="viewScoreboard" class="dock-view active">

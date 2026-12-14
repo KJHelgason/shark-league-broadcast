@@ -429,6 +429,7 @@ class TelemetryFrame(BaseModel):
     objectives: ObjectiveState = Field(default_factory=ObjectiveState)
     win_prob_blue: float = 0.5
     win_prob_driver: str = ""
+    selected_champion_stats: Optional[Dict[str, Any]] = None
     source_health: Dict[str, bool] = Field(
         default_factory=lambda: {
             "liveclient": False,

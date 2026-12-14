@@ -363,11 +363,8 @@ class ScreenCVExtractor:
             icon_path = fetch_and_cache_icon(self.cache_dir, "16.22.1", "champion", f"{clean}.png")
             if icon_path is not None and icon_path.is_file():
                 with Image.open(icon_path) as im:
-                    # Crop inner 86% of square portrait (matches Riot's circular minimap crop)
-                    iw, ih = im.size
-                    pad_x, pad_y = max(1, int(iw * 0.07)), max(1, int(ih * 0.07))
-                    cropped = im.convert("RGB").crop((pad_x, pad_y, iw - pad_x, ih - pad_y))
-                    resized = cropped.resize((16, 16), Image.Resampling.BILINEAR)
+                    # 22x22 matches Riot's 1080p circular minimap portrait scale (ZNCC 0.70-0.91)
+                    resized = im.convert("RGB").resize((22, 22), Image.Resampling.BILINEAR)
                     rgb_bytes = resized.tobytes()
         except Exception:
             rgb_bytes = None
@@ -449,7 +446,7 @@ class ScreenCVExtractor:
                                 mm_raw, mm_w, mm_h, mm_c, _, _, _, _ = mm_cap
                                 prev_list = [(s, xy[0], xy[1]) for s, xy in self._last_positions.items()]
                                 found = _cv_native.locate_minimap_champions(
-                                    mm_raw, mm_w, mm_h, mm_c, templates, prev_list, 0.38
+                                    mm_raw, mm_w, mm_h, mm_c, templates, prev_list, 0.50
                                 )
                                 if found:
                                     minimap_ok = True
@@ -601,7 +598,7 @@ class ScreenCVExtractor:
             return {}
         raw_buf, mw, mh, mc = raw_info
         prev_list = [(s, xy[0], xy[1]) for s, xy in self._last_positions.items()]
-        found = _cv_native.locate_minimap_champions(raw_buf, mw, mh, mc, templates, prev_list, 0.38)
+        found = _cv_native.locate_minimap_champions(raw_buf, mw, mh, mc, templates, prev_list, 0.50)
         out: Dict[int, Tuple[float, float]] = {}
         for slot, nx, ny, _score in found:
             xy = (round(float(nx), 4), round(float(ny), 4))

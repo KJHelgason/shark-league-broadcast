@@ -102,9 +102,13 @@ class BroadcastModels:
         self._prev_wp_clock: Optional[float] = None
 
         self._champ_id_map: Dict[str, str] = {}
+        self._champ_stats_by_id: Dict[str, Dict[str, float]] = {}
+        self._champ_partype_by_id: Dict[str, str] = {}
         self._item_name_by_id: Dict[int, str] = {}
         self._item_id_by_norm: Dict[str, int] = {}
         self._item_price_by_id: Dict[int, int] = {}
+        self._item_stats_by_id: Dict[int, Dict[str, float]] = {}
+        self._item_ah_by_id: Dict[int, float] = {}
         self._item_spikes: Dict[str, List[str]] = {}
         self._champion_curves: Dict[str, Any] = {}
         self._spell_icon_map: Dict[str, str] = {}
@@ -136,6 +140,14 @@ class BroadcastModels:
                 for cid, entry in data.items():
                     self._champ_id_map[_norm_key(cid)] = cid
                     self._champ_id_map[_norm_key(entry.get("name", cid))] = cid
+                    raw_cstats = entry.get("stats")
+                    if isinstance(raw_cstats, dict):
+                        self._champ_stats_by_id[cid] = {
+                            str(k): float(v)
+                            for k, v in raw_cstats.items()
+                            if isinstance(v, (int, float))
+                        }
+                    self._champ_partype_by_id[cid] = str(entry.get("partype") or "")
                 self._status["ddragon_champions"] = f"ok ({len(data)})"
             except Exception as exc:
                 self._status["ddragon_champions"] = f"error: {exc}"
@@ -159,6 +171,34 @@ class BroadcastModels:
                     self._item_id_by_norm[_norm_key(nm)] = iid
                     gold = (entry.get("gold") or {}).get("total", 0)
                     self._item_price_by_id[iid] = int(gold or 0)
+                    raw_istats = entry.get("stats")
+                    if isinstance(raw_istats, dict):
+                        self._item_stats_by_id[iid] = {
+                            str(k): float(v)
+                            for k, v in raw_istats.items()
+                            if isinstance(v, (int, float))
+                        }
+                    else:
+                        self._item_stats_by_id[iid] = {}
+                    # Parse Ability Haste from Data Dragon <stats> block when absent from stats dict
+                    ah_val = float(
+                        self._item_stats_by_id[iid].get("AbilityHasteMod", 0.0)
+                        or self._item_stats_by_id[iid].get("FlatAbilityHasteMod", 0.0)
+                    )
+                    if ah_val == 0.0:
+                        desc = str(entry.get("description") or "")
+                        if "Ability Haste" in desc:
+                            stats_m = re.search(
+                                r"<stats>(.*?)</stats>", desc, flags=re.IGNORECASE | re.DOTALL
+                            )
+                            stats_txt = stats_m.group(1) if stats_m else desc
+                            for m in re.finditer(
+                                r"<attention>\s*([+-]?\d+(?:\.\d+)?)\s*</attention>\s*Ability\s+Haste\b",
+                                stats_txt,
+                                flags=re.IGNORECASE,
+                            ):
+                                ah_val += float(m.group(1))
+                    self._item_ah_by_id[iid] = ah_val
                 self._status["ddragon_items"] = f"ok ({len(data)})"
             except Exception as exc:
                 self._status["ddragon_items"] = f"error: {exc}"
@@ -788,6 +828,136 @@ class BroadcastModels:
             return float(mm[1]), rt
         except Exception:
             return round(350.0 + (lvl - 1) * 45.0, 1), "mana"
+
+    @staticmethod
+    def _normalize_partype(partype: str) -> str:
+        low = str(partype or "").strip().lower()
+        if low == "mana":
+            return "mana"
+        if low == "energy":
+            return "energy"
+        if low in ("", "none"):
+            return "none"
+        return "fury"
+
+    def estimate_champion_combat_stats(
+        self,
+        champion_key: str,
+        level: int,
+        item_ids: Optional[Sequence[int]] = None,
+        hp_pct: float = 1.0,
+        mana_pct: float = 1.0,
+    ) -> Dict[str, Any]:
+        """Compute live combat stats from Riot Data Dragon champion.json + item.json.
+
+        Uses Riot's exact non-linear per-level growth formula:
+            ``base + perlevel * (lvl - 1) * (0.7025 + 0.0175 * (lvl - 1))``
+        plus flat/percent item bonuses from ``item.json`` (including Ability Haste parsed
+        from the Data Dragon ``<stats>`` description block).
+        """
+        cid = self.canonical_champion_id(champion_key)
+        lvl = max(1, min(18, int(level or 1)))
+        growth = (lvl - 1) * (0.7025 + 0.0175 * (lvl - 1))
+
+        cstats = self._champ_stats_by_id.get(cid) or {}
+        base_hp = float(cstats.get("hp", 600.0)) + float(cstats.get("hpperlevel", 105.0)) * growth
+        base_mp = float(cstats.get("mp", 340.0)) + float(cstats.get("mpperlevel", 50.0)) * growth
+        raw_ad_per_lvl = float(cstats.get("attackdamageperlevel", 0.0))
+        ad_per_lvl = raw_ad_per_lvl if raw_ad_per_lvl > 0.0 else 3.1
+        base_ad = float(cstats.get("attackdamage", 62.0)) + ad_per_lvl * growth
+        base_armor = float(cstats.get("armor", 34.0)) + float(cstats.get("armorperlevel", 4.5)) * growth
+        base_mr = float(cstats.get("spellblock", 31.0)) + float(cstats.get("spellblockperlevel", 1.8)) * growth
+        base_as = float(cstats.get("attackspeed", 0.65))
+        as_per_lvl = float(cstats.get("attackspeedperlevel", 2.2))
+        base_ms = float(cstats.get("movespeed", 335.0))
+        base_crit = float(cstats.get("crit", 0.0)) + float(cstats.get("critperlevel", 0.0)) * growth
+
+        raw_partype = self._champ_partype_by_id.get(cid, "Mana" if base_mp > 0.0 else "None")
+        resource_type = self._normalize_partype(raw_partype)
+
+        flat_ad = 0.0
+        flat_ap = 0.0
+        flat_armor = 0.0
+        flat_mr = 0.0
+        pct_as = 0.0
+        flat_ms = 0.0
+        pct_ms = 0.0
+        flat_crit = 0.0
+        flat_hp = 0.0
+        flat_mp = 0.0
+        ability_haste = 0.0
+        has_rabadons = False
+
+        for raw_iid in item_ids or ():
+            try:
+                iid = int(raw_iid)
+            except (TypeError, ValueError):
+                continue
+            if iid <= 0:
+                continue
+            if iid == 3089:
+                has_rabadons = True
+            ist = self._item_stats_by_id.get(iid)
+            if ist:
+                flat_ad += ist.get("FlatPhysicalDamageMod", 0.0)
+                flat_ap += ist.get("FlatMagicDamageMod", 0.0)
+                flat_armor += ist.get("FlatArmorMod", 0.0)
+                flat_mr += ist.get("FlatSpellBlockMod", 0.0)
+                pct_as += ist.get("PercentAttackSpeedMod", 0.0)
+                flat_ms += ist.get("FlatMovementSpeedMod", 0.0)
+                pct_ms += ist.get("PercentMovementSpeedMod", 0.0)
+                flat_crit += ist.get("FlatCritChanceMod", 0.0)
+                flat_hp += ist.get("FlatHPPoolMod", 0.0)
+                flat_mp += ist.get("FlatMPPoolMod", 0.0)
+            ability_haste += self._item_ah_by_id.get(iid, 0.0)
+
+        total_ad = max(1.0, base_ad + flat_ad)
+        total_ap = max(0.0, flat_ap * (1.30 if has_rabadons else 1.0))
+        total_armor = max(0.0, base_armor + flat_armor)
+        total_mr = max(0.0, base_mr + flat_mr)
+
+        bonus_as_frac = (as_per_lvl / 100.0) * growth + pct_as
+        total_as = max(0.2, min(3.0, base_as * (1.0 + bonus_as_frac)))
+
+        raw_ms = (base_ms + flat_ms) * (1.0 + pct_ms)
+        if raw_ms > 490.0:
+            total_ms = raw_ms * 0.5 + 230.0
+        elif raw_ms > 415.0:
+            total_ms = raw_ms * 0.8 + 83.0
+        else:
+            total_ms = raw_ms
+
+        crit_frac = base_crit + flat_crit
+        crit_pct = max(0, min(100, int(round(crit_frac * 100.0 if crit_frac <= 1.5 else crit_frac))))
+
+        hp_max = max(1, int(round(base_hp + flat_hp)))
+        hp_frac = max(0.0, min(1.0, float(hp_pct if hp_pct is not None else 1.0)))
+        hp_cur = int(round(hp_max * hp_frac))
+
+        if resource_type == "none":
+            mana_max = 0
+            mana_cur = 0
+        else:
+            mp_total = base_mp + (flat_mp if resource_type == "mana" else 0.0)
+            mana_max = max(0, int(round(mp_total)))
+            mana_frac = max(0.0, min(1.0, float(mana_pct if mana_pct is not None else 1.0)))
+            mana_cur = int(round(mana_max * mana_frac)) if mana_max > 0 else 0
+
+        return {
+            "ad": int(round(total_ad)),
+            "ap": int(round(total_ap)),
+            "armor": int(round(total_armor)),
+            "mr": int(round(total_mr)),
+            "attack_speed": round(total_as, 2),
+            "ability_haste": max(0, int(round(ability_haste))),
+            "crit_pct": crit_pct,
+            "move_speed": max(1, int(round(total_ms))),
+            "hp_cur": hp_cur,
+            "hp_max": hp_max,
+            "mana_cur": mana_cur,
+            "mana_max": mana_max,
+            "resource_type": resource_type,
+        }
 
     # ------------------------------------------------------------------ 5. Post-Draft Game Plan & Role Assignment
     def build_game_plan(

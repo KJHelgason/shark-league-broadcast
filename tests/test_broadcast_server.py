@@ -580,3 +580,107 @@ def test_broadcast_server_http_and_websocket_e2e(tmp_path: Path):
             await app.stop()
 
     asyncio.run(_run())
+
+
+def test_selected_champion_stats_model_and_server(tmp_path: Path):
+    """Verify DDragon combat stats math and live TelemetryFrame.selected_champion_stats population."""
+    models = BroadcastModels(worktree_root=WORKTREE_ROOT)
+
+    # 1. Direct BroadcastModels.estimate_champion_combat_stats checks
+    jinx = models.estimate_champion_combat_stats(
+        "Jinx",
+        level=13,
+        item_ids=[3031, 3046, 3006],  # Infinity Edge + Phantom Dancer + Berserker's Greaves
+        hp_pct=0.8,
+        mana_pct=0.6,
+    )
+    assert jinx["ad"] > 140
+    assert jinx["armor"] > 50
+    assert jinx["mr"] > 35
+    assert jinx["attack_speed"] > 1.2
+    assert jinx["crit_pct"] == 50
+    assert jinx["move_speed"] > 380
+    assert jinx["hp_max"] > 1400
+    assert 0 < jinx["hp_cur"] < jinx["hp_max"]
+    assert jinx["mana_max"] > 400
+    assert 0 < jinx["mana_cur"] < jinx["mana_max"]
+    assert jinx["resource_type"] == "mana"
+
+    # Ability Haste parsed from item description (Black Cleaver 3071 -> 20 AH, Ionian Boots 3158 -> 10 AH)
+    vi = models.estimate_champion_combat_stats("Vi", level=11, item_ids=[3071, 3158])
+    assert vi["ability_haste"] >= 30
+    assert vi["hp_max"] > 1800
+
+    # AP + Rabadon's + Luden's
+    ori = models.estimate_champion_combat_stats("Orianna", level=14, item_ids=[6655, 3089])
+    assert ori["ap"] >= 280
+    assert ori["ability_haste"] >= 10
+
+    # Non-mana champion (Viego)
+    viego = models.estimate_champion_combat_stats("Viego", level=11, item_ids=[3071])
+    assert viego["resource_type"] == "none"
+    assert viego["mana_max"] == 0 and viego["mana_cur"] == 0
+
+    # 2. BroadcastServerApp populates state.frame.selected_champion_stats on live in-game frames
+    async def _run():
+        tmp_cfg = tmp_path / "sel_stats_cfg.json"
+        save_match_config(load_match_config(), tmp_cfg)
+        app = BroadcastServerApp(
+            mode="sim",
+            host="127.0.0.1",
+            port=0,
+            config_path=tmp_cfg,
+            sim_file=SIM_MATCH_PATH,
+            speed=1.0,
+            enable_cv=False,
+        )
+        await app.execute_command(
+            {"action": "sim_control", "payload": {"op": "seek_chapter", "chapter": "dragon_teamfight"}}
+        )
+        state = await app.step_once(dt=0.1)
+        sel = state.frame.selected_champion_stats
+        assert isinstance(sel, dict), "selected_champion_stats must populate on active game frames"
+        expected_keys = {
+            "display_name",
+            "champion",
+            "champion_key",
+            "team",
+            "team_tag",
+            "role",
+            "level",
+            "kills",
+            "deaths",
+            "assists",
+            "cs",
+            "is_dead",
+            "hp_pct",
+            "mana_pct",
+            "keystone",
+            "items",
+            "summs",
+            "ad",
+            "ap",
+            "armor",
+            "mr",
+            "attack_speed",
+            "ability_haste",
+            "crit_pct",
+            "move_speed",
+            "hp_cur",
+            "hp_max",
+            "mana_cur",
+            "mana_max",
+            "resource_type",
+        }
+        assert expected_keys.issubset(sel.keys())
+        assert sel["ad"] > 0
+        assert sel["armor"] > 0
+        assert sel["mr"] > 0
+        assert sel["move_speed"] > 0
+        assert sel["hp_max"] > 0
+        if state.camera.target_name:
+            assert sel["display_name"].lower() == state.camera.target_name.lower() or (
+                state.camera.target_name.lower() in sel["display_name"].lower()
+            )
+
+    asyncio.run(_run())

@@ -1092,6 +1092,142 @@ function renderGoldGraph(history, frame, justEntered = false, config = {}) {
 }
 
 /* ==========================================================================
+   5A. BOTTOM-LEFT SELECTED CHAMPION STATS PANEL (Persistent Zero-Churn DOM)
+   Binds to frame.selected_champion_stats with graceful frame.players fallback.
+   ========================================================================== */
+function renderChampionFocusPanel(frame, config, camera) {
+  const panel = el('champFocusPanel');
+  if (!panel) return;
+
+  const scs = frame.selected_champion_stats && typeof frame.selected_champion_stats === 'object'
+    ? frame.selected_champion_stats
+    : null;
+
+  // Resolve player fallback if selected_champion_stats is not populated yet
+  const players = Array.isArray(frame.players) ? frame.players : [];
+  let p = scs;
+  if (!p && players.length) {
+    const camTarget = String(camera?.target_name || '').trim().toLowerCase();
+    const featName = String(config.featured_player || '').trim().toLowerCase();
+    p =
+      (camTarget && players.find((x) => String(x.display_name || '').toLowerCase() === camTarget)) ||
+      (featName && players.find((x) => String(x.display_name || '').toLowerCase().includes(featName))) ||
+      players.find((x) => !x.is_dead) ||
+      players[0];
+  }
+
+  if (!p || (!p.champion && !p.display_name)) {
+    panel.classList.add('hidden');
+    return;
+  }
+  panel.classList.remove('hidden');
+
+  const side = String(p.team || 'blue').toLowerCase() === 'red' ? 'red' : 'blue';
+  const isDead = Boolean(p.is_dead);
+  panel.classList.toggle('blue', side === 'blue');
+  panel.classList.toggle('red', side === 'red');
+  panel.classList.toggle('dead', isDead);
+
+  const teamTag =
+    side === 'red'
+      ? frame.red?.tag || config.red_team?.tag || 'RED'
+      : frame.blue?.tag || config.blue_team?.tag || 'BLU';
+  const tagEl = el('cfTeamTag');
+  if (tagEl) {
+    tagEl.textContent = teamTag;
+    tagEl.className = `cf-team-tag ${side}`;
+  }
+  if (el('cfPlayerName')) el('cfPlayerName').textContent = p.display_name || '—';
+  if (el('cfChampName')) el('cfChampName').textContent = String(p.champion || '—').toUpperCase();
+
+  // Portrait (patch only on champion change)
+  const portEl = el('cfPortrait');
+  const champSig = `${p.champion || ''}|${p.champion_key || ''}`;
+  if (portEl && portEl.dataset.sig !== champSig) {
+    portEl.dataset.sig = champSig;
+    portEl.innerHTML = safeImgHtml(champIconUrl(p.champion, p.champion_key), p.champion);
+  }
+
+  const lvl = Math.max(1, Number(p.level || 1));
+  if (el('cfLevel')) el('cfLevel').textContent = String(lvl);
+  const deadEl = el('cfDeadOverlay');
+  if (deadEl) {
+    const rem = Math.ceil(Number(p.respawn_s || 0));
+    deadEl.textContent = isDead && rem > 0 ? String(rem) : isDead ? 'DEAD' : '';
+    deadEl.classList.toggle('has-timer', isDead);
+  }
+
+  // Live HP & Resource Bars
+  const hpPct = isDead ? 0 : Math.max(0, Math.min(100, Math.round((p.hp_pct ?? 1) * 100)));
+  const hpMax = Math.max(1, Math.round(Number(p.hp_max ?? (580 + (lvl - 1) * 95))));
+  const hpCur = isDead ? 0 : Math.max(0, Math.round(Number(p.hp_cur ?? (hpMax * hpPct) / 100)));
+  const hpFill = el('cfHpFill');
+  if (hpFill) {
+    hpFill.style.width = `${hpPct}%`;
+    hpFill.classList.toggle('low', hpPct > 18 && hpPct <= 35);
+    hpFill.classList.toggle('crit', hpPct > 0 && hpPct <= 18);
+  }
+  if (el('cfHpText')) el('cfHpText').textContent = `${hpCur} / ${hpMax}`;
+
+  const rType = String(p.resource_type || 'mana').toLowerCase();
+  const noRes = rType === 'none' || Number(p.mana_max) === 0;
+  const mpPct = isDead || noRes ? 0 : Math.max(0, Math.min(100, Math.round((p.mana_pct ?? 1) * 100)));
+  const manaMax = noRes ? 0 : Math.max(1, Math.round(Number(p.mana_max ?? (rType === 'energy' ? 200 : 320 + (lvl - 1) * 45))));
+  const manaCur = isDead || noRes ? 0 : Math.max(0, Math.round(Number(p.mana_cur ?? (manaMax * mpPct) / 100)));
+  const manaFill = el('cfManaFill');
+  if (manaFill) {
+    manaFill.style.width = `${mpPct}%`;
+    manaFill.className = `cf-bar-fill ${noRes ? 'none' : rType}`;
+  }
+  if (el('cfManaWrap')) el('cfManaWrap').classList.toggle('empty-res', noRes);
+  if (el('cfManaText')) el('cfManaText').textContent = noRes ? 'NO RESOURCE' : `${manaCur} / ${manaMax}`;
+
+  // 2x4 Worlds Combat Stat Grid
+  const adVal = Math.round(Number(p.ad ?? (60 + (lvl - 1) * 3.5)));
+  const apVal = Math.round(Number(p.ap ?? 0));
+  const armVal = Math.round(Number(p.armor ?? (32 + (lvl - 1) * 4.2)));
+  const mrVal = Math.round(Number(p.mr ?? (30 + (lvl - 1) * 1.3)));
+  const asNum = Number(p.attack_speed ?? (0.65 + (lvl - 1) * 0.025));
+  const ahVal = Math.round(Number(p.ability_haste ?? 0));
+  const critVal = Math.round(Number(p.crit_pct ?? 0));
+  const msVal = Math.round(Number(p.move_speed ?? 335));
+
+  if (el('cfStatAd')) el('cfStatAd').textContent = String(adVal);
+  if (el('cfStatAp')) el('cfStatAp').textContent = String(apVal);
+  if (el('cfStatArm')) el('cfStatArm').textContent = String(armVal);
+  if (el('cfStatMr')) el('cfStatMr').textContent = String(mrVal);
+  if (el('cfStatAs')) el('cfStatAs').textContent = Number.isFinite(asNum) ? asNum.toFixed(2) : '0.65';
+  if (el('cfStatAh')) el('cfStatAh').textContent = String(ahVal);
+  if (el('cfStatCrit')) el('cfStatCrit').textContent = `${critVal}%`;
+  if (el('cfStatMs')) el('cfStatMs').textContent = String(msVal);
+
+  // Footer KDA, CS & Summoners
+  if (el('cfKda')) el('cfKda').textContent = `${p.kills ?? 0}/${p.deaths ?? 0}/${p.assists ?? 0}`;
+  if (el('cfCs')) el('cfCs').textContent = `${p.cs ?? 0} CS`;
+
+  const summs = Array.isArray(p.summs) ? p.summs : [];
+  for (let sIdx = 0; sIdx < 2; sIdx += 1) {
+    const sEl = el(`cfSumm${sIdx}`);
+    if (!sEl) continue;
+    const s = summs[sIdx];
+    if (!s) {
+      if (sEl.dataset.sig !== '') {
+        sEl.dataset.sig = '';
+        sEl.innerHTML = '';
+      }
+      sEl.classList.remove('on-cd');
+      continue;
+    }
+    const sSig = `${s.name || ''}|${s.icon_key || ''}`;
+    if (sEl.dataset.sig !== sSig) {
+      sEl.dataset.sig = sSig;
+      sEl.innerHTML = safeImgHtml(spellIconUrl(s.name, s.icon_key), s.name);
+    }
+    sEl.classList.toggle('on-cd', !s.ready);
+  }
+}
+
+/* ==========================================================================
    MASTER RENDER TICK
    ========================================================================== */
 function setBottomDockView(kind) {
@@ -1139,6 +1275,8 @@ function render(state) {
   renderTopLeftRail(frame, config, slots.power_play);
   renderMicroToast(slots.micro_toast);
   renderTopRightCard(slots.top_right_card, frame, config);
+  renderChampionFocusPanel(frame, config, state.camera);
+  if (el('mmPatchTag')) el('mmPatchTag').textContent = `PATCH ${config.patch || '26.22'}`;
 
   const dockChanged = setBottomDockView(dockKind);
   if (dockKind === 'scoreboard') {
