@@ -26,7 +26,7 @@ class ReplayAPIClient:
     def __init__(
         self,
         base_url: str = "https://127.0.0.1:2999",
-        timeout_s: float = 0.5,
+        timeout_s: float = 0.8,
         live_mode: bool = True,
     ) -> None:
         self.base_url = base_url.rstrip("/")
@@ -34,6 +34,7 @@ class ReplayAPIClient:
         self.live_mode = bool(live_mode)
         self.session = requests.Session()
         self.session.verify = False
+        self.session.trust_env = False
         self.last_error: Optional[str] = None
 
     def _request(self, method: str, path: str, json_body: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
@@ -44,7 +45,7 @@ class ReplayAPIClient:
                     method,
                     f"{self.base_url}{path}",
                     json=json_body,
-                    timeout=self.timeout_s,
+                    timeout=(0.5, self.timeout_s),
                 )
             if resp.status_code == 200:
                 self.last_error = None
@@ -76,20 +77,32 @@ class ReplayAPIClient:
             return self.get_render()
         return self._request("POST", "/replay/render", json_body=kwargs)
 
-    def configure_broadcast_hud(self, hide_native_scoreboard: bool = False) -> Optional[Dict[str, Any]]:
-        """Apply clean Worlds-broadcast spectator defaults:
-        - Hides native timeline & chat clutter
+    def configure_broadcast_hud(
+        self,
+        hide_native_scoreboard: bool = True,
+        hide_native_top_bar: bool = True,
+        unlock_camera: bool = True,
+        baseline_fov: float = 46.0,
+    ) -> Optional[Dict[str, Any]]:
+        """Apply clean Worlds-broadcast spectator defaults via official /replay/render:
+        - Hides native timeline, chat, duplicate top scorebar, and bottom scoreboard
         - Keeps native sidebars (interfaceFrames=True) & minimap (interfaceMinimap=True)
-          so ScreenCV can read 10Hz HP/Mana/Ult bars cleanly.
+          so the Rust CV engine reads 10Hz HP/Mana/Ult/Summs & minimap positions cleanly.
+        - Unlocks camera from Riot Directed Camera and sets Worlds baseline wide zoom
+          directly through Riot's official API (no simulated keystrokes needed!).
         """
         payload: Dict[str, Any] = {
             "interfaceTimeline": False,
             "interfaceChat": False,
             "interfaceFrames": True,
             "interfaceMinimap": True,
-            "interfaceScore": True,
+            "interfaceScore": not hide_native_top_bar,
             "interfaceScoreboard": not hide_native_scoreboard,
         }
+        if unlock_camera:
+            payload["cameraMode"] = "top"
+            payload["cameraAttached"] = False
+            payload["fieldOfView"] = float(baseline_fov)
         return self.set_render(**payload)
 
     def set_playback(self, **kwargs: Any) -> Optional[Dict[str, Any]]:

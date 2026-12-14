@@ -658,6 +658,7 @@ class BroadcastServerApp:
         # Runtime tracking for ShowFlow, Loading, Comms, External Draft & Montage lifecycle
         self._last_recorded_fight_id: Optional[str] = None
         self._comms_armed_for_game: Optional[int] = None
+        self._hud_configured_for_game: Optional[int] = None
         self._game_ended_for_game: Optional[int] = None
         self._loading_entered_for_game: Optional[int] = None
         self._current_match_id: str = self._compute_match_id()
@@ -795,9 +796,11 @@ class BroadcastServerApp:
                 # Sim mode: pass replay_api=None so virtual camera decisions never hit port 2999
                 self._replay_api = None
 
+            cam_mode = "free_centroid" if (self.mode == "live" and self.config.spectator.enable_screen_cv) else "champion_lock"
             self.camera_director = AutoCameraDirector(
                 replay_api=self._replay_api,
                 enabled=self.config.features.auto_camera,
+                mode=cam_mode,
             )
             self._state.camera = self.camera_director.state(0.0)
         except Exception as exc:
@@ -1421,6 +1424,25 @@ class BroadcastServerApp:
                 ):
                     sf.set_phase("live")
                     await self._sync_obs_scene_for_phase("live")
+
+            # Auto-configure clean Worlds Spectator HUD + unlock camera via official /replay/render once per game
+            if (
+                self.mode == "live"
+                and self._replay_api is not None
+                and self._hud_configured_for_game != game_num
+                and frame.source_health.get("liveclient", False)
+            ):
+                try:
+                    res = self._replay_api.configure_broadcast_hud(
+                        hide_native_scoreboard=True,
+                        hide_native_top_bar=True,
+                        unlock_camera=True,
+                        baseline_fov=46.0,
+                    )
+                    if res is not None:
+                        self._hud_configured_for_game = game_num
+                except Exception as exc:
+                    logger.debug("configure_broadcast_hud warning: %s", exc)
                     phase = sf.state.phase
 
             # Auto-switch live <-> draft <-> loading in sim when seeking chapters

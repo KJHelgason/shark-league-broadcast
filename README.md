@@ -45,8 +45,8 @@ Double-click **`3_TEST_SIMULATION.bat`**.
 4. **Draft (`Scene_Draft`):**
    - Paste the **`drafter.lol`** room link into **drafter.lol Room URL → Apply** — all picks, bans, hovers, Fearless pool, and post-draft role swaps update automatically in real time.
 5. **Loading (`Scene_Loading`) → Live (`Scene_Live`):**
-   - Enter League Spectator at **`1920×1080` Borderless** and press **`O`** in League to hide Riot's bottom scoreboard *(keep the left/right sidebars and bottom-right minimap visible so the Rust CV engine reads live HP bars & minimap positions for Auto-Camera — our overlay cleanly sits over Riot's sidebars/scoreboard while leaving the minimap clear)*.
-   - *(Recommended for Worlds wide zoom)* Press **`Ctrl+Shift+Z`** once in League Spectator to unlock extended camera zoom out.
+   - Enter League Spectator at **`1920×1080` Borderless**.
+   - **Zero hotkeys required:** `1_SETUP.bat` + Riot's official `/replay/render` API automatically hides Riot's duplicate top scorebar, bottom scoreboard, timeline, chat, and minimap frame, disables Riot's Directed Camera, unlocks the camera, and sets Worlds wide zoom automatically! *(Sidebars and minimap stay visible for our Rust CV engine.)*
    - The Loading Screen runs the centered 3-minute countdown and cuts to `Scene_Live` automatically when the game feed starts.
 6. **During the Game:**
    - Everything runs hands-free (Worlds Top Scorebar, 10-player scoreboard, Teamfight strip, Post-Fight damage breakdown, Gold Graph, Win Probability, Instant Replays, and Auto-Camera).

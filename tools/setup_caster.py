@@ -1,10 +1,14 @@
 """One-click caster PC setup helper (run automatically by 1_SETUP.bat).
 
-1. Locates League of Legends ``Config/game.cfg`` and safely sets
-   ``EnableReplayApi=1`` under ``[General]`` (creating a ``.bak`` backup first).
-2. Pre-downloads official Riot Data Dragon metadata, champion icons, summoner
-   spell icons, and champion splash art into ``data/ddragon_cache/`` so live
-   match day works 100% offline with zero stutter.
+1. Locates League of Legends ``Config/game.cfg`` and safely sets:
+   - ``[General]``: ``EnableReplayApi=1``
+   - ``[Replay]``: clean Worlds-broadcast defaults (hides native time controls,
+     native scoreboard, help tips, minimap border/options button; disables
+     Riot Directed Camera so our Auto-Camera never gets fought; keeps minimap
+     100% opaque for viewers and Rust CV).
+   Creates a ``.cfg.bak`` backup first and never touches minimap offsets.
+2. Syncs Riot Data Dragon metadata (champions, items, summoner spells) so live
+   on-demand artwork caching works instantly.
 3. Checks whether optional ``ffmpeg`` is available for stitched highlight montages.
 """
 
@@ -39,31 +43,99 @@ def find_riot_game_cfg() -> Optional[Path]:
     return None
 
 
+BROADCAST_GENERAL_SETTINGS = {
+    "EnableReplayApi": "1",
+}
+
+BROADCAST_REPLAY_SETTINGS = {
+    "ShowReplayTimeControls": "0",
+    "ShowReplayScoreboard": "0",
+    "EnableDirectedCamera": "0",
+    "EnableHelpTip": "0",
+    "MinimapFrameEnabled": "0.0000",
+    "MinimapOptionsButtonEnabled": "0.0000",
+    "MinimapBackgroundOpacity": "1.0000",
+    "MinimapMapOpacity": "1.0000",
+}
+
+
+def _upsert_ini_section(raw: str, section: str, values: dict[str, str]) -> tuple[str, int]:
+    """Safely insert or update keys inside a specific INI ``[Section]`` preserving all other lines."""
+    lines = raw.splitlines()
+    header_pat = re.compile(r"^\s*\[([^\]]+)\]\s*$")
+    sec_start: Optional[int] = None
+    sec_end: int = len(lines)
+
+    for idx, line in enumerate(lines):
+        m = header_pat.match(line)
+        if not m:
+            continue
+        if sec_start is None:
+            if m.group(1).strip().lower() == section.lower():
+                sec_start = idx
+        else:
+            sec_end = idx
+            break
+
+    changes = 0
+    if sec_start is None:
+        if lines and lines[-1].strip():
+            lines.append("")
+        lines.append(f"[{section}]")
+        for k, v in values.items():
+            lines.append(f"{k}={v}")
+            changes += 1
+        return "\n".join(lines) + "\n", changes
+
+    sec_lines = lines[sec_start + 1 : sec_end]
+    found_keys: set[str] = set()
+    new_sec_lines: List[str] = []
+    for line in sec_lines:
+        matched_key = None
+        for k in values:
+            if re.match(rf"^\s*{re.escape(k)}\s*=", line, flags=re.IGNORECASE):
+                matched_key = k
+                break
+        if matched_key is not None:
+            found_keys.add(matched_key)
+            desired = f"{matched_key}={values[matched_key]}"
+            if line.strip() != desired:
+                changes += 1
+            new_sec_lines.append(desired)
+        else:
+            new_sec_lines.append(line)
+
+    # Insert any missing keys right before trailing blank lines of this section
+    trailing_blanks: List[str] = []
+    while new_sec_lines and not new_sec_lines[-1].strip():
+        trailing_blanks.insert(0, new_sec_lines.pop())
+    for k, v in values.items():
+        if k not in found_keys:
+            new_sec_lines.append(f"{k}={v}")
+            changes += 1
+    new_sec_lines.extend(trailing_blanks)
+
+    merged = lines[: sec_start + 1] + new_sec_lines + lines[sec_end:]
+    return "\n".join(merged) + "\n", changes
+
+
 def ensure_enable_replay_api() -> str:
+    """Configure Riot ``game.cfg`` with EnableReplayApi=1 and clean Worlds [Replay] defaults."""
     cfg = find_riot_game_cfg()
     if cfg is None:
         return "NOT_FOUND (Set EnableReplayApi=1 manually in League of Legends\\Config\\game.cfg)"
     try:
         raw = cfg.read_text(encoding="utf-8", errors="ignore")
-        if re.search(r"^\s*EnableReplayApi\s*=\s*1\s*$", raw, re.MULTILINE):
-            return f"ALREADY_ENABLED ({cfg})"
+        updated, c1 = _upsert_ini_section(raw, "General", BROADCAST_GENERAL_SETTINGS)
+        updated, c2 = _upsert_ini_section(updated, "Replay", BROADCAST_REPLAY_SETTINGS)
+        total_changes = c1 + c2
+        if total_changes == 0:
+            return f"ALREADY_CONFIGURED ({cfg})"
         bak = cfg.with_suffix(".cfg.bak")
         if not bak.exists():
             shutil.copy2(cfg, bak)
-        if re.search(r"^\s*EnableReplayApi\s*=", raw, re.MULTILINE):
-            updated = re.sub(r"^\s*EnableReplayApi\s*=.*$", "EnableReplayApi=1", raw, flags=re.MULTILINE)
-        elif re.search(r"^\s*\[General\]\s*$", raw, re.MULTILINE):
-            updated = re.sub(
-                r"(^\s*\[General\]\s*$)",
-                r"\1\nEnableReplayApi=1",
-                raw,
-                count=1,
-                flags=re.MULTILINE,
-            )
-        else:
-            updated = "[General]\nEnableReplayApi=1\n\n" + raw
         cfg.write_text(updated, encoding="utf-8")
-        return f"ENABLED ({cfg}, backup saved to {bak.name})"
+        return f"UPDATED {total_changes} setting(s) in {cfg} (backup saved to {bak.name})"
     except Exception as exc:
         return f"WARNING ({cfg}: {exc})"
 
@@ -81,9 +153,10 @@ def main() -> int:
     print("==================================================================")
     print()
 
-    print("[1/3] Checking League of Legends Replay API (EnableReplayApi=1)...")
+    print("[1/3] Configuring League of Legends Spectator & Replay API (game.cfg)...")
     replay_status = ensure_enable_replay_api()
     print(f"      -> {replay_status}")
+    print("      (EnableReplayApi=1, DirectedCamera=0, clean Replay HUD & borderless minimap)")
     print()
 
     cache_dir = ROOT / "data" / "ddragon_cache"

@@ -38,24 +38,30 @@ def _save_obs_local(data: dict) -> None:
 
 def _prompt_obs_config(reset: bool = False) -> dict:
     cfg = {} if reset else _load_obs_local()
-    if not reset and "configured" in cfg:
+    # Only auto-skip the prompt if OBS was actually configured & enabled;
+    # if previously skipped, prompt again so casters can easily paste their password later.
+    if not reset and cfg.get("enabled"):
         return cfg
 
     print()
     print("------------------------------------------------------------------")
-    print("  OBS STUDIO WEBSOCKET CONNECTION (One-Time Prompt)")
+    print("  OBS STUDIO WEBSOCKET CONNECTION")
     print("  In OBS: Tools -> WebSocket Server Settings -> Show Connect Info")
-    print("  (Press ENTER to skip OBS auto-switching and run overlays only)")
+    print("  - Paste your OBS Server Password to enable auto-scene switching")
+    print("  - Type 'nopass' if OBS WebSocket Authentication is disabled")
+    print("  - Press ENTER to run overlays only (no OBS auto-switching)")
     print("------------------------------------------------------------------")
     pw = input("  OBS WebSocket Password [Enter to skip]: ").strip()
     if pw:
         port_raw = input("  OBS WebSocket Port [4455]: ").strip()
         port = int(port_raw) if port_raw.isdigit() else 4455
-        cfg = {"configured": True, "enabled": True, "host": "127.0.0.1", "port": port, "password": pw}
+        actual_pw = "" if pw.lower() in ("nopass", "none", "no") else pw
+        cfg = {"configured": True, "enabled": True, "host": "127.0.0.1", "port": port, "password": actual_pw}
+        _save_obs_local(cfg)
+        print(f"  Saved locally to {OBS_LOCAL_PATH.name} (run with --reset-obs to change).")
     else:
-        cfg = {"configured": True, "enabled": False, "host": "127.0.0.1", "port": 4455, "password": ""}
-    _save_obs_local(cfg)
-    print(f"  Saved locally to {OBS_LOCAL_PATH.name} (delete or run with --reset-obs to change).")
+        cfg = {"configured": False, "enabled": False, "host": "127.0.0.1", "port": 4455, "password": ""}
+        print("  Running without OBS auto-switching (you'll be asked again next launch).")
     print()
     return cfg
 
