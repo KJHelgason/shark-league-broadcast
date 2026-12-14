@@ -286,17 +286,43 @@ async function fetchDiv2Teams() {
   }
 }
 
+function populateWatchDropdown(selectEl, roster, currentVal) {
+  if (!selectEl) return;
+  const roles = ['TOP', 'JG', 'MID', 'BOT', 'SUP'];
+  const list = Array.isArray(roster) ? roster.filter(Boolean) : [];
+  const cur = String(currentVal || '').trim();
+  const sig = JSON.stringify([list, cur]);
+  if (selectEl.dataset.sig === sig && selectEl.options.length > 0) return;
+  selectEl.dataset.sig = sig;
+
+  const opts = list.map((name, idx) => {
+    const roleLbl = roles[idx] ? `${roles[idx]} · ` : '';
+    return `<option value="${escapeHtml(name)}">${escapeHtml(roleLbl + name)}</option>`;
+  });
+  if (cur && !list.some((n) => n.toLowerCase() === cur.toLowerCase())) {
+    opts.unshift(`<option value="${escapeHtml(cur)}">${escapeHtml(cur)}</option>`);
+  }
+  if (!opts.length) {
+    opts.push('<option value="">— No roster —</option>');
+  }
+  selectEl.innerHTML = opts.join('');
+  const matched = list.find((n) => cur && n.toLowerCase() === cur.toLowerCase());
+  selectEl.value = matched || cur || list[2] || list[0] || '';
+}
+
 function applyTeamToForm(side, team) {
   if (!team) return;
   if (side === 'blue') {
     el('cfgBlueName').value = team.name || '';
     el('cfgBlueTag').value = team.tag || '';
     el('cfgBlueRoster').value = (team.roster || []).join(', ');
+    populateWatchDropdown(el('cfgFeaturedBlue'), team.roster || [], (team.roster || [])[2] || '');
     renderPresetLogo(el('presetBlueLogo'), team, 'blue');
   } else {
     el('cfgRedName').value = team.name || '';
     el('cfgRedTag').value = team.tag || '';
     el('cfgRedRoster').value = (team.roster || []).join(', ');
+    populateWatchDropdown(el('cfgFeaturedRed'), team.roster || [], (team.roster || [])[2] || '');
     renderPresetLogo(el('presetRedLogo'), team, 'red');
   }
 }
@@ -606,10 +632,12 @@ function hydrateConfigForm(cfg) {
   setInputSafe('cfgBlueScore', cfg.blue_team?.series_score ?? 0);
   setInputSafe('cfgRedScore', cfg.red_team?.series_score ?? 0);
   setInputSafe('cfgFirstPick', cfg.first_pick_side || 'blue');
-  setInputSafe('cfgFeaturedBlue', cfg.featured_player_blue || (cfg.blue_team?.roster?.[2] || ''));
-  setInputSafe('cfgFeaturedRed', cfg.featured_player_red || cfg.featured_player || (cfg.red_team?.roster?.[2] || ''));
-  setInputSafe('cfgBlueRoster', (cfg.blue_team?.roster || []).join(', '));
-  setInputSafe('cfgRedRoster', (cfg.red_team?.roster || []).join(', '));
+  const bRoster = cfg.blue_team?.roster || [];
+  const rRoster = cfg.red_team?.roster || [];
+  populateWatchDropdown(el('cfgFeaturedBlue'), bRoster, cfg.featured_player_blue || bRoster[2] || '');
+  populateWatchDropdown(el('cfgFeaturedRed'), rRoster, cfg.featured_player_red || cfg.featured_player || rRoster[2] || '');
+  setInputSafe('cfgBlueRoster', bRoster.join(', '));
+  setInputSafe('cfgRedRoster', rRoster.join(', '));
 
   const timing = cfg.postgame_timing || {};
   setInputSafe('cfgDelayS', timing.spectator_delay_s ?? 180);
@@ -957,6 +985,28 @@ el('btnQdSubmit').addEventListener('click', () => {
 document.querySelectorAll('[data-draft-phase]').forEach((btn) => {
   btn.addEventListener('click', () => {
     cmd('draft_action', { op: 'set_phase', phase: btn.dataset.draftPhase }, `Phase → ${btn.dataset.draftPhase}`);
+  });
+});
+
+// Instant 1-click save when changing Blue or Red Player to Watch dropdown
+['cfgFeaturedBlue', 'cfgFeaturedRed'].forEach((id) => {
+  const sel = el(id);
+  if (!sel) return;
+  sel.addEventListener('change', () => {
+    const featBlue = el('cfgFeaturedBlue')?.value.trim() || '';
+    const featRed = el('cfgFeaturedRed')?.value.trim() || '';
+    cmd(
+      'update_config',
+      {
+        config: {
+          featured_player_blue: featBlue,
+          featured_player_red: featRed,
+          featured_player: featRed || featBlue,
+        },
+        persist: true,
+      },
+      `Players to Watch → ${featBlue || '—'} vs ${featRed || '—'}`
+    );
   });
 });
 

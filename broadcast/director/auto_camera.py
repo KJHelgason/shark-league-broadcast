@@ -78,6 +78,7 @@ class AutoCameraDirector:
         self._last_post_s: float = -999.0
         self._yield_until_s: float = -1.0
         self._last_sent_selection: Optional[str] = None
+        self._last_sent_fov: float = 40.0
         self._last_render_poll_s: float = -999.0
         self._replay_connected: bool = False
         self._last_reason: str = "Auto-Camera armed"
@@ -169,29 +170,50 @@ class AutoCameraDirector:
             self._last_sent_selection = live_sel
             self._last_reason = f"Yielded to caster ({live_sel})"
 
-    def _send_focus(self, selection_name: str, t_game_s: float, *, force: bool = False) -> None:
+    def _send_focus(
+        self,
+        selection_name: str,
+        t_game_s: float,
+        *,
+        force: bool = False,
+        field_of_view: Optional[float] = None,
+    ) -> None:
         if self.replay_api is None:
             return
         if not force and (t_game_s - self._last_post_s) < self.min_post_interval_s:
             return
         try:
-            res = self.replay_api.focus_champion(selection_name, attached=True, camera_mode="top")
+            kwargs: Dict[str, Any] = {"attached": True, "camera_mode": "top"}
+            if field_of_view is not None:
+                kwargs["field_of_view"] = field_of_view
+            res = self.replay_api.focus_champion(selection_name, **kwargs)
             self._replay_connected = res is not None
             if res is not None:
                 self._last_sent_selection = selection_name
+                if field_of_view is not None:
+                    self._last_sent_fov = float(field_of_view)
                 self._last_post_s = t_game_s
         except Exception:
             self._replay_connected = False
 
-    def _send_centroid(self, pos_norm: Tuple[float, float], t_game_s: float) -> None:
+    def _send_centroid(
+        self,
+        pos_norm: Tuple[float, float],
+        t_game_s: float,
+        *,
+        field_of_view: Optional[float] = None,
+    ) -> None:
         if self.replay_api is None or (t_game_s - self._last_post_s) < self.min_post_interval_s:
             return
         world_x = max(500.0, min(MAP_WORLD_SIZE - 500.0, pos_norm[0] * MAP_WORLD_SIZE))
         world_z = max(500.0, min(MAP_WORLD_SIZE - 500.0, pos_norm[1] * MAP_WORLD_SIZE))
         try:
-            res = self.replay_api.set_camera_position(world_x, world_z)
+            # Pull camera slightly higher (y=2100) + wider FOV during big 5v5 fights
+            res = self.replay_api.set_camera_position(world_x, world_z, y=2100.0, field_of_view=field_of_view)
             self._replay_connected = res is not None
             if res is not None:
+                if field_of_view is not None:
+                    self._last_sent_fov = float(field_of_view)
                 self._last_post_s = t_game_s
         except Exception:
             self._replay_connected = False
@@ -352,6 +374,9 @@ class AutoCameraDirector:
             elif not in_fight and dwell >= self.lull_rotate_s:
                 should_switch = True
 
+        # Dynamic Worlds-style wide-angle zoom during teamfights (40 deg normal -> 52 deg in fights)
+        target_fov = 52.0 if metrics.fight_state == "TEAMFIGHT_ACTIVE" else (46.0 if in_fight else 40.0)
+
         if should_switch:
             self._current_target = best_sel
             self._current_champ = best_player.champion
@@ -363,11 +388,23 @@ class AutoCameraDirector:
             if self.mode == "free_centroid" and in_fight and len(fight_cluster_pts) >= 3:
                 cx = sum(pt[0] for pt in fight_cluster_pts) / len(fight_cluster_pts)
                 cz = sum(pt[1] for pt in fight_cluster_pts) / len(fight_cluster_pts)
-                self._send_centroid((cx, cz), t)
+                self._send_centroid((cx, cz), t, field_of_view=target_fov)
             else:
-                self._send_focus(best_sel, t)
+                self._send_focus(best_sel, t, field_of_view=target_fov)
         elif self._current_target:
             self._last_shown_at[self._current_target] = t
+            if (
+                self.replay_api is not None
+                and abs(target_fov - self._last_sent_fov) >= 5.0
+                and (t - self._last_post_s) >= self.min_post_interval_s
+                and hasattr(self.replay_api, "set_camera_zoom")
+            ):
+                try:
+                    if self.replay_api.set_camera_zoom(target_fov) is not None:
+                        self._last_sent_fov = target_fov
+                        self._last_post_s = t
+                except Exception:
+                    pass
 
         return self.state(t)
 

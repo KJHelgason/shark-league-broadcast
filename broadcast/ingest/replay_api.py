@@ -120,6 +120,7 @@ class ReplayAPIClient:
         *,
         attached: bool = True,
         camera_mode: str = "top",
+        field_of_view: Optional[float] = None,
     ) -> Optional[Dict[str, Any]]:
         """Smoothly target & lock the Spectator camera onto a champion via Riot's official /replay/render API."""
         if not selection_name:
@@ -129,6 +130,8 @@ class ReplayAPIClient:
             "cameraAttached": bool(attached),
             "cameraMode": str(camera_mode),
         }
+        if field_of_view is not None:
+            payload["fieldOfView"] = float(field_of_view)
         return self.set_render(**payload)
 
     def set_camera_position(
@@ -137,6 +140,7 @@ class ReplayAPIClient:
         z: float,
         *,
         y: float = 1650.0,
+        field_of_view: Optional[float] = None,
     ) -> Optional[Dict[str, Any]]:
         """Move the Spectator camera smoothly to a Summoner's Rift world coordinate (x, z in 0..14870)."""
         payload: Dict[str, Any] = {
@@ -144,4 +148,10 @@ class ReplayAPIClient:
             "cameraMode": "top",
             "cameraPosition": {"x": float(x), "y": float(y), "z": float(z)},
         }
+        if field_of_view is not None:
+            payload["fieldOfView"] = float(field_of_view)
         return self.set_render(**payload)
+
+    def set_camera_zoom(self, field_of_view: float) -> Optional[Dict[str, Any]]:
+        """Adjust Worlds-style Spectator camera fieldOfView (default ~40 deg; wider ~52 deg in teamfights)."""
+        return self.set_render(fieldOfView=float(field_of_view))
