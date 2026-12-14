@@ -845,8 +845,14 @@ def test_auto_camera_worlds_zoom_and_instant_deadly_fight_snap():
     api2 = _FakeReplayAPI()
     cam2 = AutoCameraDirector(replay_api=api2, enabled=True, mode="free_centroid", min_dwell_s=6.0)
 
-    # Start calmly watching top lane (0 and 5)
-    top_pos = {0: (0.14, 0.85), 5: (0.20, 0.88), 3: (0.82, 0.16), 8: (0.87, 0.20)}
+    # Start calmly watching top lane (0 and 5 close, bot separated)
+    top_pos = {
+        0: (0.14, 0.85), 5: (0.20, 0.88),
+        1: (0.30, 0.65), 6: (0.70, 0.35),
+        2: (0.42, 0.42), 7: (0.58, 0.58),
+        3: (0.72, 0.12), 4: (0.70, 0.14),
+        8: (0.92, 0.28), 9: (0.90, 0.30),
+    }
     cam2.update(
         _make_frame(200.0, players=_make_players(hp_map={0: 0.80, 5: 0.85}, pos_map=top_pos)),
         [],
@@ -870,9 +876,12 @@ def test_auto_camera_worlds_zoom_and_instant_deadly_fight_snap():
     dx_glide = abs(api2.pos_calls[-1]["x"] - prev_x)
     assert 20.0 <= dx_glide <= 225.0  # Smooth follow, never fast enough to make viewers dizzy!
 
-    # 0.3s later: bot lane (3 & 8) both suddenly drop from 100% -> 30% & 34%!
+    # 0.3s later: bot lane (3 & 8) converge and both suddenly drop from 100% -> 30% & 34%!
+    bot_deadly_pos = dict(drifted_pos)
+    bot_deadly_pos[3] = (0.82, 0.16)
+    bot_deadly_pos[8] = (0.87, 0.20)
     st_snap = cam2.update(
-        _make_frame(200.5, players=_make_players(hp_map={0: 0.80, 5: 0.85, 3: 0.30, 8: 0.34}, pos_map=drifted_pos)),
+        _make_frame(200.5, players=_make_players(hp_map={0: 0.80, 5: 0.85, 3: 0.30, 8: 0.34}, pos_map=bot_deadly_pos)),
         [],
         DirectorMetrics(fight_state="IDLE", combat_intensity=0.20),
         cfg,

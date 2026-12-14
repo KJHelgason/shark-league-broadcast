@@ -533,9 +533,11 @@ class AutoCameraDirector:
 
         dwell = max(0.0, t - self._target_since_s)
         cur_score = 0.0
+        cur_player: Optional[PlayerFrame] = None
         for sc, pl, _, _ in scored:
             if self._selection_key(pl) == self._current_target:
                 cur_score = sc
+                cur_player = pl
                 break
 
         # Decide whether to switch camera target (anti-jitter hysteresis + instant deadly-fight snap)
@@ -578,23 +580,25 @@ class AutoCameraDirector:
         raw_lock_fov = 58.0 if teamfight_active else (53.0 if fight_framing else 46.0)
         lock_fov = self._apply_fov_hysteresis(raw_lock_fov, t, instant=should_switch)
 
-        # Build nearby active cluster around the chosen primary target for group reframing
-        if best_is_deadly and best_player.pos_norm:
-            bp_pos = (float(best_player.pos_norm[0]), float(best_player.pos_norm[1]))
+        # Build nearby active cluster around the active anchor champion (best_player on switch, cur_player while holding)
+        anchor_player = best_player if (should_switch or cur_player is None) else cur_player
+        anchor_deadly = best_is_deadly if (anchor_player is best_player) else False
+        if anchor_deadly and anchor_player.pos_norm:
+            bp_pos = (float(anchor_player.pos_norm[0]), float(anchor_player.pos_norm[1]))
             framed_pts = [bp_pos]
             for pl in players:
-                if pl is best_player or pl.is_dead or not pl.pos_norm:
+                if pl is anchor_player or pl.is_dead or not pl.pos_norm:
                     continue
                 pp = (float(pl.pos_norm[0]), float(pl.pos_norm[1]))
                 if _dist(bp_pos, pp) <= 0.18:
                     framed_pts.append(pp)
         else:
-            framed_pts = list(fight_cluster_pts)
-            if not framed_pts and best_player.pos_norm:
-                bp_pos = (float(best_player.pos_norm[0]), float(best_player.pos_norm[1]))
+            framed_pts = list(fight_cluster_pts) if (in_fight and anchor_player is best_player) else []
+            if not framed_pts and anchor_player.pos_norm:
+                bp_pos = (float(anchor_player.pos_norm[0]), float(anchor_player.pos_norm[1]))
                 framed_pts = [bp_pos]
                 for pl in players:
-                    if pl is best_player or pl.is_dead or not pl.pos_norm:
+                    if pl is anchor_player or pl.is_dead or not pl.pos_norm:
                         continue
                     pp = (float(pl.pos_norm[0]), float(pl.pos_norm[1]))
                     if _dist(bp_pos, pp) <= 0.16:
