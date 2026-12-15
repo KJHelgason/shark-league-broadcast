@@ -604,6 +604,19 @@ class OBSWebSocketClient:
                 except Exception:
                     pass
 
+            if existed and key in ("music", "sfx"):
+                try:
+                    await self.request(
+                        "SetInputAudioMonitorType",
+                        {
+                            "inputName": src_name,
+                            "monitorType": "OBS_MONITORING_TYPE_MONITOR_AND_OUTPUT",
+                        },
+                        timeout=2.0,
+                    )
+                except Exception:
+                    pass
+
             if existed:
                 for sc_name in target_scenes:
                     sc_set = scene_items_cache.setdefault(sc_name, set())
@@ -1197,13 +1210,51 @@ class OBSWebSocketClient:
             "added_items": added_items,
         }
 
+    async def _ensure_transition_ready(self, *, use_stinger: bool = True) -> None:
+        """Select the best available OBS transition once (cached) with zero wasted failing RPCs."""
+        avail: Optional[set[str]] = getattr(self, "_available_transitions", None)
+        cur_tr: str = str(getattr(self, "_current_transition", "") or "")
+        if avail is None:
+            avail = set()
+            try:
+                res = await self.request("GetSceneTransitionList", timeout=2.0)
+                cur_tr = str(res.get("currentSceneTransitionName") or "")
+                for t in res.get("transitions") or []:
+                    if isinstance(t, dict) and t.get("transitionName"):
+                        avail.add(str(t["transitionName"]))
+            except Exception:
+                pass
+            self._available_transitions = avail
+            self._current_transition = cur_tr
+
+        stinger = str(self.config.stinger_transition or "").strip()
+        default_tr = str(self.config.default_transition or "Fade").strip() or "Fade"
+        if use_stinger and stinger and stinger in avail:
+            desired = stinger
+        elif default_tr in avail:
+            desired = default_tr
+        elif "Fade" in avail:
+            desired = "Fade"
+        else:
+            desired = default_tr if not avail else ""
+
+        if desired and desired != cur_tr:
+            try:
+                await self.set_current_scene_transition(desired)
+                self._current_transition = desired
+                if desired.lower() == "fade":
+                    await self.request(
+                        "SetCurrentSceneTransitionDuration",
+                        {"transitionDuration": 300},
+                        timeout=1.5,
+                    )
+            except Exception:
+                pass
+
     async def switch_scene(self, scene_name: str, *, use_stinger: bool = True) -> None:
         if self._current_scene and scene_name == self._current_scene:
             return
-        if use_stinger and self.config.stinger_transition:
-            await self.set_current_scene_transition(self.config.stinger_transition)
-        elif self.config.default_transition:
-            await self.set_current_scene_transition(self.config.default_transition)
+        await self._ensure_transition_ready(use_stinger=use_stinger)
         await self.set_current_program_scene(scene_name)
 
     async def switch_to_phase(self, phase: ShowPhase, *, use_stinger: bool = True) -> str:

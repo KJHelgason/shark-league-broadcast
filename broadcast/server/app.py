@@ -2284,8 +2284,11 @@ class BroadcastServerApp:
             if phase == "break":
                 self._last_sfx_break_10s_fired = False
 
-        # Auto-position & size OBS caster cameras for the active show phase/layout
-        await self._auto_align_obs_cameras()
+        # Auto-position & size OBS caster cameras in background so scene transitions stay instant!
+        try:
+            asyncio.create_task(self._auto_align_obs_cameras())
+        except RuntimeError:
+            await self._auto_align_obs_cameras()
 
     async def _setup_obs_audio(self) -> Dict[str, Any]:
         """Auto-create & attach studio-tuned broadcast audio sources in OBS."""
