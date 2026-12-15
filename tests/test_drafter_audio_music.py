@@ -678,3 +678,132 @@ def test_obs_sync_never_modifies_personal_collection_and_creates_dedicated():
         assert "Scene_Live" in state["scenes"]["Shark Gaming-Ligaen Broadcast"]
 
     asyncio.run(_run())
+
+
+def test_drafter_lol_partial_update_state_patches_never_blank_draft() -> None:
+    """Regression test: drafter.lol emits sparse incremental update-state patches
+    (e.g. ``{"currentTime": 27}``, ``{"drafter": {...}}``) every second during active
+    drafts. Merging them must preserve all bans, picks, step, and team names!
+    """
+    cfg = MatchConfig()
+    models = BroadcastModels()
+    conn = DrafterLolConnector(room_url="https://drafter.lol/draft/TestSlug")
+
+    # 1. Initial full snapshot on join-room
+    full_snap = {
+        "done": False,
+        "currentTime": 27,
+        "step": "draft.pick.red.2",
+        "blueName": "AaB CDEFG",
+        "redName": "Whisky",
+        "drafter": {
+            "blue": {"id": "b1", "team": "AaB CDEFG", "pickOrder": "first"},
+            "red": {"id": "r1", "team": "Whisky", "pickOrder": "second"},
+        },
+        "draft": {
+            "ban": {
+                "blue": {"1": "Rumble", "2": "Lillia", "3": "LeeSin", "4": "", "5": ""},
+                "red": {"1": "Jayce", "2": "Vi", "3": "Corki", "4": "", "5": ""},
+            },
+            "pick": {
+                "blue": {"1": "Syndra", "2": "", "3": "", "4": "", "5": ""},
+                "red": {"1": "Ahri", "2": "", "3": "", "4": "", "5": ""},
+            },
+        },
+    }
+    merged = conn._merge_socketio_patch(None, full_snap)
+    st0 = conn.parse_payload(merged, cfg, models)
+    assert st0.phase == "PICK_PHASE_1"
+    assert st0.bans_blue == ["Rumble", "Lillia", "LeeSin"]
+    assert st0.bans_red == ["Jayce", "Vi", "Corki"]
+    assert st0.picks_blue[0].champion == "Syndra"
+    assert st0.picks_red[0].champion == "Ahri"
+
+    # 2. Sparse 1-second timer tick patch (NO "draft" key!)
+    merged = conn._merge_socketio_patch(merged, {"currentTime": 19})
+    assert conn._is_complete_drafter_snapshot(merged) is True
+    st1 = conn.parse_payload(merged, cfg, models)
+    assert st1.timer_s == 19.0
+    assert st1.phase == "PICK_PHASE_1"
+    assert st1.bans_blue == ["Rumble", "Lillia", "LeeSin"]
+    assert st1.picks_blue[0].champion == "Syndra"
+    assert st1.picks_red[0].champion == "Ahri"
+
+    # 3. Sparse drafter presence patch (NO "draft", NO "currentTime", NO "step"!)
+    merged = conn._merge_socketio_patch(
+        merged,
+        {"drafter": {"blue": {"id": "abc", "team": "AaB CDEFG", "pickOrder": "first"}}},
+    )
+    st2 = conn.parse_payload(merged, cfg, models)
+    assert st2.timer_s == 19.0
+    assert st2.bans_red == ["Jayce", "Vi", "Corki"]
+    assert st2.picks_blue[0].champion == "Syndra"
+
+    # 4. Sparse draft-only hover/lock patch (preserves step & currentTime)
+    merged = conn._merge_socketio_patch(
+        merged,
+        {"draft": {"pick": {"red": {"2": "MonkeyKing"}}}},
+    )
+    st3 = conn.parse_payload(merged, cfg, models)
+    assert st3.timer_s == 19.0
+    assert st3.picks_red[0].champion == "Ahri"
+    assert st3.picks_red[1].champion_key == "MonkeyKing"
+
+    # 5. DraftWaterfall stale-hold: transient tier1.poll() -> None never wipes back to blank Companion
+    wf = DraftWaterfall(config=cfg, models=models)
+    wf.tier1.room_url = "https://drafter.lol/draft/TestSlug"
+    wf.tier1.poll = lambda _c, _m: st3  # type: ignore[method-assign]
+    first = wf.poll()
+    assert wf.active_tier == "drafter_lol"
+    assert first.picks_blue[0].champion == "Syndra"
+
+    wf.tier1.poll = lambda _c, _m: None  # type: ignore[method-assign]
+    held = wf.poll()
+    assert wf.active_tier == "drafter_lol"
+    assert held.picks_blue[0].champion == "Syndra"
+    assert held.bans_blue == ["Rumble", "Lillia", "LeeSin"]
+
+
+def test_obs_audio_avoids_bluetooth_handsfree_mic_takeover() -> None:
+    """When OBS Audio_Caster_Mic is on 'default' and a Bluetooth Hands-Free AG Audio mic
+    is present alongside a dedicated USB mic, auto-select the dedicated mic so Windows
+    never drops Bluetooth stereo headphones into silent HFP telephony mode.
+    """
+    async def _run() -> None:
+        cli = OBSWebSocketClient(OBSConfig())
+        cli._connected = True
+        cur_mic = {"device_id": "default"}
+
+        async def _req(req_type: str, req_data=None, *, timeout: float = 2.0):
+            d = req_data or {}
+            if req_type == "GetInputSettings" and d.get("inputName") == "Audio_Caster_Mic":
+                return {"inputSettings": dict(cur_mic)}
+            if req_type == "GetInputPropertiesListPropertyItems":
+                return {
+                    "propertyItems": [
+                        {"itemEnabled": True, "itemName": "Default", "itemValue": "default"},
+                        {"itemEnabled": True, "itemName": "Microphone (NOS X500)", "itemValue": "{usb-mic-1}"},
+                        {
+                            "itemEnabled": True,
+                            "itemName": "Headset (soundcore Space One Hands-Free AG Audio)",
+                            "itemValue": "{bt-hfp-1}",
+                        },
+                    ]
+                }
+            if req_type == "SetInputSettings" and d.get("inputName") == "Audio_Caster_Mic":
+                cur_mic.update(d.get("inputSettings") or {})
+                return {}
+            return {}
+
+        cli.request = _req  # type: ignore[method-assign]
+        picked = await cli._avoid_bluetooth_handsfree_mic("Audio_Caster_Mic")
+        assert picked == "Microphone (NOS X500)"
+        assert cur_mic["device_id"] == "{usb-mic-1}"
+
+        # If caster explicitly picked a Bluetooth HFP device, also rescue back to dedicated mic
+        cur_mic["device_id"] = "{bt-hfp-1}"
+        picked2 = await cli._avoid_bluetooth_handsfree_mic("Audio_Caster_Mic")
+        assert picked2 == "Microphone (NOS X500)"
+        assert cur_mic["device_id"] == "{usb-mic-1}"
+
+    asyncio.run(_run())

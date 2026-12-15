@@ -604,6 +604,16 @@ class OBSWebSocketClient:
                 except Exception:
                     pass
 
+            if existed and key == "mic":
+                # Bluetooth Hands-Free (HFP/AG Audio) guard:
+                # On Windows, opening a Bluetooth headset's Hands-Free AG mic via "default"
+                # forces the headphones out of Stereo A2DP mode and silences ALL PC audio!
+                # If a dedicated non-Bluetooth mic exists alongside a Hands-Free AG device,
+                # automatically bind Audio_Caster_Mic to the dedicated mic.
+                chosen_mic_label = await self._avoid_bluetooth_handsfree_mic(src_name)
+                if chosen_mic_label:
+                    sp["_device_name"] = chosen_mic_label
+
             if existed and key in ("music", "sfx"):
                 try:
                     await self.request(
@@ -646,6 +656,7 @@ class OBSWebSocketClient:
                 "reused": bool(existed and not created),
                 "db": float(sp["default_db"]),
                 "scenes_attached": attached_count,
+                **({"device_name": sp["_device_name"]} if sp.get("_device_name") else {}),
             }
 
         all_ready = all(v.get("ready") for v in sources_summary.values())
@@ -654,6 +665,56 @@ class OBSWebSocketClient:
             "ready": all_ready,
             "sources": sources_summary,
         }
+
+    async def _avoid_bluetooth_handsfree_mic(self, input_name: str) -> Optional[str]:
+        """Switch ``input_name`` off ``default``/Bluetooth HFP onto a dedicated mic when present.
+
+        Prevents Windows Bluetooth headsets (AirPods, Soundcore, Sony WH, Bose) from dropping
+        out of A2DP Stereo Headphones mode into silent Hands-Free AG telephony when OBS launches.
+        """
+        _BT_HFP_TOKENS = ("hands-free", "hands free", "ag audio", "hfp", "bthhfenum")
+        try:
+            cur_res = await self.request("GetInputSettings", {"inputName": input_name}, timeout=2.0)
+            cur_dev = str((cur_res.get("inputSettings") or {}).get("device_id") or "default").strip()
+            props_res = await self.request(
+                "GetInputPropertiesListPropertyItems",
+                {"inputName": input_name, "propertyName": "device_id"},
+                timeout=2.0,
+            )
+            items = props_res.get("propertyItems") or []
+        except Exception:
+            return None
+
+        bt_ids: set[str] = set()
+        dedicated: List[Tuple[str, str]] = []
+        id_to_name: Dict[str, str] = {}
+        for it in items:
+            if not isinstance(it, dict) or not it.get("itemEnabled", True):
+                continue
+            val = str(it.get("itemValue") or "").strip()
+            name = str(it.get("itemName") or "").strip()
+            if not val or val.lower() == "default":
+                continue
+            id_to_name[val.lower()] = name
+            low = name.lower()
+            if any(tok in low for tok in _BT_HFP_TOKENS):
+                bt_ids.add(val.lower())
+            else:
+                dedicated.append((val, name))
+
+        # Only override when a Bluetooth HFP mic exists AND at least one dedicated mic is available,
+        # and the source is currently on "default" or explicitly pointing at a Bluetooth HFP mic.
+        if not bt_ids or not dedicated:
+            return id_to_name.get(cur_dev.lower())
+        if cur_dev.lower() != "default" and cur_dev.lower() not in bt_ids:
+            return id_to_name.get(cur_dev.lower())
+
+        best_val, best_name = dedicated[0]
+        try:
+            await self.set_input_settings(input_name, {"device_id": best_val})
+            return best_name
+        except Exception:
+            return None
 
     def scene_for_phase(self, phase: ShowPhase) -> str:
         mapping = {

@@ -14,6 +14,7 @@ Hungarian role inference (``pricing/roles.py``) upon draft completion.
 from __future__ import annotations
 
 import base64
+import copy
 import itertools
 import json
 import math
@@ -1001,6 +1002,41 @@ class DrafterLolConnector:
         return None
 
     @staticmethod
+    def _merge_socketio_patch(
+        base: Optional[Dict[str, Any]],
+        patch: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        """Deep-merge incremental ``socket.drafter.lol/guest`` ``update-state`` patches.
+
+        drafter.lol emits a full state snapshot on ``join-room`` followed by sparse
+        incremental patches (e.g. ``{"currentTime": 27}``, ``{"drafter": {...}}``,
+        ``{"step": "draft.ban.red.1"}``, ``{"draft": {...}}``). Replacing the cached
+        payload wholesale caused every 1s timer tick to wipe out ``draft`` and blank
+        the broadcast overlay!
+        """
+        if not isinstance(base, dict):
+            return copy.deepcopy(patch)
+        merged = copy.deepcopy(base)
+
+        def _merge_into(dst: Dict[str, Any], src: Dict[str, Any]) -> None:
+            for k, v in src.items():
+                if isinstance(v, dict) and isinstance(dst.get(k), dict):
+                    _merge_into(dst[k], v)
+                else:
+                    dst[k] = copy.deepcopy(v)
+
+        _merge_into(merged, patch)
+        return merged
+
+    @staticmethod
+    def _is_complete_drafter_snapshot(data: Optional[Dict[str, Any]]) -> bool:
+        """Return True iff ``data`` contains a real ``draft.ban``/``draft.pick`` map."""
+        if not isinstance(data, dict):
+            return False
+        d = data.get("draft")
+        return isinstance(d, dict) and ("pick" in d or "ban" in d)
+
+    @staticmethod
     def _decode_socketio_guest_packet(pkt: str) -> Optional[Dict[str, Any]]:
         """Decode ``42/guest,["update-state", {...}]`` Engine.IO packet."""
         if not pkt or not pkt.startswith("42/guest,"):
@@ -1070,13 +1106,14 @@ class DrafterLolConnector:
                             payload = self._decode_socketio_guest_packet(msg)
                             if payload is not None:
                                 with self._lock:
-                                    self._live_payload = payload
+                                    merged = self._merge_socketio_patch(self._live_payload, payload)
+                                    self._live_payload = merged
                                     self._live_payload_seq += 1
                                     self._ws_connected = True
                                     self._last_ws_msg_ts = time.monotonic()
                                     self.connected = True
                                     self.last_error = None
-                                if payload.get("done") and not self._should_stay_listening(payload, time.monotonic()):
+                                if merged.get("done") and not self._should_stay_listening(merged, time.monotonic()):
                                     with self._lock:
                                         self._room_closed = True
                                         self._ws_connected = False
@@ -1144,7 +1181,7 @@ class DrafterLolConnector:
         now = time.monotonic()
 
         with self._lock:
-            cached = self._live_payload
+            cached = copy.deepcopy(self._live_payload) if self._live_payload is not None else None
             room_closed = self._room_closed
             ws_ok = self._ws_connected
             last_ws_ts = self._last_ws_msg_ts
@@ -1160,18 +1197,24 @@ class DrafterLolConnector:
                     snap = self._fetch_socketio_polling_snapshot(self.active_draft_id)
                     if snap is not None:
                         with self._lock:
-                            self._live_payload = snap
+                            merged_snap = self._merge_socketio_patch(
+                                None if self._is_complete_drafter_snapshot(snap) else self._live_payload,
+                                snap,
+                            )
+                            self._live_payload = merged_snap
                             self._live_payload_seq += 1
-                            if snap.get("done") and not self._should_stay_listening(snap, now):
+                            if merged_snap.get("done") and not self._should_stay_listening(merged_snap, now):
                                 self._room_closed = True
-                        cached = snap
+                            cached = copy.deepcopy(merged_snap)
                 except Exception:
                     pass
                 if (self._ws_thread is None or not self._ws_thread.is_alive()) and self._should_stay_listening(cached, now):
                     self._ensure_ws_stream(self.active_draft_id)
-            self.connected = True
-            self.last_error = None
-            return self.parse_payload(cached, config, models)
+            if self._is_complete_drafter_snapshot(cached):
+                self.connected = True
+                self.last_error = None
+                return self.parse_payload(cached, config, models)
+            return None
 
         # Discover (or re-discover if room finished and next Bo3/Bo5 game may have opened)
         should_discover = (
@@ -1223,8 +1266,8 @@ class DrafterLolConnector:
                 return None
 
         with self._lock:
-            cached = self._live_payload
-        if cached is not None:
+            cached = copy.deepcopy(self._live_payload) if self._live_payload is not None else None
+        if cached is not None and self._is_complete_drafter_snapshot(cached):
             self.connected = True
             self.last_error = None
             return self.parse_payload(cached, config, models)
@@ -2355,6 +2398,10 @@ class DraftWaterfall:
             state = self.tier1.poll(self.config, self.models)
             if state is not None:
                 self.active_tier = "drafter_lol"
+            elif self.active_tier == "drafter_lol" and self._last_polled_state is not None:
+                # Anti-flicker stale hold: never wipe a live drafter.lol draft back to blank
+                # Companion defaults during a transient network hiccup or socket reconnect!
+                return self._last_polled_state
 
         if state is None and mode in ("auto", "in_game_lcu"):
             state = self.tier2.poll(self.config, self.models)

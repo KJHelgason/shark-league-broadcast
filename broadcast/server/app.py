@@ -1407,8 +1407,10 @@ class BroadcastServerApp:
             polled = await self._poll_ingestor(dt)
             frame, events, draft_update = polled
 
-        # 1b. If a live drafter.lol room URL is configured (even while in sim mode!), poll it at ~1Hz
-        #     across pregame, draft, awaiting_next_draft, and break so Game 2/3/4/5 auto-sync cleanly.
+        # 1b. If a live drafter.lol room URL is configured, sync side-swaps & next-game auto-advance
+        #     at ~1Hz. In live mode, self.ingestor.step() ALREADY polls self.ingestor.draft (Tier 1)
+        #     on every tick, so only invoke _poll_external_drafter_once() when ingestor has no .draft
+        #     (e.g. sim mode) — avoiding concurrent two-thread tier1.poll() calls.
         if (
             self.config.draft_source.mode in ("auto", "drafter_lol")
             and bool(self.config.draft_source.drafter_lol_url)
@@ -1418,7 +1420,11 @@ class BroadcastServerApp:
             now_w = time.monotonic()
             if now_w - self._last_external_draft_poll_wall >= 1.0:
                 self._last_external_draft_poll_wall = now_w
-                ext_draft = await self._poll_external_drafter_once()
+                ext_draft = (
+                    draft_update
+                    if (getattr(self.ingestor, "draft", None) is not None and draft_update is not None)
+                    else await self._poll_external_drafter_once()
+                )
                 if ext_draft is not None:
                     draft_update = ext_draft
                     await self._maybe_apply_drafter_side_swap()
