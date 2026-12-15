@@ -4252,7 +4252,7 @@ class BroadcastServerApp:
             result["music"] = self._music_state.model_dump()
 
         elif action == "load_team_preset":
-            from broadcast.config.match_config import apply_team_preset, save_match_config
+            from broadcast.config.match_config import apply_team_preset
 
             side = str(payload.get("side") or "").strip().lower()
             tag = str(payload.get("tag") or "").strip()
@@ -4284,6 +4284,7 @@ class BroadcastServerApp:
             self._refresh_pregame_models()
             self._enrich_draft_state()
             self._state.draft = self._draft_state
+            self._state.loading = self._refresh_loading_state()
             self._current_match_id = self._compute_match_id()
 
             if payload.get("persist"):
@@ -4296,6 +4297,145 @@ class BroadcastServerApp:
             result["side"] = side
             result["tag"] = team_obj.tag
             result["team"] = team_obj.model_dump()
+            result["config"] = self.config.model_dump()
+            result["xelo_preview"] = self._xelo_preview
+
+        elif action == "sub_player":
+            from broadcast.config.match_config import sub_in_player
+
+            side = str(payload.get("side") or "").strip().lower()
+            role_idx = int(payload.get("role_idx", 0))
+            player_name = str(payload.get("player_name") or "").strip()
+            self.config = sub_in_player(self.config, side, role_idx, player_name)
+            self._state.config = self.config
+            team_obj = self.config.blue_team if side == "blue" else self.config.red_team
+
+            if self.director is not None:
+                self.director.config = self.config
+            if self.show_flow is not None:
+                self.show_flow.config = self.config
+            if self.ingestor is not None and hasattr(self.ingestor, "update_config"):
+                try:
+                    self.ingestor.update_config(self.config)
+                except Exception:
+                    pass
+
+            picks_list = self._draft_state.picks_blue if side == "blue" else self._draft_state.picks_red
+            if 0 <= role_idx < len(picks_list) and role_idx < len(team_obj.roster):
+                picks_list[role_idx].player_name = team_obj.roster[role_idx]
+
+            self._refresh_pregame_models()
+            self._enrich_draft_state()
+            self._state.draft = self._draft_state
+            self._state.loading = self._refresh_loading_state()
+
+            if payload.get("persist", True):
+                try:
+                    self._persist_match_config()
+                    result["persisted"] = True
+                except Exception as exc:
+                    result["persist_error"] = str(exc)
+
+            result["side"] = side
+            result["role_idx"] = role_idx
+            result["player_name"] = team_obj.roster[role_idx] if role_idx < len(team_obj.roster) else player_name
+            result["team"] = team_obj.model_dump()
+            result["config"] = self.config.model_dump()
+
+        elif action == "reset_roster":
+            from broadcast.config.match_config import reset_team_roster
+
+            side = str(payload.get("side") or "").strip().lower()
+            self.config = reset_team_roster(self.config, side)
+            self._state.config = self.config
+            team_obj = self.config.blue_team if side == "blue" else self.config.red_team
+
+            if self.director is not None:
+                self.director.config = self.config
+            if self.show_flow is not None:
+                self.show_flow.config = self.config
+            if self.ingestor is not None and hasattr(self.ingestor, "update_config"):
+                try:
+                    self.ingestor.update_config(self.config)
+                except Exception:
+                    pass
+
+            picks_list = self._draft_state.picks_blue if side == "blue" else self._draft_state.picks_red
+            for i, pick in enumerate(picks_list):
+                if i < len(team_obj.roster) and team_obj.roster[i]:
+                    pick.player_name = team_obj.roster[i]
+
+            self._refresh_pregame_models()
+            self._enrich_draft_state()
+            self._state.draft = self._draft_state
+            self._state.loading = self._refresh_loading_state()
+
+            if payload.get("persist", True):
+                try:
+                    self._persist_match_config()
+                    result["persisted"] = True
+                except Exception as exc:
+                    result["persist_error"] = str(exc)
+
+            result["side"] = side
+            result["team"] = team_obj.model_dump()
+            result["config"] = self.config.model_dump()
+
+        elif action == "swap_sides":
+            from broadcast.config.match_config import SIDE_COLORS, update_match_config
+
+            old_blue = self.config.blue_team.model_dump()
+            old_red = self.config.red_team.model_dump()
+            old_blue["color"] = SIDE_COLORS["red"]
+            old_red["color"] = SIDE_COLORS["blue"]
+            self.config = update_match_config(
+                self.config,
+                {
+                    "blue_team": old_red,
+                    "red_team": old_blue,
+                    "featured_player_blue": self.config.featured_player_red,
+                    "featured_player_red": self.config.featured_player_blue,
+                },
+            )
+            self._state.config = self.config
+
+            if self.director is not None:
+                self.director.config = self.config
+            if self.show_flow is not None:
+                self.show_flow.config = self.config
+            if self.ingestor is not None and hasattr(self.ingestor, "update_config"):
+                try:
+                    self.ingestor.update_config(self.config)
+                except Exception:
+                    pass
+
+            for i, pick in enumerate(self._draft_state.picks_blue):
+                if i < len(self.config.blue_team.roster) and self.config.blue_team.roster[i]:
+                    pick.player_name = self.config.blue_team.roster[i]
+            for i, pick in enumerate(self._draft_state.picks_red):
+                if i < len(self.config.red_team.roster) and self.config.red_team.roster[i]:
+                    pick.player_name = self.config.red_team.roster[i]
+
+            self._state.frame.blue.tag = self.config.blue_team.tag
+            self._state.frame.blue.name = self.config.blue_team.name
+            self._state.frame.blue.logo_url = self.config.blue_team.logo_url
+            self._state.frame.red.tag = self.config.red_team.tag
+            self._state.frame.red.name = self.config.red_team.name
+            self._state.frame.red.logo_url = self.config.red_team.logo_url
+
+            self._refresh_pregame_models()
+            self._enrich_draft_state()
+            self._state.draft = self._draft_state
+            self._state.loading = self._refresh_loading_state()
+            self._current_match_id = self._compute_match_id()
+
+            if payload.get("persist", True):
+                try:
+                    self._persist_match_config()
+                    result["persisted"] = True
+                except Exception as exc:
+                    result["persist_error"] = str(exc)
+
             result["config"] = self.config.model_dump()
             result["xelo_preview"] = self._xelo_preview
 

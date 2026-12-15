@@ -72,6 +72,10 @@ function findTeamRecord(team) {
   );
 }
 
+function isSlotSub(team, roleIdx) {
+  return Boolean(team?.active_subs && team.active_subs[String(roleIdx)]);
+}
+
 function resolvePlayerRecord(team, playerName, roleIdx) {
   const roleKey = ROLES[roleIdx] || 'TOP';
   const lowName = String(playerName || '').trim().toLowerCase();
@@ -82,7 +86,7 @@ function resolvePlayerRecord(team, playerName, roleIdx) {
     sources.push(...matchedTeam.players);
   }
   let pObj = sources.find((p) => lowName && String(p?.gamertag || p?.name || '').trim().toLowerCase() === lowName);
-  if (!pObj) {
+  if (!pObj && !isSlotSub(team, roleIdx)) {
     pObj = sources.find((p) => String(p?.role || '').toUpperCase() === roleKey);
   }
   return pObj || null;
@@ -114,7 +118,7 @@ function fmtMasteryK(kVal) {
   return `${Math.round(k)}K`;
 }
 
-function summarizePlayerStats(pObj, roleIdx) {
+function summarizePlayerStats(pObj, roleIdx, isSub = false) {
   const pool = Array.isArray(pObj?.champion_pool) ? pObj.champion_pool : [];
   let totalGames = 0;
   let wrWeighted = 0;
@@ -146,7 +150,7 @@ function summarizePlayerStats(pObj, roleIdx) {
     kda: Number.isFinite(Number(c?.avg_kda)) ? Number(c.avg_kda).toFixed(1) : null,
     mastery: fmtMasteryK(c?.mastery_k),
   }));
-  if (topChamps.length === 0) {
+  if (topChamps.length === 0 && !isSub) {
     const fallbackNames = ROLE_FALLBACK_POOLS[ROLES[roleIdx] || 'TOP'] || ['Ahri', 'LeeSin', 'Thresh'];
     for (const fb of fallbackNames) {
       topChamps.push({ name: fb, wr: null, kda: null, mastery: '—' });
@@ -154,7 +158,7 @@ function summarizePlayerStats(pObj, roleIdx) {
   }
   const riotIds = Array.isArray(pObj?.riot_ids) ? pObj.riot_ids : [];
   return {
-    rank: pObj?.soloq_rank || 'Division 2 Starter',
+    rank: pObj?.soloq_rank || (isSub ? 'Substitute' : 'Division 2 Starter'),
     riotId: riotIds[0] || '',
     nationality: pObj?.nationality || '',
     avgWr,
@@ -173,10 +177,11 @@ function renderTeamSpotlight(container, cfg, team, side, featuredPlayer) {
   const playerEntries = [];
   for (let i = 0; i < 5; i += 1) {
     const name = roster[i] || teamRec?.roster?.[i] || `Player ${i + 1}`;
+    const subbed = isSlotSub(team, i);
     const rec = resolvePlayerRecord(team, name, i);
-    const stats = summarizePlayerStats(rec, i);
+    const stats = summarizePlayerStats(rec, i, subbed);
     const isFeat = Boolean(featLow && String(name).toLowerCase().includes(featLow));
-    playerEntries.push({ name, role: ROLES[i], roleShort: ROLE_SHORT[i], stats, isFeat });
+    playerEntries.push({ name, role: ROLES[i], roleShort: ROLE_SHORT[i], stats, isFeat, isSub: subbed });
   }
 
   const matchSub = sanitizeBroadcastText(cfg.match_label || `${cfg.series_format || 'BO3'} · GAME ${cfg.game_number || 1}`, { allowWpa: false });
@@ -219,7 +224,7 @@ function renderTeamSpotlight(container, cfg, team, side, featuredPlayer) {
         return `
           <article class="sp-player-card ${p.isFeat ? 'featured' : ''}" style="--card-i:${idx};">
             <div class="sp-headshot-frame">
-              <span class="sp-role-pill">${svgRoleIcon(p.role)} ${p.roleShort}</span>
+              <span class="sp-role-pill">${svgRoleIcon(p.role)} ${p.roleShort}${p.isSub ? ' · SUB' : ''}</span>
               ${p.isFeat ? '<span class="sp-watch-pill">★ PLAYER TO WATCH</span>' : ''}
               <svg class="sp-headshot-silhouette" viewBox="0 0 120 120" fill="currentColor" aria-hidden="true">
                 <circle cx="60" cy="40" r="24"/>
@@ -348,26 +353,33 @@ function renderSideRoster(container, team, side, featuredPlayer) {
   for (let i = 0; i < 5; i += 1) {
     pools.push(resolvePlayerPool(team, roster[i] || `Player ${i + 1}`, i));
   }
-  const sig = JSON.stringify([team?.name, team?.tag, side, featLow, roster.slice(0, 5), pools]);
+  const sig = JSON.stringify([team?.name, team?.tag, side, featLow, roster.slice(0, 5), team?.active_subs || {}, pools]);
   setHtmlCached(container, sig, () => {
     const rows = [];
     for (let i = 0; i < 5; i += 1) {
       const name = roster[i] || `Player ${i + 1}`;
       const isFeat = featLow && String(name).toLowerCase().includes(featLow);
+      const subbed = isSlotSub(team, i);
       const poolHtml = pools[i]
         .map((c) => `<div class="roster-pool-champ" title="${escapeHtml(c)}">${safeImgHtml(champIconUrl(c), c)}</div>`)
         .join('');
+      const subBadge = subbed ? '<span class="pg-sub-pill">SUB</span>' : '';
       const nameHtml = isFeat
         ? side === 'blue'
-          ? `${escapeHtml(name)} ★`
-          : `★ ${escapeHtml(name)}`
-        : escapeHtml(name);
+          ? `${escapeHtml(name)} ★ ${subBadge}`
+          : `${subBadge} ★ ${escapeHtml(name)}`
+        : side === 'blue'
+          ? `${escapeHtml(name)} ${subBadge}`
+          : `${subBadge} ${escapeHtml(name)}`;
+      const subLabel = isFeat
+        ? subbed ? 'SUB · PLAYER TO WATCH' : 'PLAYER TO WATCH'
+        : subbed ? `SUBSTITUTE · ${ROLE_SHORT[i]}` : ROLE_SHORT[i];
       rows.push(`
         <div class="roster-row ${isFeat ? 'featured' : ''}" style="--row-i:${i};">
           <span class="roster-role-ico" title="${ROLE_SHORT[i]}">${svgRoleIcon(ROLES[i])}</span>
           <div class="roster-player-wrap">
             <span class="roster-player">${nameHtml}</span>
-            <span class="roster-role-sub">${isFeat ? 'PLAYER TO WATCH' : ROLE_SHORT[i]}</span>
+            <span class="roster-role-sub">${subLabel}</span>
           </div>
           <div class="roster-pool">${poolHtml}</div>
         </div>
@@ -390,20 +402,24 @@ function renderMiniRoster(container, team, side, featuredPlayer = '') {
   for (let i = 0; i < 5; i += 1) {
     pools.push(resolvePlayerPool(team, roster[i] || `P${i + 1}`, i));
   }
-  const sig = JSON.stringify([side, team?.tag, featLow, roster.slice(0, 5), pools]);
+  const sig = JSON.stringify([side, team?.tag, featLow, roster.slice(0, 5), team?.active_subs || {}, pools]);
   setHtmlCached(container, sig, () => {
     let html = '';
     for (let i = 0; i < 5; i += 1) {
       const name = roster[i] || `P${i + 1}`;
       const isFeat = featLow && String(name).toLowerCase().includes(featLow);
+      const subbed = isSlotSub(team, i);
       const miniPool = pools[i]
         .map((c) => `<div class="pg-mini-champ" title="${escapeHtml(c)}">${safeImgHtml(champIconUrl(c), c)}</div>`)
         .join('');
+      const subBadge = subbed ? '<span class="pg-sub-pill">SUB</span>' : '';
       const miniName = isFeat
         ? side === 'blue'
-          ? `${escapeHtml(name)} ★`
-          : `★ ${escapeHtml(name)}`
-        : escapeHtml(name);
+          ? `${escapeHtml(name)} ★ ${subBadge}`
+          : `${subBadge} ★ ${escapeHtml(name)}`
+        : side === 'blue'
+          ? `${escapeHtml(name)} ${subBadge}`
+          : `${subBadge} ${escapeHtml(name)}`;
       html += `
         <div class="row ${isFeat ? 'featured' : ''}">
           <span class="pg-mini-role">${svgRoleIcon(ROLES[i])}</span>

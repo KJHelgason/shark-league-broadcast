@@ -644,6 +644,101 @@ html, body {
   flex: 1;
   min-width: 0;
 }
+
+/* Active Lineups & 1-Click Substitute Selector */
+.lineups-subs-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.lineup-col {
+  background: rgba(8, 12, 22, 0.72);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.lineup-col.blue { border-top: 2px solid rgba(43, 127, 255, 0.65); }
+.lineup-col.red { border-top: 2px solid rgba(238, 62, 84, 0.65); }
+.lineup-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-height: 22px;
+}
+.lineup-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.lineup-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.lineup-row.is-sub select {
+  border-color: rgba(232, 194, 102, 0.72);
+  background: rgba(232, 194, 102, 0.08);
+  color: var(--gold-bright);
+}
+.sub-role-chip {
+  width: 34px;
+  flex-shrink: 0;
+  text-align: center;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  border-radius: 2px;
+  padding: 4px 2px;
+}
+.lineup-row select {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 7px;
+  font-size: 12px;
+}
+.sub-badge {
+  flex-shrink: 0;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  padding: 2px 5px;
+  border-radius: 2px;
+  background: rgba(232, 194, 102, 0.2);
+  border: 1px solid rgba(232, 194, 102, 0.65);
+  color: var(--gold-bright);
+  text-transform: uppercase;
+}
+.btn-xs {
+  padding: 3px 7px !important;
+  font-size: 10px !important;
+  line-height: 1.2;
+}
+.custom-sub-bar {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(232, 194, 102, 0.35);
+}
+.custom-sub-bar input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px 7px;
+  font-size: 12px;
+}
+@media (max-width: 960px) {
+  .lineups-subs-grid { grid-template-columns: 1fr; }
+}
 .preset-mini-logo {
   width: 34px;
   height: 34px;

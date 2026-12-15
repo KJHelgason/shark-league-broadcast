@@ -31,16 +31,16 @@ const DEFAULT_CHAPTERS = [
 
 // Fallback Shark Gaming-Ligaen Div 2 roster presets (hydrated live from /api/teams on load)
 const FALLBACK_DIV2_TEAMS = [
-  { tag: 'AaB', name: 'AaB CDEFG', logo_url: '/assets/teams/aab_square.png', color: '#D91A2A', roster: ['Marc1305', 'De Lasson', 'Magneficents', 'Underhylermanden', 'Enimicus'] },
-  { tag: 'WHSK', name: 'Whisky', logo_url: '/assets/teams/whsk.png', color: '#38BDF8', roster: ['Baunadós', 'Icelandic Hero', 'SigginnV2', 'Meoki', 'CatManiac'] },
-  { tag: 'DMG', name: 'DMG DK', logo_url: '/assets/teams/dmg.png', color: '#F59E0B', roster: ['basuban', 'Gulerod', 'Raze', 'Avisonix', 'Colaxe'] },
-  { tag: 'NSW', name: 'NovaDK Second Wind', logo_url: '/assets/teams/nsw.svg', color: '#38BDF8', roster: ['tiny', 'Hertz', 'Schmatty', 'Soren iPad', 'Vipz'] },
-  { tag: 'PNCH', name: 'Pincher Nation', logo_url: '/assets/teams/pnch.svg', color: '#FB7185', roster: ['Kværneren', 'Flotfyr23', 'Lobster ψ', 'Jinxed', 'Overtageren'] },
-  { tag: 'INFR', name: 'INF Ragnarok', logo_url: '/assets/teams/infr.png', color: '#EF4444', roster: ['Thesbo', 'Noerring', 'Riesun', 'Prey', 'Risskovdreng'] },
-  { tag: 'OY', name: 'Odysse Chaos', logo_url: '/assets/teams/oy.png', color: '#8B5CF6', roster: ['Swaggy', 'C1', 'Hyena', 'Lykke', 'IsakGM'] },
-  { tag: 'SW', name: 'Stealth Walkers', logo_url: '/assets/teams/sw.svg', color: '#A78BFA', roster: ['Gabííí', 'Kqper', 'Peinow', 'Trampedach', 'Gizmo'] },
-  { tag: 'OYA', name: 'Odysse Astral', logo_url: '/assets/teams/oya.png', color: '#06B6D4', roster: ['Supa Saiyan Nagi', 'Rasengangi', 'Lope', 'Ralle', 'Kastrup'] },
-  { tag: 'VMEZ', name: 'Vandmelonerne', logo_url: '/assets/teams/vmez.png', color: '#22C55E', roster: ['Mikmer', 'Cboi', 'hurtig hjort', 'Lowpa', 'PederseNN'] },
+  { tag: 'AaB', name: 'AaB CDEFG', logo_url: '/assets/teams/aab_square.png', color: '#D91A2A', roster: ['Marc1305', 'De Lasson', 'Magneficents', 'Underhylermanden', 'Enimicus'], subs: ['louguyd', 'ViTiZ', 'Baby Yodo', 'D4nkztr', 'Dims'] },
+  { tag: 'WHSK', name: 'Whisky', logo_url: '/assets/teams/whsk.png', color: '#38BDF8', roster: ['Baunadós', 'Icelandic Hero', 'SigginnV2', 'Meoki', 'CatManiac'], subs: [] },
+  { tag: 'DMG', name: 'DMG DK', logo_url: '/assets/teams/dmg.png', color: '#F59E0B', roster: ['basuban', 'Gulerod', 'Raze', 'Avisonix', 'Colaxe'], subs: [] },
+  { tag: 'NSW', name: 'NovaDK Second Wind', logo_url: '/assets/teams/nsw.svg', color: '#38BDF8', roster: ['tiny', 'Hertz', 'Schmatty', 'Soren iPad', 'Vipz'], subs: ['Far', 'The Devils Bride', 'Thor Alkoholm', 'Smerte', 'Zenzation'] },
+  { tag: 'PNCH', name: 'Pincher Nation', logo_url: '/assets/teams/pnch.svg', color: '#FB7185', roster: ['Kværneren', 'Flotfyr23', 'Lobster ψ', 'Jinxed', 'Overtageren'], subs: ['Prison Mike', 'CanIPetThatDawg', 'Adevant', 'Fissen', 'MidlaneKingdom'] },
+  { tag: 'INFR', name: 'INF Ragnarok', logo_url: '/assets/teams/infr.png', color: '#EF4444', roster: ['Thesbo', 'Noerring', 'Riesun', 'Prey', 'Risskovdreng'], subs: ['Plæhn', 'AC'] },
+  { tag: 'OY', name: 'Odysse Chaos', logo_url: '/assets/teams/oy.png', color: '#8B5CF6', roster: ['Swaggy', 'C1', 'Hyena', 'Lykke', 'IsakGM'], subs: [] },
+  { tag: 'SW', name: 'Stealth Walkers', logo_url: '/assets/teams/sw.svg', color: '#A78BFA', roster: ['Gabííí', 'Kqper', 'Peinow', 'Trampedach', 'Gizmo'], subs: ['Ploctor'] },
+  { tag: 'OYA', name: 'Odysse Astral', logo_url: '/assets/teams/oya.png', color: '#06B6D4', roster: ['Supa Saiyan Nagi', 'Rasengangi', 'Lope', 'Ralle', 'Kastrup'], subs: ['Hanzi', 'Micky'] },
+  { tag: 'VMEZ', name: 'Vandmelonerne', logo_url: '/assets/teams/vmez.png', color: '#22C55E', roster: ['Mikmer', 'Cboi', 'hurtig hjort', 'Lowpa', 'PederseNN'], subs: ['Lynge', 'Katrine'] },
 ];
 
 // 23 Modular Feature Toggles: 20 core Worlds features default ON; 3 opt-in features default OFF
@@ -339,7 +339,9 @@ async function fetchDiv2Teams() {
       div2Teams = list;
       el('presetBlueSelect').dataset.count = '';
       el('presetRedSelect').dataset.count = '';
-      populateTeamPresetSelects(client.lastGoodState?.config || null);
+      const curCfg = client.lastGoodState?.config || null;
+      populateTeamPresetSelects(curCfg);
+      if (curCfg) renderLineupSubPickers(curCfg);
     }
   } catch {
     // Fallback list already hydrated
@@ -387,6 +389,164 @@ function applyTeamToForm(side, team) {
   }
 }
 
+const LINEUP_ROLES = ['TOP', 'JG', 'MID', 'BOT', 'SUP'];
+const pendingCustomSub = { blue: null, red: null };
+
+function openCustomSubBar(side, roleIdx) {
+  pendingCustomSub[side] = roleIdx;
+  const bar = el(`${side}CustomSubBar`);
+  const roleEl = el(`${side}CustomSubRole`);
+  const inp = el(`${side}CustomSubInput`);
+  if (roleEl) roleEl.textContent = LINEUP_ROLES[roleIdx] || 'SUB';
+  if (bar) bar.style.display = 'flex';
+  if (inp) {
+    inp.value = '';
+    inp.focus();
+  }
+}
+
+function closeCustomSubBar(side) {
+  pendingCustomSub[side] = null;
+  const bar = el(`${side}CustomSubBar`);
+  if (bar) bar.style.display = 'none';
+}
+
+async function applyCustomSub(side) {
+  const roleIdx = pendingCustomSub[side];
+  const inp = el(`${side}CustomSubInput`);
+  const name = String(inp?.value || '').trim();
+  if (roleIdx === null || !name) {
+    closeCustomSubBar(side);
+    renderLineupSubPickers(client.lastGoodState?.config || null);
+    return;
+  }
+  closeCustomSubBar(side);
+  const roleLbl = LINEUP_ROLES[roleIdx] || `Slot ${roleIdx + 1}`;
+  await cmd(
+    'sub_player',
+    { side, role_idx: roleIdx, player_name: name, persist: true },
+    `Subbed in ${name} (${side.toUpperCase()} ${roleLbl})`
+  );
+}
+
+function renderSideLineupSubPicker(side, team) {
+  const box = el(`${side}LineupRows`);
+  const resetBtn = el(side === 'blue' ? 'btnResetBlueRoster' : 'btnResetRedRoster');
+  if (!box || !team) return;
+
+  const preset = findTeamByTagOrName(team.tag) || findTeamByTagOrName(team.name);
+  const roster = Array.isArray(team.roster) ? team.roster : [];
+  const defaultStarters = Array.isArray(preset?.roster) ? preset.roster : roster;
+  const activeSubs = team.active_subs && typeof team.active_subs === 'object' ? team.active_subs : {};
+
+  // Merge official league subs + any custom stand-ins already on the team config
+  const subSet = new Set();
+  const subsList = [];
+  for (const s of [...(preset?.subs || preset?.substitutes || []), ...(team.substitutes || [])]) {
+    const clean = String(s || '').trim();
+    if (clean && !subSet.has(clean.toLowerCase())) {
+      subSet.add(clean.toLowerCase());
+      subsList.push(clean);
+    }
+  }
+
+  const hasAnySub = Object.keys(activeSubs).length > 0;
+  if (resetBtn) resetBtn.style.display = hasAnySub ? '' : 'none';
+
+  const sig = JSON.stringify([side, team.tag, roster.slice(0, 5), subsList, activeSubs, defaultStarters.slice(0, 5)]);
+  if (box.dataset.sig === sig && box.children.length === 5) return;
+  // Don't interrupt user while a lineup select inside this box is focused
+  if (box.contains(document.activeElement)) return;
+  box.dataset.sig = sig;
+
+  const rowsHtml = LINEUP_ROLES.map((roleLbl, idx) => {
+    const current = String(roster[idx] || defaultStarters[idx] || `Player ${idx + 1}`).trim();
+    const starter = String(activeSubs[String(idx)] || defaultStarters[idx] || current).trim();
+    const isSubbed = Boolean(activeSubs[String(idx)]) || (starter && current.toLowerCase() !== starter.toLowerCase());
+
+    const usedLow = new Set();
+    const opts = [];
+
+    // 1. Official starter for this role
+    if (starter) {
+      usedLow.add(starter.toLowerCase());
+      opts.push(
+        `<option value="${escapeHtml(starter)}"${current.toLowerCase() === starter.toLowerCase() ? ' selected' : ''}>${escapeHtml(starter)} (Starter)</option>`
+      );
+    }
+
+    // 2. If current player is an emergency sub not yet in subsList/starter, show it first so select displays cleanly
+    if (current && !usedLow.has(current.toLowerCase()) && !subsList.some((s) => s.toLowerCase() === current.toLowerCase())) {
+      usedLow.add(current.toLowerCase());
+      opts.push(`<option value="${escapeHtml(current)}" selected>SUB · ${escapeHtml(current)}</option>`);
+    }
+
+    // 3. Official team substitutes
+    const subOpts = [];
+    for (const s of subsList) {
+      if (usedLow.has(s.toLowerCase())) continue;
+      usedLow.add(s.toLowerCase());
+      subOpts.push(
+        `<option value="${escapeHtml(s)}"${current.toLowerCase() === s.toLowerCase() ? ' selected' : ''}>SUB · ${escapeHtml(s)}</option>`
+      );
+    }
+    if (subOpts.length) {
+      opts.push(`<optgroup label="Team Substitutes">${subOpts.join('')}</optgroup>`);
+    }
+
+    // 4. Other starters on this team (quick role-swap)
+    const swapOpts = [];
+    defaultStarters.forEach((mate, mIdx) => {
+      const mClean = String(mate || '').trim();
+      if (!mClean || mIdx === idx || usedLow.has(mClean.toLowerCase())) return;
+      usedLow.add(mClean.toLowerCase());
+      swapOpts.push(
+        `<option value="${escapeHtml(mClean)}"${current.toLowerCase() === mClean.toLowerCase() ? ' selected' : ''}>${escapeHtml(mClean)} (${LINEUP_ROLES[mIdx]})</option>`
+      );
+    });
+    if (swapOpts.length) {
+      opts.push(`<optgroup label="Role Swap (Teammates)">${swapOpts.join('')}</optgroup>`);
+    }
+
+    // 5. Custom / emergency stand-in option
+    opts.push('<option value="__custom__">+ Custom / Stand-in Sub…</option>');
+
+    return `
+      <div class="lineup-row${isSubbed ? ' is-sub' : ''}">
+        <span class="sub-role-chip">${roleLbl}</span>
+        <select data-sub-side="${side}" data-sub-role="${idx}" aria-label="${side} ${roleLbl} player">${opts.join('')}</select>
+        ${isSubbed ? '<span class="sub-badge" title="Substitute active">SUB</span>' : ''}
+      </div>
+    `;
+  }).join('');
+
+  box.innerHTML = rowsHtml;
+  box.querySelectorAll('select[data-sub-side]').forEach((sel) => {
+    sel.addEventListener('change', () => {
+      const s = sel.dataset.subSide;
+      const rIdx = Number(sel.dataset.subRole);
+      const val = sel.value;
+      if (val === '__custom__') {
+        openCustomSubBar(s, rIdx);
+        return;
+      }
+      closeCustomSubBar(s);
+      const rLbl = LINEUP_ROLES[rIdx] || `Slot ${rIdx + 1}`;
+      cmd(
+        'sub_player',
+        { side: s, role_idx: rIdx, player_name: val, persist: true },
+        `${s.toUpperCase()} ${rLbl} → ${val}`
+      );
+    });
+  });
+}
+
+function renderLineupSubPickers(cfg) {
+  if (!cfg) return;
+  renderSideLineupSubPicker('blue', cfg.blue_team);
+  renderSideLineupSubPicker('red', cfg.red_team);
+}
+
 async function applyTeamPresetSelection(changedSide = null, swap = false) {
   const blueSel = el('presetBlueSelect');
   const redSel = el('presetRedSelect');
@@ -395,35 +555,13 @@ async function applyTeamPresetSelection(changedSide = null, swap = false) {
   const blueTeam = findTeamByTagOrName(blueTag);
   const redTeam = findTeamByTagOrName(redTag);
 
-  if (blueTeam) applyTeamToForm('blue', blueTeam);
-  if (redTeam) applyTeamToForm('red', redTeam);
-
   if (swap) {
-    const curCfg = client.lastGoodState?.config || {};
-    const swappedWatch = {
-      featured_player_blue: curCfg.featured_player_red || '',
-      featured_player_red: curCfg.featured_player_blue || '',
-    };
-    if (blueTag && redTag) {
-      await client.sendCommand('load_team_preset', { side: 'blue', tag: blueTag, persist: false });
-      await client.sendCommand('load_team_preset', { side: 'red', tag: redTag, persist: false });
-      const res = await cmd(
-        'update_config',
-        { config: swappedWatch, persist: true },
-        `Swapped Sides → ${blueTag} (Blue) vs ${redTag} (Red)`
-      );
-      if (res && res.ok !== false) return;
-    }
-    // Fallback if one or both teams are custom (non-preset)
-    if (curCfg.blue_team && curCfg.red_team) {
-      await cmd(
-        'update_config',
-        { config: { blue_team: curCfg.red_team, red_team: curCfg.blue_team, ...swappedWatch }, persist: true },
-        'Swapped Blue & Red Sides'
-      );
-    }
+    await cmd('swap_sides', { persist: true }, 'Swapped Blue & Red Sides');
     return;
   }
+
+  if (blueTeam && changedSide === 'blue') applyTeamToForm('blue', blueTeam);
+  if (redTeam && changedSide === 'red') applyTeamToForm('red', redTeam);
 
   const side = changedSide === 'red' ? 'red' : 'blue';
   const tag = side === 'blue' ? blueTag : redTag;
@@ -441,6 +579,8 @@ async function applyTeamPresetSelection(changedSide = null, swap = false) {
         logo_url: teamObj.logo_url || null,
         color: teamObj.color || (side === 'blue' ? '#2B7FFF' : '#EE3E54'),
         roster: teamObj.roster || [],
+        substitutes: teamObj.subs || [],
+        active_subs: {},
       },
     };
     await cmd('update_config', { config: patch, persist: true }, label);
@@ -1008,10 +1148,14 @@ function hydrateConfigForm(cfg) {
     cfg.blue_team?.tag,
     cfg.blue_team?.series_score,
     cfg.blue_team?.roster,
+    cfg.blue_team?.substitutes,
+    cfg.blue_team?.active_subs,
     cfg.red_team?.name,
     cfg.red_team?.tag,
     cfg.red_team?.series_score,
     cfg.red_team?.roster,
+    cfg.red_team?.substitutes,
+    cfg.red_team?.active_subs,
     cfg.postgame_timing,
     cfg.draft_source,
     cfg.caster_setup,
@@ -1069,6 +1213,7 @@ function hydrateConfigForm(cfg) {
   }
 
   populateTeamPresetSelects(cfg);
+  renderLineupSubPickers(cfg);
   if (firstRun) {
     refreshVdoLinks();
     refreshObsInputs(cs.caster1_obs_source || null);
@@ -1390,12 +1535,43 @@ el('presetRedSelect').addEventListener('change', () => {
   if (el('presetRedSelect').value) applyTeamPresetSelection('red', false);
 });
 el('btnSwapSides').addEventListener('click', () => {
-  const bSel = el('presetBlueSelect');
-  const rSel = el('presetRedSelect');
-  const tmp = bSel.value;
-  bSel.value = rSel.value;
-  rSel.value = tmp;
   applyTeamPresetSelection(null, true);
+});
+el('btnResetBlueRoster')?.addEventListener('click', () => {
+  closeCustomSubBar('blue');
+  cmd('reset_roster', { side: 'blue', persist: true }, 'Blue Starters Restored');
+});
+el('btnResetRedRoster')?.addEventListener('click', () => {
+  closeCustomSubBar('red');
+  cmd('reset_roster', { side: 'red', persist: true }, 'Red Starters Restored');
+});
+el('btnBlueCustomSubApply')?.addEventListener('click', () => applyCustomSub('blue'));
+el('btnBlueCustomSubCancel')?.addEventListener('click', () => {
+  closeCustomSubBar('blue');
+  renderLineupSubPickers(client.lastGoodState?.config || null);
+});
+el('blueCustomSubInput')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    applyCustomSub('blue');
+  } else if (e.key === 'Escape') {
+    closeCustomSubBar('blue');
+    renderLineupSubPickers(client.lastGoodState?.config || null);
+  }
+});
+el('btnRedCustomSubApply')?.addEventListener('click', () => applyCustomSub('red'));
+el('btnRedCustomSubCancel')?.addEventListener('click', () => {
+  closeCustomSubBar('red');
+  renderLineupSubPickers(client.lastGoodState?.config || null);
+});
+el('redCustomSubInput')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    applyCustomSub('red');
+  } else if (e.key === 'Escape') {
+    closeCustomSubBar('red');
+    renderLineupSubPickers(client.lastGoodState?.config || null);
+  }
 });
 
 // Series Show Flow controls

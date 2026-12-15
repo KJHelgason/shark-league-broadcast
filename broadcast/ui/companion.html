@@ -176,10 +176,10 @@
           </div>
         </section>
 
-        <!-- Teams, Series Score & Players to Watch (Between Games) -->
+        <!-- Teams, Lineups, Substitutes & Players to Watch -->
         <section class="card caster-primary-card">
           <div class="card-head">
-            <div class="card-title">TEAMS, SERIES SCORE &amp; PLAYERS TO WATCH</div>
+            <div class="card-title">TEAMS, SUBSTITUTES &amp; SERIES SCORE</div>
             <button id="btnSaveConfig" class="btn btn-primary" type="button">Save Match Info</button>
           </div>
 
@@ -193,7 +193,7 @@
                 </div>
               </div>
 
-              <button id="btnSwapSides" class="btn btn-gold preset-swap-btn" type="button" title="Swap Blue and Red Teams">⇄ Swap Sides</button>
+              <button id="btnSwapSides" class="btn btn-gold preset-swap-btn" type="button" title="Swap Blue and Red Teams (preserves active substitutes &amp; scores)">⇄ Swap Sides</button>
 
               <div class="field team-preset-field">
                 <label for="presetRedSelect" style="color:var(--red-bright);">Red Side Team</label>
@@ -201,6 +201,37 @@
                   <div id="presetRedLogo" class="preset-mini-logo red"></div>
                   <select id="presetRedSelect"></select>
                 </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Active Lineups & 1-Click Substitute Sub-In -->
+          <div class="lineups-subs-grid">
+            <div class="lineup-col blue">
+              <div class="lineup-col-head">
+                <span class="eyebrow" style="color:var(--blue-bright);">BLUE LINEUP &amp; SUBS</span>
+                <button id="btnResetBlueRoster" class="btn btn-xs" type="button" style="display:none;" title="Restore default starting 5">↺ Reset Starters</button>
+              </div>
+              <div id="blueLineupRows" class="lineup-rows"></div>
+              <div id="blueCustomSubBar" class="custom-sub-bar" style="display:none;">
+                <span id="blueCustomSubRole" class="sub-role-chip">TOP</span>
+                <input id="blueCustomSubInput" type="text" placeholder="Type stand-in gamertag…">
+                <button id="btnBlueCustomSubApply" class="btn btn-primary btn-xs" type="button">Sub In</button>
+                <button id="btnBlueCustomSubCancel" class="btn btn-xs" type="button">✕</button>
+              </div>
+            </div>
+
+            <div class="lineup-col red">
+              <div class="lineup-col-head">
+                <span class="eyebrow" style="color:var(--red-bright);">RED LINEUP &amp; SUBS</span>
+                <button id="btnResetRedRoster" class="btn btn-xs" type="button" style="display:none;" title="Restore default starting 5">↺ Reset Starters</button>
+              </div>
+              <div id="redLineupRows" class="lineup-rows"></div>
+              <div id="redCustomSubBar" class="custom-sub-bar" style="display:none;">
+                <span id="redCustomSubRole" class="sub-role-chip">TOP</span>
+                <input id="redCustomSubInput" type="text" placeholder="Type stand-in gamertag…">
+                <button id="btnRedCustomSubApply" class="btn btn-primary btn-xs" type="button">Sub In</button>
+                <button id="btnRedCustomSubCancel" class="btn btn-xs" type="button">✕</button>
               </div>
             </div>
           </div>

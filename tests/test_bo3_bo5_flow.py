@@ -717,3 +717,73 @@ def test_setup_caster_handles_readonly_game_cfg(tmp_path: Path):
             os.chmod(cfg_file, stat.S_IWRITE | stat.S_IREAD)
         except OSError:
             pass
+
+
+# ---------------------------------------------------------------------------
+# 8. Dual-Side Team Dropdown Presets, Substitute Sub-In & Swap Sides
+# ---------------------------------------------------------------------------
+
+
+def test_team_dropdowns_substitute_sub_in_and_swap_sides(tmp_path: Path):
+    """Verify load_team_preset populates subs, sub_player subs in official/custom stand-ins, swap_sides preserves subs, and reset_roster restores starters."""
+
+    async def _run():
+        cfg_path = _make_clean_config(tmp_path, series_format="BO3")
+
+        app = BroadcastServerApp(
+            mode="sim",
+            host="127.0.0.1",
+            port=0,
+            config_path=cfg_path,
+            sim_file=SIM_MATCH_PATH,
+            speed=1.0,
+            enable_cv=False,
+            tick_hz=10.0,
+        )
+        await app.start()
+        try:
+            base = f"http://127.0.0.1:{app.bound_port}"
+            async with httpx.AsyncClient(base_url=base, timeout=10.0) as client:
+                # 1. Load AaB on Blue and Whisky on Red -> official substitutes populated
+                r_b = await client.post("/api/command", json={"action": "load_team_preset", "payload": {"side": "blue", "tag": "AaB", "persist": False}})
+                r_r = await client.post("/api/command", json={"action": "load_team_preset", "payload": {"side": "red", "tag": "WHSK", "persist": False}})
+                assert r_b.status_code == 200 and r_r.status_code == 200
+                st0 = (await client.get("/api/state")).json()
+                assert st0["config"]["blue_team"]["tag"] == "AaB"
+                assert "louguyd" in st0["config"]["blue_team"]["substitutes"]
+                assert st0["config"]["red_team"]["tag"] == "WHSK"
+
+                # 2. Sub in official AaB sub "louguyd" at TOP (slot 0) and emergency stand-in on Whisky MID (slot 2)
+                r_sub1 = await client.post("/api/command", json={"action": "sub_player", "payload": {"side": "blue", "role_idx": 0, "player_name": "louguyd", "persist": False}})
+                r_sub2 = await client.post("/api/command", json={"action": "sub_player", "payload": {"side": "red", "role_idx": 2, "player_name": "EmergencyMid", "persist": False}})
+                assert r_sub1.status_code == 200 and r_sub2.status_code == 200
+                st1 = (await client.get("/api/state")).json()
+                assert st1["config"]["blue_team"]["roster"][0] == "louguyd"
+                assert st1["config"]["blue_team"]["active_subs"].get("0") == "Marc1305"
+                assert st1["draft"]["picks_blue"][0]["player_name"] == "louguyd"
+                assert st1["config"]["red_team"]["roster"][2] == "EmergencyMid"
+                assert st1["config"]["red_team"]["active_subs"].get("2") == "SigginnV2"
+                assert "EmergencyMid" in st1["config"]["red_team"]["substitutes"]
+                assert st1["config"]["featured_player_red"] == "EmergencyMid"
+
+                # 3. Swap sides preserves BOTH active substitutes cleanly
+                r_swap = await client.post("/api/command", json={"action": "swap_sides", "payload": {"persist": False}})
+                assert r_swap.status_code == 200
+                st2 = (await client.get("/api/state")).json()
+                assert st2["config"]["blue_team"]["tag"] == "WHSK"
+                assert st2["config"]["blue_team"]["roster"][2] == "EmergencyMid"
+                assert st2["config"]["blue_team"]["active_subs"].get("2") == "SigginnV2"
+                assert st2["config"]["red_team"]["tag"] == "AaB"
+                assert st2["config"]["red_team"]["roster"][0] == "louguyd"
+                assert st2["config"]["red_team"]["active_subs"].get("0") == "Marc1305"
+
+                # 4. Reset Red roster restores AaB's default 5 starters and clears active_subs
+                r_rst = await client.post("/api/command", json={"action": "reset_roster", "payload": {"side": "red", "persist": False}})
+                assert r_rst.status_code == 200
+                st3 = (await client.get("/api/state")).json()
+                assert st3["config"]["red_team"]["roster"][0] == "Marc1305"
+                assert st3["config"]["red_team"]["active_subs"] == {}
+        finally:
+            await app.stop()
+
+    asyncio.run(_run())

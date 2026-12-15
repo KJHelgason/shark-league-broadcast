@@ -50,6 +50,8 @@ class TeamIdentity(BaseModel):
     roster: List[str] = Field(
         default_factory=lambda: ["Top", "Jungle", "Mid", "Bot", "Support"]
     )
+    substitutes: List[str] = Field(default_factory=list)
+    active_subs: Dict[str, str] = Field(default_factory=dict)
     color: str = "#2B7FFF"
 
 
@@ -813,6 +815,9 @@ class CasterCommand(BaseModel):
         "auto_align_obs_cameras",
         "start_replay_buffer",
         "load_team_preset",
+        "sub_player",
+        "reset_roster",
+        "swap_sides",
         "set_pregame_spotlight",
     ]
     payload: Dict[str, Any] = Field(default_factory=dict)

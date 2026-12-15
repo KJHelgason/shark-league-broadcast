@@ -77,10 +77,13 @@ CAMERA_CUTOUT_LAYOUTS: Dict[str, Dict[str, List[Dict[str, Any]]]] = {
 }
 
 
+_REPLACE_DICT_KEYS = frozenset({"active_subs"})
+
+
 def _deep_merge(base: Dict[str, Any], patch: Dict[str, Any]) -> Dict[str, Any]:
     out = copy.deepcopy(base)
     for k, v in (patch or {}).items():
-        if isinstance(v, dict) and isinstance(out.get(k), dict):
+        if isinstance(v, dict) and isinstance(out.get(k), dict) and k not in _REPLACE_DICT_KEYS:
             out[k] = _deep_merge(out[k], v)
         else:
             out[k] = copy.deepcopy(v)
@@ -207,15 +210,158 @@ def apply_team_preset(
             if isinstance(pl, dict) and str(pl.get("gamertag") or pl.get("name") or "").strip()
         ]
 
+    subs = [
+        str(s).strip()
+        for s in (matched.get("subs") or matched.get("substitutes") or [])
+        if str(s).strip()
+    ]
+
     team_field = "blue_team" if side_norm == "blue" else "red_team"
     team_patch: Dict[str, Any] = {
         "name": str(matched.get("name") or matched.get("tag") or tag),
         "tag": str(matched.get("tag") or tag),
         "logo_url": matched.get("logo_url") or None,
         "roster": roster,
+        "substitutes": subs,
+        "active_subs": {},
         "color": SIDE_COLORS[side_norm],
     }
-    return update_match_config(cfg, {team_field: team_patch})
+    patch: Dict[str, Any] = {team_field: team_patch}
+    feat_key = "featured_player_blue" if side_norm == "blue" else "featured_player_red"
+    cur_feat = str(getattr(cfg, feat_key, "") or "").strip()
+    if roster and (not cur_feat or not any(p.lower() == cur_feat.lower() for p in roster)):
+        patch[feat_key] = roster[2] if len(roster) > 2 else roster[0]
+    return update_match_config(cfg, patch)
+
+
+def sub_in_player(
+    cfg: MatchConfig,
+    side: str,
+    role_idx: int,
+    player_name: str,
+    *,
+    teams_path: Optional[str | os.PathLike[str]] = None,
+) -> MatchConfig:
+    """Substitute a player into ``side`` ('blue'|'red') at ``role_idx`` (0=TOP..4=SUP).
+
+    Tracks the replaced starter in ``active_subs[str(role_idx)]`` so overlays can display
+    a clean ``SUB`` badge and casters can restore default starters in one click.
+    """
+    side_norm = str(side or "").strip().lower()
+    if side_norm not in ("blue", "red"):
+        raise ValueError(f"Invalid side {side!r}; expected 'blue' or 'red'")
+    idx = int(role_idx)
+    if idx < 0 or idx > 4:
+        raise ValueError(f"Invalid role_idx {role_idx!r}; expected 0..4")
+    new_name = str(player_name or "").strip()
+    if not new_name:
+        raise ValueError("Substitute player_name must be non-empty")
+
+    team_field = "blue_team" if side_norm == "blue" else "red_team"
+    team = cfg.blue_team if side_norm == "blue" else cfg.red_team
+    roster = list(team.roster or [])
+    defaults = ["Top", "Jungle", "Mid", "Bot", "Support"]
+    while len(roster) < 5:
+        roster.append(defaults[len(roster)])
+    roster = roster[:5]
+
+    old_name = roster[idx]
+    active_subs = dict(team.active_subs or {})
+    subs_list = [str(s).strip() for s in (team.substitutes or []) if str(s).strip()]
+
+    # Determine official starter for this slot from registry (if known) or prior active_subs
+    starter_name = active_subs.get(str(idx)) or old_name
+    reg_roster: List[str] = []
+    try:
+        reg = load_league_teams(teams_path)
+        entry = find_league_team(reg, team.tag) or find_league_team(reg, team.name)
+        if entry:
+            reg_roster = [str(p).strip() for p in (entry.get("roster") or []) if str(p).strip()]
+            if idx < len(reg_roster) and reg_roster[idx]:
+                starter_name = reg_roster[idx]
+            for s in entry.get("subs") or entry.get("substitutes") or []:
+                s_clean = str(s).strip()
+                if s_clean and not any(x.lower() == s_clean.lower() for x in subs_list):
+                    subs_list.append(s_clean)
+    except Exception:
+        pass
+
+    roster[idx] = new_name
+    if new_name.lower() == str(starter_name).lower():
+        active_subs.pop(str(idx), None)
+    else:
+        active_subs[str(idx)] = str(starter_name)
+        # Keep custom/emergency stand-ins selectable in substitutes list if not a starter
+        is_starter = any(p.lower() == new_name.lower() for p in reg_roster)
+        if not is_starter and not any(s.lower() == new_name.lower() for s in subs_list):
+            subs_list.append(new_name)
+
+    patch: Dict[str, Any] = {
+        team_field: {
+            "roster": roster,
+            "substitutes": subs_list,
+            "active_subs": active_subs,
+        }
+    }
+    feat_key = "featured_player_blue" if side_norm == "blue" else "featured_player_red"
+    cur_feat = str(getattr(cfg, feat_key, "") or "").strip()
+    if cur_feat and cur_feat.lower() == str(old_name).lower():
+        patch[feat_key] = new_name
+    return update_match_config(cfg, patch)
+
+
+def reset_team_roster(
+    cfg: MatchConfig,
+    side: str,
+    *,
+    teams_path: Optional[str | os.PathLike[str]] = None,
+) -> MatchConfig:
+    """Restore a team's default 5-player starting lineup and clear ``active_subs``."""
+    side_norm = str(side or "").strip().lower()
+    if side_norm not in ("blue", "red"):
+        raise ValueError(f"Invalid side {side!r}; expected 'blue' or 'red'")
+    team_field = "blue_team" if side_norm == "blue" else "red_team"
+    team = cfg.blue_team if side_norm == "blue" else cfg.red_team
+
+    restored: Optional[List[str]] = None
+    subs_list = list(team.substitutes or [])
+    try:
+        reg = load_league_teams(teams_path)
+        entry = find_league_team(reg, team.tag) or find_league_team(reg, team.name)
+        if entry:
+            reg_roster = [str(p).strip() for p in (entry.get("roster") or []) if str(p).strip()]
+            if len(reg_roster) >= 5:
+                restored = reg_roster[:5]
+            subs_list = [
+                str(s).strip()
+                for s in (entry.get("subs") or entry.get("substitutes") or [])
+                if str(s).strip()
+            ]
+    except Exception:
+        pass
+
+    if restored is None:
+        restored = list(team.roster or [])
+        for k, orig in (team.active_subs or {}).items():
+            try:
+                idx = int(k)
+                if 0 <= idx < len(restored) and orig:
+                    restored[idx] = orig
+            except Exception:
+                pass
+
+    patch: Dict[str, Any] = {
+        team_field: {
+            "roster": restored,
+            "substitutes": subs_list,
+            "active_subs": {},
+        }
+    }
+    feat_key = "featured_player_blue" if side_norm == "blue" else "featured_player_red"
+    cur_feat = str(getattr(cfg, feat_key, "") or "").strip()
+    if restored and cur_feat and not any(p.lower() == cur_feat.lower() for p in restored):
+        patch[feat_key] = restored[2] if len(restored) > 2 else restored[0]
+    return update_match_config(cfg, patch)
 
 
 def extract_lineup(team_cfg: Any) -> List[str]:

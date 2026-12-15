@@ -588,6 +588,19 @@ body.preview-mode .cam-guide-label {
   letter-spacing: 0.14em;
 }
 .roster-row.featured .roster-role-sub { color: var(--gold-bright); }
+.pg-sub-pill {
+  display: inline-block;
+  vertical-align: middle;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  padding: 1px 5px;
+  border-radius: 2px;
+  background: rgba(232, 194, 102, 0.22);
+  border: 1px solid rgba(232, 194, 102, 0.72);
+  color: var(--gold-bright);
+  text-transform: uppercase;
+}
 
 .roster-pool {
   display: flex;
