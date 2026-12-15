@@ -66,10 +66,18 @@ Almost the entire Bo3 series runs **hands-free**. Here are the **only** manual c
 | **Between Games (Game 2 / Game 3)** | 1. Click **`Swap Sides`** if teams swapped Blue/Red<br>2. Paste Game 2's **`drafter.lol`** URL (if it's a new room) → **Sync Draft** *(or click **`Start Next Draft`**)* | OBS switches to **`Scene_Draft`** with Game 2's updated series score and Hard-Fearless burned champions already loaded! |
 
 ### Emergency & Live Hotkeys (Companion Deck)
+- **`Shift+H`** — **Panic Hide HUD** (instant clean-feed fade-out of all live overlays; press again to restore).
 - **`F7`** — Toggle Auto-Camera ON/OFF *(moving/clicking your mouse in League also pauses Auto-Camera automatically for 10 seconds!)*.
 - **`⚠ Riot Directed (Emergency)`** — 1-click emergency button in the Auto-Camera card: immediately stops our camera and hands clean control back to the League Replay client *(press **`D`** once in League if you want Riot's built-in Directed Camera toggled on)*. Click **`Resume Worlds Cam (F7)`** anytime to take back over.
 - **`F9`** — Veto / Abort an Instant Replay immediately.
 - **`F10`** — Force an Instant Replay right now.
+
+### Pro Broadcast Extras & Integrations
+- **Unified Single-URL `/stage`:** Prefer one OBS Browser Source instead of multiple scenes? Point a `1920×1080` OBS Browser Source to `http://127.0.0.1:8789/stage` — it cross-fades automatically across Pre-Game, Draft, Loading, Live, Post-Game, and Break.
+- **OBS Custom Browser Dock:** Embed the Companion Deck right inside OBS via **`Docks → Custom Browser Docks`** → `http://127.0.0.1:8789/companion`.
+- **Stream Deck / Bitfocus Companion:** Download the ready-to-import preset from `http://127.0.0.1:8789/api/integrations/bitfocus-profile` *(or `obs/bitfocus_companion_profile.json`)* for 1-button Scenes, Panic Hide HUD, Fog of War (`ALL` / `BLUE` / `RED`), Caster Lower-Thirds, Replay Veto/Force, Lull Leaderboards, and Silver Scrapes.
+- **Draft Voice Lines, Sidebars, Killfeed & Leaderboards:** Champion pick/ban voice lines (`/api/vo/<pick|ban>/<champ>`), custom Worlds sidebars with Level 6/11/16 & Legendary item popups, per-lane Inhibitor timers, top-right Killfeed + Multikill banners, 60s/30s Objective Spawning banners, rotating Sponsor Carousel, and Multi-Tab Lull Leaderboards (Vision, CS/min, Role Gold Diff) all toggle cleanly in the Companion Deck.
+- **Optional Twitch Channel Points Predictions:** Set `TWITCH_CLIENT_ID`, `TWITCH_ACCESS_TOKEN` (`channel:manage:predictions`), and `TWITCH_BROADCASTER_ID` environment variables and enable Twitch Predictions in the Companion Deck to auto-open on Draft Complete and auto-resolve on Game End *(safe no-op when unconfigured)*.
 
 ### Broadcast Music & Bo5 Game 5 Silver Scrapes
 Automatic crossfading broadcast music runs via the shared **`Audio_Music`** OBS Browser Source (`http://127.0.0.1:8787/music`, attached to Pre-Game, Draft, Loading, Post-Game, and Break — automatically fading out cleanly during Live gameplay, Instant Replays, and Highlight Montages, while keeping music playing during `Scene_Break` as caster mics mute!):

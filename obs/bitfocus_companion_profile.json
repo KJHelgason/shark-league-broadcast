@@ -1,0 +1,401 @@
+{
+  "version": 3,
+  "type": "page",
+  "name": "Shark Broadcast Pro Deck",
+  "description": "Ready-to-import Bitfocus Companion / Stream Deck preset targeting http://127.0.0.1:8789/api/command",
+  "instances": {
+    "shark_http": {
+      "instance_type": "generic-http",
+      "label": "SharkBroadcast",
+      "enabled": true,
+      "config": {
+        "prefix": "http://127.0.0.1:8789"
+      }
+    }
+  },
+  "pages": {
+    "1": {
+      "name": "Shark Broadcast Live",
+      "controls": {
+        "0/0": {
+          "type": "button",
+          "style": { "text": "PRE-GAME", "size": "14", "color": 16777215, "bgcolor": 1715005 },
+          "steps": {
+            "0": {
+              "action_sets": {
+                "down": [
+                  {
+                    "instance": "shark_http",
+                    "action": "post",
+                    "options": {
+                      "url": "/api/command",
+                      "body": "{\"action\":\"set_show_phase\",\"payload\":{\"phase\":\"pregame\"}}",
+                      "header": "{\"Content-Type\":\"application/json\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "0/1": {
+          "type": "button",
+          "style": { "text": "DRAFT", "size": "14", "color": 16777215, "bgcolor": 2850815 },
+          "steps": {
+            "0": {
+              "action_sets": {
+                "down": [
+                  {
+                    "instance": "shark_http",
+                    "action": "post",
+                    "options": {
+                      "url": "/api/command",
+                      "body": "{\"action\":\"set_show_phase\",\"payload\":{\"phase\":\"draft\"}}",
+                      "header": "{\"Content-Type\":\"application/json\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "0/2": {
+          "type": "button",
+          "style": { "text": "LOADING", "size": "14", "color": 16777215, "bgcolor": 3885420 },
+          "steps": {
+            "0": {
+              "action_sets": {
+                "down": [
+                  {
+                    "instance": "shark_http",
+                    "action": "post",
+                    "options": {
+                      "url": "/api/command",
+                      "body": "{\"action\":\"set_show_phase\",\"payload\":{\"phase\":\"loading\"}}",
+                      "header": "{\"Content-Type\":\"application/json\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "0/3": {
+          "type": "button",
+          "style": { "text": "LIVE RIFT", "size": "14", "color": 16777215, "bgcolor": 1280312 },
+          "steps": {
+            "0": {
+              "action_sets": {
+                "down": [
+                  {
+                    "instance": "shark_http",
+                    "action": "post",
+                    "options": {
+                      "url": "/api/command",
+                      "body": "{\"action\":\"set_show_phase\",\"payload\":{\"phase\":\"live\"}}",
+                      "header": "{\"Content-Type\":\"application/json\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "0/4": {
+          "type": "button",
+          "style": { "text": "POST-GAME", "size": "14", "color": 16777215, "bgcolor": 8140846 },
+          "steps": {
+            "0": {
+              "action_sets": {
+                "down": [
+                  {
+                    "instance": "shark_http",
+                    "action": "post",
+                    "options": {
+                      "url": "/api/command",
+                      "body": "{\"action\":\"set_show_phase\",\"payload\":{\"phase\":\"postgame_debrief\"}}",
+                      "header": "{\"Content-Type\":\"application/json\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "0/5": {
+          "type": "button",
+          "style": { "text": "BREAK\\n(MUTE)", "size": "14", "color": 16777215, "bgcolor": 9127187 },
+          "steps": {
+            "0": {
+              "action_sets": {
+                "down": [
+                  {
+                    "instance": "shark_http",
+                    "action": "post",
+                    "options": {
+                      "url": "/api/command",
+                      "body": "{\"action\":\"set_show_phase\",\"payload\":{\"phase\":\"break\"}}",
+                      "header": "{\"Content-Type\":\"application/json\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "1/0": {
+          "type": "button",
+          "style": { "text": "PANIC HIDE\\nHUD", "size": "14", "color": 16777215, "bgcolor": 13382400 },
+          "steps": {
+            "0": {
+              "action_sets": {
+                "down": [
+                  {
+                    "instance": "shark_http",
+                    "action": "post",
+                    "options": {
+                      "url": "/api/command",
+                      "body": "{\"action\":\"set_panic_hide_hud\",\"payload\":{\"toggle\":true}}",
+                      "header": "{\"Content-Type\":\"application/json\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "1/1": {
+          "type": "button",
+          "style": { "text": "FOG: ALL", "size": "14", "color": 16777215, "bgcolor": 3355443 },
+          "steps": {
+            "0": {
+              "action_sets": {
+                "down": [
+                  {
+                    "instance": "shark_http",
+                    "action": "post",
+                    "options": {
+                      "url": "/api/command",
+                      "body": "{\"action\":\"set_fog_of_war\",\"payload\":{\"mode\":\"all\"}}",
+                      "header": "{\"Content-Type\":\"application/json\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "1/2": {
+          "type": "button",
+          "style": { "text": "FOG: BLUE", "size": "14", "color": 16777215, "bgcolor": 2252490 },
+          "steps": {
+            "0": {
+              "action_sets": {
+                "down": [
+                  {
+                    "instance": "shark_http",
+                    "action": "post",
+                    "options": {
+                      "url": "/api/command",
+                      "body": "{\"action\":\"set_fog_of_war\",\"payload\":{\"mode\":\"blue\"}}",
+                      "header": "{\"Content-Type\":\"application/json\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "1/3": {
+          "type": "button",
+          "style": { "text": "FOG: RED", "size": "14", "color": 16777215, "bgcolor": 12465720 },
+          "steps": {
+            "0": {
+              "action_sets": {
+                "down": [
+                  {
+                    "instance": "shark_http",
+                    "action": "post",
+                    "options": {
+                      "url": "/api/command",
+                      "body": "{\"action\":\"set_fog_of_war\",\"payload\":{\"mode\":\"red\"}}",
+                      "header": "{\"Content-Type\":\"application/json\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "1/4": {
+          "type": "button",
+          "style": { "text": "REPLAY\\nVETO (F9)", "size": "14", "color": 16777215, "bgcolor": 11141120 },
+          "steps": {
+            "0": {
+              "action_sets": {
+                "down": [
+                  {
+                    "instance": "shark_http",
+                    "action": "post",
+                    "options": {
+                      "url": "/api/command",
+                      "body": "{\"action\":\"veto_replay\",\"payload\":{}}",
+                      "header": "{\"Content-Type\":\"application/json\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "1/5": {
+          "type": "button",
+          "style": { "text": "REPLAY\\nFORCE (F10)", "size": "14", "color": 0, "bgcolor": 13150811 },
+          "steps": {
+            "0": {
+              "action_sets": {
+                "down": [
+                  {
+                    "instance": "shark_http",
+                    "action": "post",
+                    "options": {
+                      "url": "/api/command",
+                      "body": "{\"action\":\"force_replay\",\"payload\":{}}",
+                      "header": "{\"Content-Type\":\"application/json\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "2/0": {
+          "type": "button",
+          "style": { "text": "LOWER 3RD\\nCASTER 1", "size": "13", "color": 0, "bgcolor": 13150811 },
+          "steps": {
+            "0": {
+              "action_sets": {
+                "down": [
+                  {
+                    "instance": "shark_http",
+                    "action": "post",
+                    "options": {
+                      "url": "/api/command",
+                      "body": "{\"action\":\"trigger_lower_third\",\"payload\":{\"caster_index\":0,\"duration_s\":8}}",
+                      "header": "{\"Content-Type\":\"application/json\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "2/1": {
+          "type": "button",
+          "style": { "text": "LOWER 3RD\\nCASTER 2", "size": "13", "color": 0, "bgcolor": 13150811 },
+          "steps": {
+            "0": {
+              "action_sets": {
+                "down": [
+                  {
+                    "instance": "shark_http",
+                    "action": "post",
+                    "options": {
+                      "url": "/api/command",
+                      "body": "{\"action\":\"trigger_lower_third\",\"payload\":{\"caster_index\":1,\"duration_s\":8}}",
+                      "header": "{\"Content-Type\":\"application/json\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "2/2": {
+          "type": "button",
+          "style": { "text": "CLEAR\\nLOWER 3RD", "size": "13", "color": 16777215, "bgcolor": 4473924 },
+          "steps": {
+            "0": {
+              "action_sets": {
+                "down": [
+                  {
+                    "instance": "shark_http",
+                    "action": "post",
+                    "options": {
+                      "url": "/api/command",
+                      "body": "{\"action\":\"clear_lower_third\",\"payload\":{}}",
+                      "header": "{\"Content-Type\":\"application/json\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "2/3": {
+          "type": "button",
+          "style": { "text": "AUTO-CAM\\nRIOT MODE", "size": "13", "color": 16777215, "bgcolor": 2258520 },
+          "steps": {
+            "0": {
+              "action_sets": {
+                "down": [
+                  {
+                    "instance": "shark_http",
+                    "action": "post",
+                    "options": {
+                      "url": "/api/command",
+                      "body": "{\"action\":\"camera_riot_directed\",\"payload\":{\"toggle\":true}}",
+                      "header": "{\"Content-Type\":\"application/json\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "2/4": {
+          "type": "button",
+          "style": { "text": "LB:\\nROLE GOLD", "size": "13", "color": 16777215, "bgcolor": 2637672 },
+          "steps": {
+            "0": {
+              "action_sets": {
+                "down": [
+                  {
+                    "instance": "shark_http",
+                    "action": "post",
+                    "options": {
+                      "url": "/api/command",
+                      "body": "{\"action\":\"force_leaderboard\",\"payload\":{\"kind\":\"leaderboard_role_gold\"}}",
+                      "header": "{\"Content-Type\":\"application/json\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "2/5": {
+          "type": "button",
+          "style": { "text": "SILVER\\nSCRAPES", "size": "13", "color": 0, "bgcolor": 15773486 },
+          "steps": {
+            "0": {
+              "action_sets": {
+                "down": [
+                  {
+                    "instance": "shark_http",
+                    "action": "post",
+                    "options": {
+                      "url": "/api/command",
+                      "body": "{\"action\":\"music_control\",\"payload\":{\"force_silver_scrapes\":\"toggle\"}}",
+                      "header": "{\"Content-Type\":\"application/json\"}"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

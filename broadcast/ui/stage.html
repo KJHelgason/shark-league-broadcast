@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=1920, initial-scale=1">
+  <title>Shark Gaming-Ligaen — Unified Broadcast Stage</title>
+  <link rel="stylesheet" href="/ui/tokens.css">
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      background: transparent;
+    }
+    body.preview-mode {
+      background: #070b14;
+    }
+    .stage-root {
+      position: relative;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      background: transparent;
+    }
+    .stage-frame {
+      position: absolute;
+      inset: 0;
+      width: 1920px;
+      height: 1080px;
+      border: 0;
+      background: transparent;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
+      z-index: 1;
+    }
+    .stage-frame.active {
+      opacity: 1;
+      pointer-events: auto;
+      z-index: 2;
+    }
+  </style>
+</head>
+<body>
+  <div id="stageRoot" class="stage-root"></div>
+
+  <script type="module">
+    import { BroadcastClient } from '/ui/shared.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const isPreview = params.get('preview') === '1' || params.get('debug') === 'backdrop';
+    if (isPreview) document.body.classList.add('preview-mode');
+    const forcedPhase = params.get('phase');
+
+    const root = document.getElementById('stageRoot');
+    const frames = new Map();
+    let activeKey = null;
+
+    const ROUTES = {
+      pregame: '/pregame',
+      draft: '/draft',
+      loading: '/loading',
+      live: '/overlay',
+      postgame: '/postgame',
+      break: '/break',
+    };
+
+    function phaseToRouteKey(phase) {
+      const p = String(phase || 'pregame').toLowerCase();
+      if (p === 'draft') return 'draft';
+      if (p === 'loading') return 'loading';
+      if (p === 'live') return 'live';
+      if (p === 'break') return 'break';
+      if (p.startsWith('postgame') || p === 'awaiting_next_draft') return 'postgame';
+      return 'pregame';
+    }
+
+    function ensureFrame(key) {
+      if (frames.has(key)) return frames.get(key);
+      const base = ROUTES[key] || '/pregame';
+      const url = isPreview ? `${base}?preview=1` : base;
+      const iframe = document.createElement('iframe');
+      iframe.className = 'stage-frame';
+      iframe.allow = 'autoplay';
+      iframe.setAttribute('allowtransparency', 'true');
+      iframe.title = `Broadcast Stage — ${key}`;
+      iframe.src = url;
+      root.appendChild(iframe);
+      frames.set(key, iframe);
+      return iframe;
+    }
+
+    function activateRoute(key) {
+      if (!ROUTES[key]) key = 'pregame';
+      if (key === activeKey) return;
+      activeKey = key;
+      ensureFrame(key);
+      for (const [k, iframe] of frames.entries()) {
+        iframe.classList.toggle('active', k === key);
+      }
+    }
+
+    // Pre-warm live overlay + initial view cleanly
+    if (forcedPhase) {
+      activateRoute(phaseToRouteKey(forcedPhase));
+    }
+
+    const client = new BroadcastClient({
+      onState: (state) => {
+        if (forcedPhase) return;
+        const phase = state?.show_flow?.phase || state?.slots?.scene || 'pregame';
+        activateRoute(phaseToRouteKey(phase));
+      },
+    });
+    client.start();
+  </script>
+</body>
+</html>

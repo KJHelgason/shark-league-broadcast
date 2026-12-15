@@ -60,9 +60,13 @@ const FEATURE_GROUPS = [
     title: 'In-Game Overlays & Camera',
     items: [
       { key: 'auto_camera', label: 'Auto-Camera Observer (F7)' },
+      { key: 'custom_sidebars', label: 'Custom Worlds Sidebars' },
+      { key: 'killfeed', label: 'Top-Right Killfeed Rail' },
+      { key: 'inhibitor_timers', label: 'Inhibitor Respawn Timers' },
       { key: 'teamfight_overlay', label: 'Teamfight Overlay Strip' },
       { key: 'post_fight_damage', label: 'Post-Fight Damage Card' },
       { key: 'gold_graph', label: 'Live Gold Diff Graph' },
+      { key: 'lull_leaderboards', label: 'Lull Leaderboards (VS/CS/Gold)' },
       { key: 'power_play_bar', label: 'Baron / Elder Power Play' },
       { key: 'role_quest_pips', label: '2026 Role Quest Pips' },
     ],
@@ -72,15 +76,18 @@ const FEATURE_GROUPS = [
     items: [
       { key: 'win_prob_card', label: 'Win Prob & Macro Card' },
       { key: 'objective_setup_card', label: 'Objective Setup Card' },
+      { key: 'objective_spawn_banners', label: '60s/30s Spawn Banners' },
       { key: 'player_matchup_card', label: 'Featured Matchup Card' },
       { key: 'item_quest_toasts', label: 'Item & Quest Spike Toasts' },
       { key: 'major_event_toasts', label: 'Shutdown / Steal / Ace Toasts' },
+      { key: 'sponsor_carousel', label: 'Sponsor Carousel Bug' },
     ],
   },
   {
     title: 'Draft, Loading & Post-Game',
     items: [
       { key: 'draft_analytics', label: 'Draft Win Prob & Edge' },
+      { key: 'draft_voice_lines', label: 'Draft Pick/Ban Voice Lines' },
       { key: 'fearless_draft', label: 'Hard-Fearless Burned Pool' },
       { key: 'loading_screen', label: 'Loading / Delay Screen' },
       { key: 'caster_cameras', label: 'Caster Camera Cutouts' },
@@ -111,6 +118,11 @@ let lastObsConnected = null;
 let lastObsInputsSig = '';
 let nextStepPrimaryHandler = null;
 let nextStepSecondaryHandler = null;
+let lastPanicHidden = false;
+let lastDraftVoEnabled = true;
+let draftVoDebounce = null;
+let lastSponsorsSig = '';
+let lastCastersList = [];
 
 const DIRTY_TRACKED_IDS = [
   'dsUrl',
@@ -141,6 +153,7 @@ const DIRTY_TRACKED_IDS = [
   'fbUrlDraft',
   'fbUrlPostgame',
   'fbUrlSilver',
+  'sponsorsText',
 ];
 
 function bindDirtyTracking() {
@@ -1354,6 +1367,52 @@ function render(state) {
   renderNextStepBanner(state);
   renderDraftSyncStatus(state);
 
+  // Pro Broadcast Extras Bar (Panic Hide, Fog of War, Draft VO, Leaderboards, Sponsors, Twitch Predictions)
+  lastCastersList = Array.isArray(cfg.caster_setup?.casters) ? cfg.caster_setup.casters : [];
+  lastPanicHidden = Boolean(state.panic_hide_hud);
+  const panicBtn = el('btnPanicHide');
+  if (panicBtn) {
+    panicBtn.classList.toggle('is-hidden-active', lastPanicHidden);
+    panicBtn.textContent = lastPanicHidden ? '⚠ HUD HIDDEN · RESTORE (Shift+H)' : '👁 Hide HUD (Shift+H)';
+  }
+  const fogMode = String(state.fog_of_war || 'all').toLowerCase();
+  document.querySelectorAll('[data-fog-mode]').forEach((btn) => {
+    btn.classList.toggle('active-override', btn.dataset.fogMode === fogMode);
+  });
+  const dockKind = String(slots.bottom_dock?.kind || 'scoreboard');
+  document.querySelectorAll('[data-lb-kind]').forEach((btn) => {
+    const k = btn.dataset.lbKind;
+    btn.classList.toggle('active-override', k !== 'auto' && dockKind === k);
+  });
+  lastDraftVoEnabled = isFeatureEnabled(cfg, 'draft_voice_lines');
+  const voBtn = el('btnDraftVoToggle');
+  if (voBtn) {
+    voBtn.textContent = lastDraftVoEnabled ? '🔊 VO: ON' : '🔇 VO: OFF';
+    voBtn.className = `btn btn-compact ${lastDraftVoEnabled ? 'btn-primary' : 'btn-danger'}`;
+  }
+  const voPct = Math.round(Math.max(0, Math.min(1, Number(cfg.draft_vo_volume ?? 0.7))) * 100);
+  const voSlider = el('draftVoSlider');
+  if (voSlider && document.activeElement !== voSlider) voSlider.value = String(voPct);
+  if (el('draftVoVal')) el('draftVoVal').textContent = `${voPct}%`;
+
+  const sponsors = Array.isArray(cfg.sponsors) ? cfg.sponsors : [];
+  const spSig = JSON.stringify(sponsors);
+  if (spSig !== lastSponsorsSig) {
+    lastSponsorsSig = spSig;
+    const spText = sponsors
+      .map((s) => [s.name || '', s.tagline || '', s.logo_url || ''].filter((x, i) => i === 0 || x).join(' | '))
+      .join('\n');
+    setInputSafe('sponsorsText', spText);
+  }
+
+  const tp = state.twitch_prediction || {};
+  const tpBadge = el('twitchPredBadge');
+  if (tpBadge) {
+    const tpStatus = String(tp.status || (tp.configured ? 'ready' : 'idle')).toUpperCase();
+    tpBadge.className = `st-pill ${tpStatus === 'ACTIVE' ? 'ok' : tpStatus === 'LOCKED' ? 'warn' : ''}`;
+    if (el('twitchPredTxt')) el('twitchPredTxt').textContent = `TWITCH ${tpStatus}`;
+  }
+
   // Show Flow Phase Pills & Break / Mics-Muted Banner
   const isBreakPhase = showFlow.phase === 'break';
   document.querySelectorAll('[data-show-phase]').forEach((btn) => {
@@ -1911,8 +1970,90 @@ el('btnPresetMinimal').addEventListener('click', () => {
   );
 });
 
-// Single-Caster Global Hotkeys: F7 = Auto-Camera, F8 = Funny Comms, F9 = Veto Replay, F10 = Force Replay
+// Pro Broadcast Extras Bar Listeners (Panic Hide, Fog of War, Leaderboards, Draft VO, Lower-Thirds, Sponsors, Stage URL, Twitch)
+function togglePanicHideHud() {
+  lastPanicHidden = !lastPanicHidden;
+  cmd('set_panic_hide_hud', { hidden: lastPanicHidden }, lastPanicHidden ? '⚠ HUD HIDDEN (Clean Feed)' : '👁 HUD Restored');
+}
+el('btnPanicHide')?.addEventListener('click', togglePanicHideHud);
+
+document.querySelectorAll('[data-fog-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const mode = btn.dataset.fogMode || 'all';
+    cmd('set_fog_of_war', { mode }, `Fog of War → ${mode.toUpperCase()}`);
+  });
+});
+
+document.querySelectorAll('[data-lb-kind]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const kind = btn.dataset.lbKind || 'auto';
+    cmd('force_leaderboard', { kind }, `Leaderboard → ${kind.replace('leaderboard_', '').toUpperCase()}`);
+  });
+});
+
+el('btnDraftVoToggle')?.addEventListener('click', () => {
+  lastDraftVoEnabled = !lastDraftVoEnabled;
+  cmd('set_draft_audio', { enabled: lastDraftVoEnabled, persist: true }, `Draft Voice Lines → ${lastDraftVoEnabled ? 'ON' : 'OFF'}`);
+});
+el('draftVoSlider')?.addEventListener('input', (e) => {
+  const pct = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+  if (el('draftVoVal')) el('draftVoVal').textContent = `${pct}%`;
+  if (draftVoDebounce) window.clearTimeout(draftVoDebounce);
+  draftVoDebounce = window.setTimeout(() => {
+    cmd('set_draft_audio', { volume: pct / 100, persist: true }, `Draft VO Volume → ${pct}%`);
+  }, 110);
+});
+
+el('btnLtCaster1')?.addEventListener('click', () => {
+  const c = lastCastersList[0] || { name: el('cam1NameIn')?.value.trim() || 'Caster 1', role: 'Play-by-Play', handle: el('cam1HandleIn')?.value.trim() || '' };
+  cmd('trigger_lower_third', { title: c.name || 'Caster 1', subtitle: [c.role || 'Play-by-Play', c.handle].filter(Boolean).join(' · '), accent: 'gold', duration_s: 8 }, 'Lower-Third: Caster 1');
+});
+el('btnLtCaster2')?.addEventListener('click', () => {
+  const c = lastCastersList[1] || { name: el('cam2NameIn')?.value.trim() || 'Co-Caster', role: 'Color Analyst', handle: el('cam2HandleIn')?.value.trim() || '' };
+  cmd('trigger_lower_third', { title: c.name || 'Co-Caster', subtitle: [c.role || 'Color Analyst', c.handle].filter(Boolean).join(' · '), accent: 'blue', duration_s: 8 }, 'Lower-Third: Co-Caster');
+});
+el('btnLtShow')?.addEventListener('click', () => {
+  const title = el('ltTitleIn')?.value.trim() || '';
+  const subtitle = el('ltSubIn')?.value.trim() || '';
+  if (!title) return showToast('Enter a Lower-Third title first');
+  cmd('trigger_lower_third', { title, subtitle, accent: 'gold', duration_s: 8 }, `Lower-Third → ${title}`);
+});
+el('btnLtClear')?.addEventListener('click', () => {
+  cmd('clear_lower_third', {}, 'Lower-Third Cleared');
+});
+
+el('btnSaveSponsors')?.addEventListener('click', () => {
+  clearDirty(['sponsorsText']);
+  const lines = String(el('sponsorsText')?.value || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const sponsors = lines.map((line) => {
+    const parts = line.split('|').map((p) => p.trim());
+    return { name: parts[0] || '', tagline: parts[1] || '', logo_url: parts[2] || '' };
+  }).filter((s) => s.name);
+  cmd('update_sponsors', { sponsors, persist: true }, `Saved ${sponsors.length} Sponsor(s) ✓`);
+});
+
+el('btnCopyStageUrl')?.addEventListener('click', () => {
+  const url = `${window.location.origin}/stage`;
+  copyText(url, 'Unified /stage OBS URL');
+});
+
+el('btnTwitchCreate')?.addEventListener('click', () => cmd('twitch_prediction_control', { op: 'create' }, 'Twitch Prediction Created'));
+el('btnTwitchWinBlue')?.addEventListener('click', () => cmd('twitch_prediction_control', { op: 'resolve', winner_side: 'blue' }, 'Twitch Prediction → Blue Wins'));
+el('btnTwitchWinRed')?.addEventListener('click', () => cmd('twitch_prediction_control', { op: 'resolve', winner_side: 'red' }, 'Twitch Prediction → Red Wins'));
+el('btnTwitchCancel')?.addEventListener('click', () => cmd('twitch_prediction_control', { op: 'cancel' }, 'Twitch Prediction Cancelled'));
+
+// Single-Caster Global Hotkeys: F7 = Auto-Camera, F8 = Funny Comms, F9 = Veto Replay, F10 = Force Replay, Shift+H = Panic Hide HUD
 window.addEventListener('keydown', (e) => {
+  const tag = String(document.activeElement?.tagName || '').toUpperCase();
+  const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+  if (e.shiftKey && !e.ctrlKey && !e.altKey && (e.key === 'H' || e.key === 'h') && !isTyping) {
+    e.preventDefault();
+    togglePanicHideHud();
+    return;
+  }
   if (e.key === 'F7') {
     e.preventDefault();
     toggleAutoCamera();

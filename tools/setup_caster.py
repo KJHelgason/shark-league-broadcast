@@ -269,6 +269,8 @@ def main() -> int:
     print("  Next:")
     print("   1) Open OBS Studio -> Tools -> WebSocket Server Settings -> Enable (Port 4455)")
     print("   2) Double-click 2_START_LIVE.bat (auto-selects & auto-syncs OBS scenes for you!)")
+    print("   Tip: Dock Companion inside OBS -> Docks -> Custom Browser Docks -> http://127.0.0.1:8789/companion")
+    print("        Single-URL OBS Stage (optional) -> http://127.0.0.1:8789/stage")
     print("==================================================================")
     print()
     return 0

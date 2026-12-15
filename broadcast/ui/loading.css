@@ -503,3 +503,31 @@ html, body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Loading Card Keystone & Secondary Rune Badges */
+.ld-top-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ld-runes {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 5px;
+  background: rgba(7, 10, 18, 0.85);
+  border: 1px solid rgba(232, 194, 102, 0.42);
+  border-radius: 999px;
+}
+.ld-rune-ico {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+.ld-rune-ico.secondary {
+  width: 17px;
+  height: 17px;
+  opacity: 0.9;
+}

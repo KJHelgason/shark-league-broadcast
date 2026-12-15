@@ -15,6 +15,8 @@ import {
   seriesWinNeed,
   svgRoleIcon,
   triggerStinger,
+  updateLowerThird,
+  updateSponsorBug,
 } from '/ui/shared.js';
 
 const params = new URLSearchParams(window.location.search);
@@ -635,6 +637,10 @@ function render(state) {
       .map((c) => `<div class="pg-burned-item" title="${escapeHtml(c)}">${safeImgHtml(champIconUrl(c), c)}</div>`)
       .join('');
   });
+
+  // Dynamic Caster Lower-Third & Sponsor Carousel
+  updateLowerThird(el('lowerThird'), state.lower_third);
+  updateSponsorBug(el('sponsorBug'), cfg.sponsors, featureOn(cfg, 'sponsor_carousel'));
 
   // Stinger trigger
   if (typeof slots.stinger_seq === 'number' && slots.stinger_seq !== lastStingerSeq) {

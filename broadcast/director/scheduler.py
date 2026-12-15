@@ -28,9 +28,16 @@ P_REPLAY = 75
 P_OBJECTIVE_SETUP = 65
 P_SPIKE_TOAST = 55
 P_GOLD_GRAPH = 45
+P_LEADERBOARD = 43
 P_WIN_PROB = 40
 P_PLAYER_MATCHUP = 35
 P_SCOREBOARD = 10
+
+LEADERBOARD_KINDS: Tuple[str, ...] = (
+    "leaderboard_vision",
+    "leaderboard_cs",
+    "leaderboard_role_gold",
+)
 
 
 def _sigmoid(x: float) -> float:
@@ -85,6 +92,7 @@ class BroadcastScheduler:
                 (dock_kind == "teamfight" and not features.teamfight_overlay)
                 or (dock_kind == "post_fight" and not features.post_fight_damage)
                 or (dock_kind == "gold_graph" and not features.gold_graph)
+                or (dock_kind in LEADERBOARD_KINDS and not features.lull_leaderboards)
             ):
                 self.slots.bottom_dock = SlotPayload(
                     kind="scoreboard",
@@ -146,6 +154,87 @@ class BroadcastScheduler:
         self._last_milestone_shown: int = 0
         self._draft_intro_shown: bool = False
         self._matchup_shown: bool = False
+        self._leaderboard_cycle_idx: int = 0
+
+    @staticmethod
+    def build_leaderboard_data(frame: TelemetryFrame, kind: str) -> Dict[str, Any]:
+        """Build structured Top-5 or 5-role leaderboard payload for BottomDock lull tabs."""
+        players = list(frame.players or [])
+        dur_min = max(1.0, float(frame.t_game_s or 0.0) / 60.0)
+        if kind == "leaderboard_vision":
+            ranked = sorted(players, key=lambda p: (-float(p.ward_score), p.slot))[:5]
+            return {
+                "title": "VISION LEADERS",
+                "metric": "WARD SCORE",
+                "rows": [
+                    {
+                        "slot": p.slot,
+                        "team": p.team,
+                        "display_name": p.display_name,
+                        "champion": p.champion,
+                        "champion_key": p.champion_key,
+                        "role": p.role,
+                        "value": round(float(p.ward_score), 1),
+                        "display": f"{float(p.ward_score):.0f}",
+                    }
+                    for p in ranked
+                ],
+            }
+        if kind == "leaderboard_cs":
+            ranked = sorted(
+                players,
+                key=lambda p: (-float(p.cs) / dur_min, -int(p.cs), p.slot),
+            )[:5]
+            return {
+                "title": "FARM LEADERS",
+                "metric": "CS / MIN",
+                "rows": [
+                    {
+                        "slot": p.slot,
+                        "team": p.team,
+                        "display_name": p.display_name,
+                        "champion": p.champion,
+                        "champion_key": p.champion_key,
+                        "role": p.role,
+                        "cs": int(p.cs),
+                        "cs_per_min": round(float(p.cs) / dur_min, 1),
+                        "value": round(float(p.cs) / dur_min, 1),
+                        "display": f"{int(p.cs)} ({float(p.cs) / dur_min:.1f}/m)",
+                    }
+                    for p in ranked
+                ],
+            }
+        # Default: leaderboard_role_gold (5-role Blue vs Red Gold Diff head-to-head)
+        role_order = ("TOP", "JUNGLE", "MIDDLE", "BOTTOM", "UTILITY")
+        blue_by_role = {p.role: p for p in players if p.team == "blue"}
+        red_by_role = {p.role: p for p in players if p.team == "red"}
+        blue_list = [p for p in players if p.team == "blue"]
+        red_list = [p for p in players if p.team == "red"]
+        rows: List[Dict[str, Any]] = []
+        for idx, role in enumerate(role_order):
+            bp = blue_by_role.get(role) or (blue_list[idx] if idx < len(blue_list) else None)
+            rp = red_by_role.get(role) or (red_list[idx] if idx < len(red_list) else None)
+            bg = int(bp.gold_est) if bp is not None else 0
+            rg = int(rp.gold_est) if rp is not None else 0
+            rows.append(
+                {
+                    "role": role,
+                    "blue_name": bp.display_name if bp is not None else "",
+                    "blue_champ": bp.champion if bp is not None else "",
+                    "blue_champ_key": bp.champion_key if bp is not None else "",
+                    "blue_gold": bg,
+                    "red_name": rp.display_name if rp is not None else "",
+                    "red_champ": rp.champion if rp is not None else "",
+                    "red_champ_key": rp.champion_key if rp is not None else "",
+                    "red_gold": rg,
+                    "diff": bg - rg,
+                }
+            )
+        return {
+            "title": "GOLD DIFF BY ROLE",
+            "metric": "GOLD DIFF BY ROLE",
+            "rows": rows,
+        }
 
     # ------------------------------------------------------------------
     # Public Caster Controls & Event Hooks
@@ -618,6 +707,37 @@ class BroadcastScheduler:
                 self._recent_card_times.append(t)
                 self._active_reason = f"P45 Gold Diff Graph (U={gold_u:.2f})"
 
+            # 4b2. P43 — Multi-Tab Lull Leaderboards (Vision / CS / Role Gold Diff on BottomDock)
+            lb_salience = 0.0
+            if self.features.lull_leaderboards and t >= 300.0 and len(frame.players) >= 10:
+                if p_lull >= 0.65 and self._cooldown_remaining("lull_leaderboard", t, 120.0) <= 0.0:
+                    lb_salience = 0.85
+            lb_u = round(
+                lb_salience * p_lull * self._freshness("lull_leaderboard", t, 120.0) * fatigue, 3
+            )
+            util_scores["lull_leaderboard"] = lb_u
+            if (
+                self.features.lull_leaderboards
+                and lb_u >= self.UTILITY_THRESHOLD
+                and self.slots.bottom_dock.kind == "scoreboard"
+                and not self.slots.bottom_dock.manual_override
+                and (t - self._slot_cleared_at["bottom_dock"]) >= self.BREATHING_GAP_S
+            ):
+                lb_kind = LEADERBOARD_KINDS[self._leaderboard_cycle_idx % len(LEADERBOARD_KINDS)]
+                self._leaderboard_cycle_idx += 1
+                self.slots.bottom_dock = SlotPayload(
+                    kind=lb_kind,
+                    priority=P_LEADERBOARD,
+                    reason=f"Lull leaderboard ({lb_kind}, U={lb_u:.2f})",
+                    shown_at_s=t,
+                    expires_at_s=t + 11.0,
+                    data=self.build_leaderboard_data(frame, lb_kind),
+                )
+                self._last_shown_at["lull_leaderboard"] = t
+                self._last_shown_at[lb_kind] = t
+                self._recent_card_times.append(t)
+                self._active_reason = f"P43 Lull Leaderboard ({lb_kind})"
+
             # 4c. P40 — Win Probability & Draft/Macro Edge (TopRightCard)
             wp_salience = 0.0
             if self.features.win_prob_card:
@@ -761,6 +881,7 @@ class BroadcastScheduler:
             "post_fight": 25.0,
             "objective_setup": 90.0,
             "gold_graph": 150.0,
+            "lull_leaderboard": 120.0,
             "win_prob": 180.0,
             "item_spike": 18.0,
         }

@@ -157,11 +157,25 @@ class HybridSpectatorIngestor:
         self._last_cv = {}
         self._last_cv_wall_s = 0.0
         self._game_started_reconciled = False
-        if hasattr(self.screen_cv, "_last_positions") and isinstance(self.screen_cv._last_positions, dict):
+        if hasattr(self.screen_cv, "reset"):
+            self.screen_cv.reset()
+        elif hasattr(self.screen_cv, "_last_positions") and isinstance(self.screen_cv._last_positions, dict):
             self.screen_cv._last_positions.clear()
         self._init_pregame_models()
         if game_number is not None:
             self.draft.reset_for_next_game(int(game_number), burned_champions=burned_champions)
+
+    @property
+    def active_inhibitors(self) -> List[Any]:
+        return list(self.live_client.active_inhibitors)
+
+    @property
+    def recent_killfeed(self) -> List[Any]:
+        return list(self.live_client.recent_killfeed)
+
+    @property
+    def active_popups(self) -> List[Any]:
+        return list(self.live_client.active_popups)
 
     def _init_pregame_models(self) -> None:
         xelo = self.models.pregame_xelo(
@@ -224,7 +238,7 @@ class HybridSpectatorIngestor:
                             for slot, pdata in raw_cv_players.items()
                             if isinstance(pdata, dict) and pdata.get("pos_norm") is not None
                         }
-                ocr_gold = self._last_cv.get("team_gold") if self._sidebar_cv_enabled else None
+                ocr_gold = self._last_cv.get("team_gold")
 
         # 2. Poll local Live Client Data API
         frame, events = self.live_client.poll(
@@ -239,7 +253,9 @@ class HybridSpectatorIngestor:
             self._game_started_reconciled = False
             self._last_cv = {}
             self._last_cv_wall_s = 0.0
-            if hasattr(self.screen_cv, "_last_positions") and isinstance(self.screen_cv._last_positions, dict):
+            if hasattr(self.screen_cv, "reset"):
+                self.screen_cv.reset()
+            elif hasattr(self.screen_cv, "_last_positions") and isinstance(self.screen_cv._last_positions, dict):
                 self.screen_cv._last_positions.clear()
             self._init_pregame_models()
 

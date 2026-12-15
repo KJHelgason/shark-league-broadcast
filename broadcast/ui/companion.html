@@ -33,6 +33,7 @@
         <a class="link-btn" href="/replay-hud?preview=1" target="_blank" rel="noopener">Replay ↗</a>
         <a class="link-btn" href="/postgame?preview=1" target="_blank" rel="noopener">Post-Game ↗</a>
         <a class="link-btn" href="/break?preview=1" target="_blank" rel="noopener">Break ↗</a>
+        <a class="link-btn" href="/stage?preview=1" target="_blank" rel="noopener" title="Unified Single-URL Auto-Switching OBS Stage">Stage ↗</a>
       </div>
     </header>
 
@@ -339,6 +340,50 @@
         </section>
       </div>
     </div>
+
+    <!-- ==================== 4B. LIVE BROADCAST EXTRAS BAR ==================== -->
+    <section id="proExtrasBar" class="pro-extras-bar">
+      <div class="pro-extra-group">
+        <span class="eyebrow" style="color:var(--gold-bright);">CLEAN FEED</span>
+        <button id="btnPanicHide" class="btn btn-compact" type="button" title="Toggle instant clean-feed (Hotkey: Shift+H)">👁 Hide HUD (Shift+H)</button>
+      </div>
+
+      <div class="pro-extra-group">
+        <span class="eyebrow">FOG OF WAR</span>
+        <div class="btn-row" style="gap:4px;">
+          <button class="btn btn-compact active-override" data-fog-mode="all" type="button">ALL</button>
+          <button class="btn btn-compact" data-fog-mode="blue" type="button">BLUE</button>
+          <button class="btn btn-compact" data-fog-mode="red" type="button">RED</button>
+        </div>
+      </div>
+
+      <div class="pro-extra-group">
+        <span class="eyebrow">LEADERBOARD</span>
+        <div class="btn-row" style="gap:4px;">
+          <button class="btn btn-compact" data-lb-kind="leaderboard_vision" type="button">Vision</button>
+          <button class="btn btn-compact" data-lb-kind="leaderboard_cs" type="button">CS</button>
+          <button class="btn btn-compact" data-lb-kind="leaderboard_role_gold" type="button">Role Gold</button>
+          <button class="btn btn-compact" data-lb-kind="auto" type="button">Auto</button>
+        </div>
+      </div>
+
+      <div class="pro-extra-group">
+        <span class="eyebrow">DRAFT VO</span>
+        <button id="btnDraftVoToggle" class="btn btn-compact btn-primary" type="button">🔊 VO: ON</button>
+        <input id="draftVoSlider" class="music-vol-slider" type="range" min="0" max="100" value="70" style="width:74px;" aria-label="Draft Voice Line Volume">
+        <span id="draftVoVal" class="eyebrow tabular" style="min-width:30px;">70%</span>
+      </div>
+
+      <div class="pro-extra-group pro-lt-group">
+        <span class="eyebrow" style="color:var(--gold-bright);">LOWER-THIRD</span>
+        <button id="btnLtCaster1" class="btn btn-compact" type="button">Caster 1</button>
+        <button id="btnLtCaster2" class="btn btn-compact" type="button">Caster 2</button>
+        <input id="ltTitleIn" class="lt-mini-input" type="text" placeholder="Title (e.g. Match Point)">
+        <input id="ltSubIn" class="lt-mini-input" type="text" placeholder="Subtitle">
+        <button id="btnLtShow" class="btn btn-compact btn-gold" type="button">Show</button>
+        <button id="btnLtClear" class="btn btn-compact" type="button">Clear</button>
+      </div>
+    </section>
 
     <!-- ==================== 5. COLLAPSIBLE STUDIO & ADVANCED DRAWERS ==================== -->
     <div class="deck-drawers">
@@ -654,6 +699,40 @@
                 <button id="btnMarkFunny" class="btn btn-funny" type="button">★ Mark Funny (F8)</button>
                 <button id="btnCommsStart" class="btn" type="button">● Start Rec</button>
                 <button id="btnCommsStop" class="btn" type="button">■ Stop Rec</button>
+              </div>
+            </section>
+          </div>
+
+          <!-- Pro Integrations: Sponsors Editor, Unified /stage URL, Bitfocus Stream Deck Profile & Twitch Predictions -->
+          <div class="deck-grid">
+            <section class="card" style="background:rgba(8,12,22,0.75);">
+              <div class="card-head">
+                <div class="card-title">SPONSOR CAROUSEL (ROTATES EVERY 12S)</div>
+                <button id="btnSaveSponsors" class="btn btn-primary" type="button">Save Sponsors</button>
+              </div>
+              <div class="field">
+                <label for="sponsorsText">One partner per line: Name | Tagline | Optional Logo URL</label>
+                <textarea id="sponsorsText" rows="4" class="sponsors-textarea" placeholder="Shark Gaming-Ligaen | Official Danish Broadcast | /assets/teams/shark_crest.png"></textarea>
+              </div>
+            </section>
+
+            <section class="card" style="background:rgba(8,12,22,0.75);">
+              <div class="card-head">
+                <div class="card-title">STREAM DECK, UNIFIED STAGE &amp; TWITCH PREDICTIONS</div>
+                <span id="twitchPredBadge" class="st-pill"><span class="st-dot"></span><span id="twitchPredTxt">TWITCH IDLE</span></span>
+              </div>
+              <div class="btn-row">
+                <button id="btnCopyStageUrl" class="btn btn-gold" type="button">📋 Copy Unified /stage OBS URL</button>
+                <a class="btn btn-primary" href="/api/integrations/bitfocus-profile" download="bitfocus_companion_profile.json" style="text-decoration:none;">⬇ Bitfocus Companion / Stream Deck Profile</a>
+              </div>
+              <div style="border-top:1px solid var(--border-subtle);padding-top:10px;display:flex;flex-direction:column;gap:8px;">
+                <span class="eyebrow">TWITCH CHANNEL PREDICTIONS (OPTIONAL HELIX BRIDGE)</span>
+                <div class="btn-row">
+                  <button id="btnTwitchCreate" class="btn btn-compact btn-primary" type="button">▶ Create Prediction</button>
+                  <button id="btnTwitchWinBlue" class="btn btn-compact" type="button">Resolve Blue</button>
+                  <button id="btnTwitchWinRed" class="btn btn-compact" type="button">Resolve Red</button>
+                  <button id="btnTwitchCancel" class="btn btn-compact btn-danger" type="button">✕ Cancel</button>
+                </div>
               </div>
             </section>
           </div>

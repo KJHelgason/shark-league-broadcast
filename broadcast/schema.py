@@ -132,18 +132,33 @@ class FeatureToggles(BaseModel):
     role_quest_pips: bool = True
     stinger_transitions: bool = True
     auto_camera: bool = True
+    custom_sidebars: bool = True
+    killfeed: bool = True
+    inhibitor_timers: bool = True
+    lull_leaderboards: bool = True
+    objective_spawn_banners: bool = True
 
-    # Draft, Loading & Cameras
+    # Draft, Loading, Sponsors & Cameras
     draft_analytics: bool = True
+    draft_voice_lines: bool = True
     fearless_draft: bool = True
     caster_cameras: bool = True
     loading_screen: bool = True
+    sponsor_carousel: bool = True
 
     # Post-Game & Series Flow
     postgame_debrief: bool = True
     postgame_montage: bool = True
     postgame_breakdown: bool = True
     auto_next_draft: bool = True
+
+
+class SponsorItem(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    name: str
+    logo_url: str = ""
+    tagline: str = ""
 
 
 class OBSConfig(BaseModel):
@@ -213,6 +228,17 @@ class MatchConfig(BaseModel):
     features: FeatureToggles = Field(default_factory=FeatureToggles)
     obs: OBSConfig = Field(default_factory=OBSConfig)
     spectator: SpectatorConfig = Field(default_factory=SpectatorConfig)
+    sponsors: List[SponsorItem] = Field(
+        default_factory=lambda: [
+            SponsorItem(
+                name="Shark Gaming-Ligaen",
+                logo_url="/assets/teams/shark_crest.png",
+                tagline="Official Danish League Broadcast",
+            )
+        ]
+    )
+    draft_vo_volume: float = Field(default=0.7, ge=0.0, le=1.0)
+    twitch_predictions_enabled: bool = False
 
     @field_validator("draft_source", mode="before")
     @classmethod
@@ -316,6 +342,10 @@ class LoadingPlayerStat(BaseModel):
     key_stat_label: str = "CS/M"
     key_stat_value: str = "8.2"
     signature_note: str = ""
+    keystone: str = ""
+    keystone_icon: str = ""
+    secondary_rune_tree: str = ""
+    secondary_rune_icon: str = ""
 
 
 class LoadingScreenState(BaseModel):
@@ -369,6 +399,10 @@ class PlayerFrame(BaseModel):
     role_quest_done: bool = False
     role_quest_label: Optional[str] = None
     keystone: Optional[str] = None
+    primary_rune_tree: str = ""
+    secondary_rune_tree: str = ""
+    keystone_icon: str = ""
+    secondary_rune_icon: str = ""
     gold_est: int = 500
     bounty_gold: int = 0
     hp_pct: float = Field(default=1.0, ge=0.0, le=1.0)
@@ -424,6 +458,55 @@ class ObjectiveState(BaseModel):
     precursor_label: Optional[str] = None
 
 
+class InhibitorTimer(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    team: Literal["blue", "red"]
+    lane: Literal["TOP", "MID", "BOT"]
+    remaining_s: float = 0.0
+    respawning_soon: bool = False
+
+
+class KillfeedEntry(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    event_id: int
+    t_game_s: float
+    killer_name: str
+    killer_champ: str
+    killer_team: Literal["blue", "red", "neutral"] = "blue"
+    victim_name: str
+    victim_champ: str
+    assister_champs: List[str] = Field(default_factory=list)
+    kill_streak: int = 1
+
+
+class PortraitPopup(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    popup_id: str
+    slot: int
+    team: Literal["blue", "red"]
+    kind: Literal["level", "item"]
+    title: str
+    subtitle: str = ""
+    icon_url: str = ""
+    level: Optional[int] = None
+    item_id: Optional[int] = None
+    t_game_s: float = 0.0
+    expires_at_s: float = 0.0
+
+
+class LowerThirdState(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    active: bool = False
+    title: str = ""
+    subtitle: str = ""
+    accent: Literal["gold", "blue", "red"] = "gold"
+    expires_at_wall: float = 0.0
+
+
 class TelemetryFrame(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
@@ -434,6 +517,9 @@ class TelemetryFrame(BaseModel):
     red: TeamFrame = Field(default_factory=lambda: TeamFrame(side="red", tag="RED", name="Red Team"))
     players: List[PlayerFrame] = Field(default_factory=list)
     objectives: ObjectiveState = Field(default_factory=ObjectiveState)
+    inhibitors: List[InhibitorTimer] = Field(default_factory=list)
+    killfeed: List[KillfeedEntry] = Field(default_factory=list)
+    portrait_popups: List[PortraitPopup] = Field(default_factory=list)
     win_prob_blue: float = 0.5
     win_prob_driver: str = ""
     selected_champion_stats: Optional[Dict[str, Any]] = None
@@ -777,6 +863,15 @@ class BroadcastState(BaseModel):
     camera: CameraDirectorState = Field(default_factory=CameraDirectorState)
     music: MusicState = Field(default_factory=MusicState)
     draft_status: Dict[str, Any] = Field(default_factory=dict)
+    inhibitors: List[InhibitorTimer] = Field(default_factory=list)
+    killfeed: List[KillfeedEntry] = Field(default_factory=list)
+    portrait_popups: List[PortraitPopup] = Field(default_factory=list)
+    lower_third: LowerThirdState = Field(default_factory=LowerThirdState)
+    panic_hide_hud: bool = False
+    fog_of_war: Literal["all", "blue", "red"] = "all"
+    objective_spawn_banner: Optional[Dict[str, Any]] = None
+    multikill_banner: Optional[Dict[str, Any]] = None
+    twitch_prediction: Dict[str, Any] = Field(default_factory=dict)
     health: Dict[str, Any] = Field(default_factory=dict)
     obs_status: OBSStatus = Field(default_factory=OBSStatus)
     sim_status: SimStatus = Field(default_factory=SimStatus)
@@ -819,5 +914,16 @@ class CasterCommand(BaseModel):
         "reset_roster",
         "swap_sides",
         "set_pregame_spotlight",
+        "trigger_lower_third",
+        "clear_lower_third",
+        "set_panic_hide_hud",
+        "set_fog_of_war",
+        "update_sponsors",
+        "set_draft_audio",
+        "twitch_prediction_control",
+        "force_leaderboard",
     ]
     payload: Dict[str, Any] = Field(default_factory=dict)
+
+
+CommandRequest = CasterCommand

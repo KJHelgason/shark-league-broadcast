@@ -8,6 +8,7 @@ import {
   BroadcastClient,
   animateNumber,
   champIconUrl,
+  champKey,
   escapeHtml,
   featureOn,
   renderLeagueCrestHtml,
@@ -45,6 +46,91 @@ let lastCurveSig = '';
 let lastCompSig = '';
 let prevRolesConfirmed = null;
 const prevPickOrderSig = { blue: '', red: '' };
+let draftAudioHydrated = false;
+let draftVoEnabled = true;
+let draftVoVolume = 0.7;
+let lastDraftTimerInt = null;
+let voAudioEl = null;
+let sfxAudioCtx = null;
+
+function ensureSfxCtx() {
+  if (!sfxAudioCtx) {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (Ctx) {
+      try {
+        sfxAudioCtx = new Ctx();
+      } catch {
+        return null;
+      }
+    }
+  }
+  if (sfxAudioCtx && sfxAudioCtx.state === 'suspended') {
+    sfxAudioCtx.resume().catch(() => {});
+  }
+  return sfxAudioCtx;
+}
+
+function playSynthSfx(kind) {
+  if (!draftVoEnabled || draftVoVolume <= 0.01) return;
+  const ctx = ensureSfxCtx();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    const vol = Math.max(0.02, Math.min(0.35, draftVoVolume * 0.28));
+    if (kind === 'pick') {
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(190, now);
+      osc.frequency.exponentialRampToValueAtTime(92, now + 0.24);
+      gain.gain.setValueAtTime(vol, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.3);
+    } else if (kind === 'ban') {
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(145, now);
+      osc.frequency.exponentialRampToValueAtTime(58, now + 0.22);
+      gain.gain.setValueAtTime(vol * 0.85, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.26);
+    } else if (kind === 'tick') {
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, now);
+      gain.gain.setValueAtTime(vol * 0.42, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.07);
+    }
+  } catch {
+    // Gracefully ignore autoplay restrictions
+  }
+}
+
+function playChampionVo(champName, explicitKey, kind = 'pick') {
+  if (!draftAudioHydrated || !draftVoEnabled || draftVoVolume <= 0.01) return;
+  const key = champKey(champName, explicitKey);
+  if (!key) return;
+  playSynthSfx(kind === 'ban' ? 'ban' : 'pick');
+  try {
+    if (!voAudioEl) voAudioEl = new Audio();
+    voAudioEl.pause();
+    voAudioEl.currentTime = 0;
+    voAudioEl.volume = Math.max(0, Math.min(1, Number(draftVoVolume || 0.7)));
+    voAudioEl.src = `/api/vo/${kind === 'ban' ? 'ban' : 'pick'}/${encodeURIComponent(key)}`;
+    const p = voAudioEl.play();
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch {
+    // Ignore autoplay/offline errors gracefully
+  }
+}
 
 const PHASE_LABELS = {
   IDLE: 'STANDBY',
@@ -260,6 +346,7 @@ function patchPickColumn(slots, side, activeSlot, featuredPlayer, rolesConfirmed
     const wasLocked = card.dataset.locked === '1';
     if (!wasLocked && isLocked && hasChamp) {
       triggerClassPulse(card, 'just-locked', 540);
+      playChampionVo(champ, cKey, 'pick');
     } else if (orderChanged && prevChamp && champ && prevChamp !== champ) {
       triggerClassPulse(card, 'role-swapped', 440);
     }
@@ -319,6 +406,7 @@ function patchBanSide(bans, side, activeSlot) {
 
     if (lockedChamp && !prevLocked) {
       triggerClassPulse(slotEl, 'just-banned', 450);
+      playChampionVo(lockedChamp, null, 'ban');
     }
     if (prevDisplay !== displayChamp || prevActive !== active) {
       slotEl.dataset.displayChamp = displayChamp;
@@ -844,11 +932,28 @@ function render(state) {
   const allTenLocked = blueSlots.every((p) => p.locked) && redSlots.every((p) => p.locked);
   const hideTimer = isCompletePhase || allTenLocked;
 
+  draftVoEnabled = featureOn(config, 'draft_voice_lines');
+  draftVoVolume = Math.max(0, Math.min(1, Number(config.draft_vo_volume ?? 0.7)));
+
   const timerVal = Math.max(0, Math.ceil(draft.timer_s || 0));
   el('draftTimer').style.display = hideTimer ? 'none' : '';
   el('draftTimer').textContent = String(timerVal);
   el('draftTimer').classList.toggle('urgent', !hideTimer && timerVal <= 7 && draft.phase !== 'IDLE');
   if (el('draftReadyPlate')) el('draftReadyPlate').style.display = hideTimer ? 'inline-block' : 'none';
+
+  // Final-10s turn countdown tick SFX (after initial hydration)
+  if (
+    draftAudioHydrated &&
+    !hideTimer &&
+    draft.phase !== 'IDLE' &&
+    timerVal > 0 &&
+    timerVal <= 10 &&
+    lastDraftTimerInt !== null &&
+    timerVal < lastDraftTimerInt
+  ) {
+    playSynthSfx('tick');
+  }
+  lastDraftTimerInt = hideTimer ? null : timerVal;
 
   const activeSide = draft.active_slot ? draft.active_slot.side : '';
   const phaseClass = draft.phase === 'COMPLETE' ? 'complete' : activeSide;
@@ -872,6 +977,7 @@ function render(state) {
   maybeFireLockBurst(draft, isCompletePhase);
   renderCompleteStage(draft, blueSlots, redSlots, config);
   renderBottomSkin(draft, config, blueSlots, redSlots, need);
+  draftAudioHydrated = true;
 
   // 3-Blade Worlds Stinger Trigger
   if (typeof slots.stinger_seq === 'number' && slots.stinger_seq !== lastStingerSeq) {

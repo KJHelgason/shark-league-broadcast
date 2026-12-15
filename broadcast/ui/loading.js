@@ -8,10 +8,12 @@
 import {
   BroadcastClient,
   champDisplayName,
+  ensureRunesMapLoaded,
   escapeHtml,
   featureOn,
   renderLeagueCrestHtml,
   renderTeamLogoHtml,
+  runeIconUrl,
   safeSplashImgHtml,
   sanitizeBroadcastText,
   seriesWinNeed,
@@ -99,6 +101,14 @@ function resolveSidePlayers(state, side) {
     const keyLabel = sanitizeBroadcastText(ld?.key_stat_label || (role === 'UTILITY' ? 'KP%' : 'CS/M'), { allowWpa: false }) || 'STAT';
     const keyVal = sanitizeBroadcastText(ld?.key_stat_value || '—', { allowWpa: false }) || '—';
     const note = sanitizeBroadcastText(ld?.signature_note || '', { allowWpa: false });
+    const keystoneIcon = runeIconUrl(
+      ld?.keystone || fp?.keystone || fp?.primary_rune_tree,
+      ld?.keystone_icon || fp?.keystone_icon
+    );
+    const secondaryIcon = runeIconUrl(
+      ld?.secondary_rune_tree || fp?.secondary_rune_tree,
+      ld?.secondary_rune_icon || fp?.secondary_rune_icon
+    );
 
     return {
       role,
@@ -112,6 +122,8 @@ function resolveSidePlayers(state, side) {
       keyLabel,
       keyVal,
       note,
+      keystoneIcon,
+      secondaryIcon,
     };
   });
 }
@@ -123,6 +135,12 @@ function buildPlayerCardHtml(p, idx) {
 
   const wrVal = p.winRatePct != null ? `${p.winRatePct}%` : '—';
   const noteHtml = p.note ? `<div class="ld-sig-note">${escapeHtml(p.note)}</div>` : '';
+  const runesHtml = p.keystoneIcon || p.secondaryIcon
+    ? `<span class="ld-runes">
+        ${p.keystoneIcon ? `<img class="ld-rune-ico" src="${escapeHtml(p.keystoneIcon)}" alt="Keystone" onerror="this.remove()">` : ''}
+        ${p.secondaryIcon ? `<img class="ld-rune-ico secondary" src="${escapeHtml(p.secondaryIcon)}" alt="Secondary Rune" onerror="this.remove()">` : ''}
+      </span>`
+    : '';
 
   return `
     <article class="ld-player-card ${p.side}" style="--col-i:${idx};">
@@ -130,7 +148,10 @@ function buildPlayerCardHtml(p, idx) {
       <div class="ld-scrim"></div>
       <div class="ld-card-top-badge">
         <span class="ld-role-chip">${svgRoleIcon(p.role)} ${ROLE_SHORT[p.role] || p.role}</span>
-        ${wrHtml}
+        <div class="ld-top-right">
+          ${runesHtml}
+          ${wrHtml}
+        </div>
       </div>
       <div class="ld-player-content">
         <div class="ld-identity">
@@ -237,5 +258,6 @@ function render(state) {
   }
 }
 
+ensureRunesMapLoaded();
 const client = new BroadcastClient({ onState: render });
 client.start();

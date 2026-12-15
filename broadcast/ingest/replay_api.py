@@ -12,7 +12,7 @@ Buffer).
 from __future__ import annotations
 
 import threading
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Literal, Optional
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -38,6 +38,8 @@ class ReplayAPIClient:
         self.session = self._make_session()
         self._tls.session = self.session
         self.last_error: Optional[str] = None
+        self.fog_of_war_mode: Literal["all", "blue", "red"] = "all"
+        self.clean_feed_hidden: bool = False
 
     def _make_session(self) -> requests.Session:
         sess = requests.Session()
@@ -98,20 +100,21 @@ class ReplayAPIClient:
     def configure_broadcast_hud(
         self,
         hide_native_scoreboard: bool = True,
-        hide_native_top_bar: bool = True,
+        hide_native_top_bar: bool = False,
         hide_side_frames: bool = False,
         unlock_camera: bool = True,
         baseline_fov: float = 46.0,
     ) -> Optional[Dict[str, Any]]:
         """Apply clean Worlds-broadcast spectator defaults via official /replay/render:
-        - Hides ALL top-middle & bottom-left clutter: native timeline, replay controls,
-          target card, chat, neutral timers, quests, announcements, kill callouts,
-          top scorebar, and bottom scoreboard.
-        - Keeps native champion sidebars (``interfaceFrames=True`` by default) and
-          bottom-right minimap (``interfaceMinimap=True``) so 10Hz Rust sidebar HP/Mana/
-          Ult/Summoner CV and minimap tracking run at 100% accuracy.
+        - Hides ALL clutter: native timeline, replay controls, target card, chat,
+          neutral timers, quests, announcements, kill callouts, and bottom scoreboard.
+        - Keeps native top gold bar (``interfaceScore=True`` by default, hidden
+          underneath our opaque OBS Worlds top scorebar so exact Team Gold OCR
+          reads live team gold!), native champion sidebars (``interfaceFrames=True``),
+          and bottom-right minimap (``interfaceMinimap=True``) for 10Hz Rust CV.
         """
         payload: Dict[str, Any] = {
+            "interfaceAll": True,
             "interfaceTimeline": False,
             "interfaceReplay": False,
             "interfaceTarget": False,
@@ -129,7 +132,39 @@ class ReplayAPIClient:
             payload["cameraMode"] = "top"
             payload["cameraAttached"] = False
             payload["fieldOfView"] = float(baseline_fov)
+        self.clean_feed_hidden = False
         return self.set_render(**payload)
+
+    def set_fog_of_war(
+        self,
+        mode: Literal["all", "blue", "red"],
+        *,
+        blue_anchor: Optional[str] = None,
+        red_anchor: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Toggle Spectator Fog-of-War perspective via official ``/replay/render``.
+
+        - ``"all"``: disables Fog of War (``fogOfWar=False``) to show full map vision.
+        - ``"blue"`` / ``"red"``: enables Fog of War (``fogOfWar=True``) and optionally
+          selects a team anchor champion if supplied (only official Replay API fields).
+        """
+        norm = str(mode or "all").strip().lower()
+        if norm not in ("all", "blue", "red"):
+            norm = "all"
+        self.fog_of_war_mode = norm  # type: ignore[assignment]
+        payload: Dict[str, Any] = {"fogOfWar": norm != "all"}
+        if norm == "blue" and blue_anchor:
+            payload["selectionName"] = str(blue_anchor)
+        elif norm == "red" and red_anchor:
+            payload["selectionName"] = str(red_anchor)
+        return self.set_render(**payload)
+
+    def set_clean_feed(self, hidden: bool) -> Optional[Dict[str, Any]]:
+        """Toggle instant Riot Spectator Clean Feed (``interfaceAll=False`` vs broadcast HUD)."""
+        self.clean_feed_hidden = bool(hidden)
+        if self.clean_feed_hidden:
+            return self.set_render(interfaceAll=False)
+        return self.configure_broadcast_hud()
 
     def set_playback(self, **kwargs: Any) -> Optional[Dict[str, Any]]:
         """Update playback state — strictly refuses time seeking while live_mode=True."""

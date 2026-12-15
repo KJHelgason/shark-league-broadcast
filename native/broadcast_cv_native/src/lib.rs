@@ -569,6 +569,508 @@ fn locate_minimap_champions(
     out
 }
 
+/// 7x10 canonical glyph bitmaps for crisp Riot Spectator top-bar gold text (`0`-`9`, `k`, `K`).
+const GOLD_GLYPHS: &[(char, [&str; 10])] = &[
+    ('0', [
+        ".#####.",
+        "##...##",
+        "##...##",
+        "##...##",
+        "##...##",
+        "##...##",
+        "##...##",
+        "##...##",
+        "##...##",
+        ".#####.",
+    ]),
+    ('1', [
+        "...##..",
+        "..###..",
+        ".####..",
+        "...##..",
+        "...##..",
+        "...##..",
+        "...##..",
+        "...##..",
+        "...##..",
+        ".######",
+    ]),
+    ('1', [
+        "...###.",
+        ".#####.",
+        "######.",
+        "....##.",
+        "....##.",
+        "....##.",
+        "....##.",
+        "....##.",
+        "....##.",
+        "....##.",
+    ]),
+    ('1', [
+        "..###..",
+        ".####..",
+        "...##..",
+        "...##..",
+        "...##..",
+        "...##..",
+        "...##..",
+        "...##..",
+        "...##..",
+        "...##..",
+    ]),
+    ('2', [
+        ".#####.",
+        "##...##",
+        ".....##",
+        "....##.",
+        "...##..",
+        "..##...",
+        ".##....",
+        "##.....",
+        "##.....",
+        "#######",
+    ]),
+    ('3', [
+        ".#####.",
+        "##...##",
+        ".....##",
+        ".....##",
+        "..####.",
+        ".....##",
+        ".....##",
+        ".....##",
+        "##...##",
+        ".#####.",
+    ]),
+    ('4', [
+        "....##.",
+        "...###.",
+        "..####.",
+        ".##.##.",
+        "##..##.",
+        "#######",
+        "....##.",
+        "....##.",
+        "....##.",
+        "....##.",
+    ]),
+    ('5', [
+        "#######",
+        "##.....",
+        "##.....",
+        "######.",
+        ".....##",
+        ".....##",
+        ".....##",
+        ".....##",
+        "##...##",
+        ".#####.",
+    ]),
+    ('6', [
+        "..####.",
+        ".##....",
+        "##.....",
+        "######.",
+        "##...##",
+        "##...##",
+        "##...##",
+        "##...##",
+        "##...##",
+        ".#####.",
+    ]),
+    ('7', [
+        "#######",
+        ".....##",
+        "....##.",
+        "....##.",
+        "...##..",
+        "...##..",
+        "..##...",
+        "..##...",
+        "..##...",
+        "..##...",
+    ]),
+    ('8', [
+        ".#####.",
+        "##...##",
+        "##...##",
+        "##...##",
+        ".#####.",
+        "##...##",
+        "##...##",
+        "##...##",
+        "##...##",
+        ".#####.",
+    ]),
+    ('9', [
+        ".#####.",
+        "##...##",
+        "##...##",
+        "##...##",
+        ".######",
+        ".....##",
+        ".....##",
+        ".....##",
+        "##...##",
+        ".#####.",
+    ]),
+    ('9', [
+        ".#####.",
+        "##...##",
+        "##...##",
+        "##...##",
+        "##...##",
+        ".######",
+        ".....##",
+        ".....##",
+        "##..##.",
+        ".####..",
+    ]),
+    ('k', [
+        "##.....",
+        "##.....",
+        "##.....",
+        "##..##.",
+        "##.##..",
+        "####...",
+        "####...",
+        "##.##..",
+        "##..##.",
+        "##...##",
+    ]),
+    ('K', [
+        "##...##",
+        "##..##.",
+        "##.##..",
+        "####...",
+        "###....",
+        "####...",
+        "##.##..",
+        "##..##.",
+        "##..##.",
+        "##...##",
+    ]),
+];
+
+fn match_glyph_7x10(
+    mask: &[u8],
+    mw: usize,
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+) -> Option<(char, f32)> {
+    let gw = x1.saturating_sub(x0);
+    let gh = y1.saturating_sub(y0);
+    if gw == 0 || gh == 0 {
+        return None;
+    }
+
+    // Narrow dense vertical stroke -> straight sans-serif '1'
+    let mut fg_cnt = 0usize;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if mask[y * mw + x] > 0 {
+                fg_cnt += 1;
+            }
+        }
+    }
+    let density = (fg_cnt as f32) / ((gw * gh) as f32);
+    let aspect = (gw as f32) / (gh as f32);
+    if aspect <= 0.42 && density >= 0.45 {
+        return Some(('1', 0.92));
+    }
+
+    // Resample tight glyph crop onto 7x10 float grid
+    let mut sample = [0.0f32; 70];
+    for ty in 0..10 {
+        let fy0 = (ty as f32) * (gh as f32) / 10.0;
+        let fy1 = ((ty + 1) as f32) * (gh as f32) / 10.0;
+        let sy0 = (y0 + (fy0.floor() as usize)).min(y1 - 1);
+        let sy1 = (y0 + (fy1.ceil() as usize).max(1)).min(y1);
+        for tx in 0..7 {
+            let fx0 = (tx as f32) * (gw as f32) / 7.0;
+            let fx1 = ((tx + 1) as f32) * (gw as f32) / 7.0;
+            let sx0 = (x0 + (fx0.floor() as usize)).min(x1 - 1);
+            let sx1 = (x0 + (fx1.ceil() as usize).max(1)).min(x1);
+            let mut sum = 0.0f32;
+            let mut cnt = 0.0f32;
+            for sy in sy0..sy1 {
+                for sx in sx0..sx1 {
+                    sum += if mask[sy * mw + sx] > 0 { 1.0 } else { 0.0 };
+                    cnt += 1.0;
+                }
+            }
+            sample[ty * 7 + tx] = if cnt > 0.0 { sum / cnt } else { 0.0 };
+        }
+    }
+
+    let s_mean: f32 = sample.iter().sum::<f32>() / 70.0;
+    let mut s_norm = [0.0f32; 70];
+    let mut s_e = 0.0f32;
+    for i in 0..70 {
+        let d = sample[i] - s_mean;
+        s_norm[i] = d;
+        s_e += d * d;
+    }
+    let s_den = s_e.sqrt();
+    if s_den < 1e-4 {
+        return if aspect <= 0.55 && density >= 0.65 {
+            Some(('1', 0.85))
+        } else {
+            None
+        };
+    }
+
+    let mut best_ch = '?';
+    let mut best_score = -1.0f32;
+
+    for &(ch, rows) in GOLD_GLYPHS {
+        let mut t = [0.0f32; 70];
+        let mut t_sum = 0.0f32;
+        for (r, line) in rows.iter().enumerate() {
+            for (c, b) in line.bytes().enumerate() {
+                let v = if b == b'#' { 1.0 } else { 0.0 };
+                t[r * 7 + c] = v;
+                t_sum += v;
+            }
+        }
+        let t_mean = t_sum / 70.0;
+        let mut dot = 0.0f32;
+        let mut t_e = 0.0f32;
+        for i in 0..70 {
+            let td = t[i] - t_mean;
+            dot += s_norm[i] * td;
+            t_e += td * td;
+        }
+        let denom = s_den * t_e.sqrt();
+        if denom > 1e-5 {
+            let mut score = dot / denom;
+            if ch == '1' && aspect > 0.62 {
+                score -= 0.15;
+            }
+            if score > best_score {
+                best_score = score;
+                best_ch = ch;
+            }
+        }
+    }
+
+    if best_score >= 0.42 {
+        Some((best_ch, best_score))
+    } else {
+        None
+    }
+}
+
+fn parse_gold_tokens(txt: &str) -> Option<i32> {
+    let s = txt.trim().to_ascii_lowercase();
+    if s.is_empty() {
+        return None;
+    }
+    let is_k = s.ends_with('k');
+    let num_str = if is_k { &s[..s.len() - 1] } else { &s[..] };
+    if num_str.is_empty() || num_str.contains('k') {
+        return None;
+    }
+    let dot_count = num_str.bytes().filter(|&b| b == b'.').count();
+    if dot_count > 1 {
+        return None;
+    }
+    if !num_str.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return None;
+    }
+    let val: f64 = num_str.parse().ok()?;
+    let gold = if is_k {
+        (val * 1000.0).round() as i32
+    } else if dot_count == 1 {
+        // Spectator gold with decimal (e.g. "45.8" with clipped 'k') is always thousands
+        (val * 1000.0).round() as i32
+    } else {
+        val.round() as i32
+    };
+    if (500..=250_000).contains(&gold) {
+        Some(gold)
+    } else {
+        None
+    }
+}
+
+/// Lightweight bitmap OCR reader for Riot Spectator top-bar team gold (e.g. "45.8k", "12.4k", "4200").
+///
+/// Extracts bright low-saturation white/pale-gold digits (ignoring saturated yellow coin icons
+/// and dark team background), segments glyphs via vertical projection, matches 7x10 ZNCC bitmaps,
+/// and validates `500 <= gold <= 250000`. Returns `None` gracefully if occluded or unreadable.
+#[pyfunction]
+#[pyo3(signature = (buf, width, height, channels=3))]
+fn read_top_bar_gold_raw(
+    buf: &[u8],
+    width: usize,
+    height: usize,
+    channels: usize,
+) -> Option<i32> {
+    if width < 12 || height < 8 || channels < 3 || buf.len() < width * height * channels {
+        return None;
+    }
+    let stride = width * channels;
+
+    // 1. Compute peak low-saturation luminance and median-like background brightness
+    let mut lumas = vec![0u8; width * height];
+    let mut low_sat = vec![false; width * height];
+    let mut max_luma: u8 = 0;
+    let mut sum_luma: u64 = 0;
+    for y in 0..height {
+        let row_off = y * stride;
+        for x in 0..width {
+            let idx = row_off + x * channels;
+            let b = buf[idx];
+            let g = buf[idx + 1];
+            let r = buf[idx + 2];
+            let max_c = r.max(g).max(b);
+            let min_c = r.min(g).min(b);
+            let luma = (((r as u32) * 30 + (g as u32) * 59 + (b as u32) * 11) / 100) as u8;
+            let p = y * width + x;
+            lumas[p] = luma;
+            sum_luma += luma as u64;
+            // Reject saturated yellow coin icon (r - b > 75 && g - b > 45) & strong team colors
+            let is_text_like = (max_c - min_c) <= 78;
+            low_sat[p] = is_text_like;
+            if is_text_like && luma > max_luma {
+                max_luma = luma;
+            }
+        }
+    }
+    let mean_luma = (sum_luma as f32) / ((width * height) as f32);
+    if max_luma < 140 || (max_luma as f32) - mean_luma < 45.0 {
+        return None;
+    }
+
+    let thresh = ((max_luma as f32) * 0.58).max(mean_luma + 38.0).max(125.0) as u8;
+    let mut mask = vec![0u8; width * height];
+    let mut col_counts = vec![0usize; width];
+    let mut total_fg = 0usize;
+    for y in 0..height {
+        for x in 0..width {
+            let p = y * width + x;
+            if low_sat[p] && lumas[p] >= thresh {
+                mask[p] = 1;
+                col_counts[x] += 1;
+                total_fg += 1;
+            }
+        }
+    }
+    let fg_ratio = (total_fg as f32) / ((width * height) as f32);
+    if total_fg < 8 || fg_ratio > 0.60 {
+        return None;
+    }
+
+    // 2. Vertical projection -> horizontal glyph spans
+    let mut spans: Vec<(usize, usize, usize, usize)> = Vec::new();
+    let mut x = 0usize;
+    while x < width {
+        if col_counts[x] == 0 {
+            x += 1;
+            continue;
+        }
+        let sx0 = x;
+        while x < width && col_counts[x] > 0 {
+            x += 1;
+        }
+        let sx1 = x;
+        let mut sy0 = height;
+        let mut sy1 = 0usize;
+        for yy in 0..height {
+            for xx in sx0..sx1 {
+                if mask[yy * width + xx] > 0 {
+                    if yy < sy0 {
+                        sy0 = yy;
+                    }
+                    if yy + 1 > sy1 {
+                        sy1 = yy + 1;
+                    }
+                }
+            }
+        }
+        if sy1 > sy0 {
+            spans.push((sx0, sy0, sx1, sy1));
+        }
+    }
+    if spans.is_empty() || spans.len() > 10 {
+        return None;
+    }
+
+    // Reference main digit height & vertical bounds (median of taller spans)
+    let mut heights: Vec<usize> = spans.iter().map(|&(_, y0, _, y1)| y1 - y0).collect();
+    heights.sort_unstable();
+    let ref_h = heights[heights.len() / 2].max(6);
+    let tall_spans: Vec<_> = spans
+        .iter()
+        .copied()
+        .filter(|&(_, y0, _, y1)| (y1 - y0) * 10 >= ref_h * 6)
+        .collect();
+    if tall_spans.is_empty() {
+        return None;
+    }
+    let mut y0s: Vec<usize> = tall_spans.iter().map(|s| s.1).collect();
+    y0s.sort_unstable();
+    let ref_y0 = y0s[y0s.len() / 2];
+
+    // 3. Classify each span (decimal point, digit, or 'k')
+    let mut chars: Vec<char> = Vec::with_capacity(spans.len());
+    for (sx0, sy0, sx1, sy1) in spans {
+        let gw = sx1 - sx0;
+        let gh = sy1 - sy0;
+        // Skip tiny stray 1px specks above baseline
+        if gw * gh <= 1 && gh < 3 {
+            continue;
+        }
+        // Decimal point near baseline
+        if gh <= ((ref_h as f32) * 0.40).ceil().max(4.0) as usize
+            && gw <= ((ref_h as f32) * 0.45).ceil().max(5.0) as usize
+            && sy0 >= ref_y0 + ((ref_h as f32) * 0.52) as usize
+        {
+            chars.push('.');
+            continue;
+        }
+        // Skip unusually tiny artifacts
+        if gh * 2 < ref_h {
+            continue;
+        }
+        // Split merged pair of digits if span is extra wide (>1.35 * ref_h)
+        if (gw as f32) > (ref_h as f32) * 1.35 && gw >= 8 {
+            let mid = sx0 + gw / 2;
+            let mut best_split = mid;
+            let mut best_cnt = usize::MAX;
+            let lo = (sx0 + gw / 3).max(sx0 + 2);
+            let hi = (sx1 - gw / 3).min(sx1 - 2);
+            for cx in lo..=hi {
+                if col_counts[cx] < best_cnt {
+                    best_cnt = col_counts[cx];
+                    best_split = cx;
+                }
+            }
+            for (ax0, ax1) in [(sx0, best_split), (best_split, sx1)] {
+                if ax1 > ax0 {
+                    if let Some((ch, _)) = match_glyph_7x10(&mask, width, ax0, sy0, ax1, sy1) {
+                        chars.push(ch);
+                    } else {
+                        return None;
+                    }
+                }
+            }
+            continue;
+        }
+        match match_glyph_7x10(&mask, width, sx0, sy0, sx1, sy1) {
+            Some((ch, _)) => chars.push(ch),
+            None => return None,
+        }
+    }
+
+    let text: String = chars.into_iter().collect();
+    parse_gold_tokens(&text)
+}
+
 #[pymodule]
 fn _cv_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(measure_bar_fill_ratio_raw, m)?)?;
@@ -576,5 +1078,6 @@ fn _cv_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(detect_summoner_ready_raw, m)?)?;
     m.add_function(wrap_pyfunction!(extract_sidebar_metrics, m)?)?;
     m.add_function(wrap_pyfunction!(locate_minimap_champions, m)?)?;
+    m.add_function(wrap_pyfunction!(read_top_bar_gold_raw, m)?)?;
     Ok(())
 }

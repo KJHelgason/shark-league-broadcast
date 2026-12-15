@@ -36,21 +36,27 @@ from broadcast.schema import (
     FeatureToggles,
     GameEvent,
     HighlightMoment,
+    InhibitorTimer,
+    KillfeedEntry,
     LoadingPlayerStat,
     LoadingScreenState,
+    LowerThirdState,
     MatchConfig,
     MusicState,
     OBSConfig,
     OBSStatus,
+    PortraitPopup,
     PostGameSummary,
     ReplayState,
     ShowFlowState,
     ShowPhase,
     SimStatus,
     SpectatorConfig,
+    SponsorItem,
     TeamIdentity,
     TelemetryFrame,
 )
+from broadcast.integrations.twitch_predictions import TwitchPredictionsBridge
 from broadcast.server.ddragon_cache import fetch_and_cache_icon, fetch_and_cache_splash
 from broadcast.server.ws_hub import BroadcastWSHub
 
@@ -593,6 +599,7 @@ class BroadcastServerApp:
         "/postgame": "postgame.html",
         "/break": "break.html",
         "/music": "music.html",
+        "/stage": "stage.html",
         "/companion": "companion.html",
     }
 
@@ -647,6 +654,8 @@ class BroadcastServerApp:
         self._http_server: Optional[DualHttpWsServer] = None
         self._loop_task: Optional[asyncio.Task[Any]] = None
         self._montage_task: Optional[asyncio.Task[Any]] = None
+        self._eog_enrich_task: Optional[asyncio.Task[Any]] = None
+        self._twitch_pred_task: Optional[asyncio.Task[Any]] = None
         self._stop_event = asyncio.Event()
         self._started_at: float = 0.0
         self._seq: int = 0
@@ -695,6 +704,12 @@ class BroadcastServerApp:
         self._camera_riot_directed: bool = False
         self._in_break_audio_muted: bool = False
         self._music_state: MusicState = MusicState()
+        self._lower_third: LowerThirdState = LowerThirdState()
+        self._panic_hide_hud: bool = False
+        self._fog_of_war: str = "all"
+        self._twitch_predictions: TwitchPredictionsBridge = TwitchPredictionsBridge(
+            enabled=self.config.twitch_predictions_enabled
+        )
         self._last_music_scan_wall: float = 0.0
         self._was_liveclient_active: bool = False
         self._manual_phase_lock: Optional[str] = None
@@ -1252,13 +1267,15 @@ class BroadcastServerApp:
 
     async def stop(self) -> None:
         self._stop_event.set()
-        if self._montage_task is not None:
-            self._montage_task.cancel()
-            try:
-                await self._montage_task
-            except (asyncio.CancelledError, Exception):
-                pass
-            self._montage_task = None
+        for bg_attr in ("_montage_task", "_eog_enrich_task", "_twitch_pred_task"):
+            bg_task = getattr(self, bg_attr, None)
+            if bg_task is not None:
+                bg_task.cancel()
+                try:
+                    await bg_task
+                except (asyncio.CancelledError, Exception):
+                    pass
+                setattr(self, bg_attr, None)
 
         if self._loop_task is not None:
             self._loop_task.cancel()
@@ -1685,7 +1702,7 @@ class BroadcastServerApp:
                 def _hud_kwargs(*, unlock_camera: bool, baseline_fov: Optional[float] = None) -> Dict[str, Any]:
                     kw: Dict[str, Any] = {
                         "hide_native_scoreboard": True,
-                        "hide_native_top_bar": True,
+                        "hide_native_top_bar": False,
                         "unlock_camera": unlock_camera,
                     }
                     if baseline_fov is not None:
@@ -1728,7 +1745,6 @@ class BroadcastServerApp:
                         render = await asyncio.to_thread(self._replay_api.get_render)
                         if isinstance(render, dict):
                             clutter_keys = (
-                                "interfaceScore",
                                 "interfaceScoreboard",
                                 "interfaceTarget",
                                 "interfaceReplay",
@@ -1984,11 +2000,28 @@ class BroadcastServerApp:
             built = self._fallback_loading_state(draft_for_stats)
 
         # Normalize Riot internal champion names for display (e.g. "MonkeyKing" -> "Wukong")
+        # and hydrate keystone / secondary rune icons from live players + runes map when available.
+        rmap = self._get_runes_map_safe()
+        frame_by_role = {(p.team, p.role): p for p in (self._state.frame.players or [])}
         for lp in list(built.blue_players) + list(built.red_players):
             if str(lp.champion or "").strip().lower() == "monkeyking":
                 lp.champion = "Wukong"
                 if not lp.champion_key:
                     lp.champion_key = "MonkeyKing"
+            fp = frame_by_role.get((lp.team, lp.role))
+            if fp is not None:
+                if not lp.keystone and fp.keystone:
+                    lp.keystone = str(fp.keystone)
+                if not lp.secondary_rune_tree and fp.secondary_rune_tree:
+                    lp.secondary_rune_tree = str(fp.secondary_rune_tree)
+                if not lp.keystone_icon and fp.keystone_icon:
+                    lp.keystone_icon = str(fp.keystone_icon)
+                if not lp.secondary_rune_icon and fp.secondary_rune_icon:
+                    lp.secondary_rune_icon = str(fp.secondary_rune_icon)
+            if lp.keystone and not lp.keystone_icon:
+                lp.keystone_icon = rmap.get(lp.keystone.strip().lower(), "")
+            if lp.secondary_rune_tree and not lp.secondary_rune_icon:
+                lp.secondary_rune_icon = rmap.get(lp.secondary_rune_tree.strip().lower(), "")
 
         spec_delay = int(self.config.postgame_timing.spectator_delay_s)
         built.spectator_delay_s = spec_delay
@@ -2073,6 +2106,13 @@ class BroadcastServerApp:
         loading = self._refresh_loading_state(delay_source=delay_source)
         self._sync_state_with_show_flow(self._state)
         await self._sync_obs_scene_for_phase("loading")
+        if self._twitch_predictions.is_ready() and not self._twitch_predictions.active_prediction_id:
+            title = f"Game {self.config.game_number}: {self.config.blue_team.tag} vs {self.config.red_team.tag}"
+            outcomes = [self.config.blue_team.name, self.config.red_team.name]
+            self._twitch_pred_task = asyncio.create_task(
+                self._twitch_predictions.create_prediction(title, outcomes),
+                name=f"twitch-pred-create-g{self.config.game_number}",
+            )
         return loading
 
     def _lookup_archived_clip(self, fight_id: str) -> Optional[str]:
@@ -2536,7 +2576,52 @@ class BroadcastServerApp:
             )
         else:
             self.show_flow.state.montage_status = "idle"
+
+        # Non-blocking LCU EOG / optional Riot Match-V5 exact stats enrichment (live mode)
+        if self.mode == "live":
+            if self._eog_enrich_task is not None and not self._eog_enrich_task.done():
+                self._eog_enrich_task.cancel()
+            self._eog_enrich_task = asyncio.create_task(
+                self._enrich_postgame_eog_async(summary),
+                name=f"eog-enrich-g{summary.game_number}",
+            )
+
+        # Optional Twitch Helix prediction auto-resolve on GameEnd
+        if (
+            self._twitch_predictions.is_ready()
+            and self._twitch_predictions.active_prediction_id
+            and summary.winner_side in ("blue", "red")
+        ):
+            self._twitch_pred_task = asyncio.create_task(
+                self._twitch_predictions.resolve_prediction(winner_side=summary.winner_side),
+                name=f"twitch-pred-resolve-g{summary.game_number}",
+            )
         return summary
+
+    async def _enrich_postgame_eog_async(self, summary: PostGameSummary) -> None:
+        """Fetch exact LCU EOG / optional Match-V5 post-game damage & vision asynchronously."""
+        try:
+            from broadcast.ingest.eog_enricher import fetch_postgame_exact_stats
+        except Exception:
+            return
+        player_names = [
+            p.riot_id or p.display_name for p in summary.players if (p.riot_id or p.display_name)
+        ]
+        if not player_names:
+            return
+        try:
+            # Brief 1.5s grace window for Riot client to populate local LCU EOG block
+            await asyncio.sleep(1.5)
+            exact = await asyncio.to_thread(fetch_postgame_exact_stats, player_names)
+            if exact and self.show_flow is not None:
+                if self.show_flow.enrich_postgame_exact_stats(exact):
+                    self._sync_state_with_show_flow(self._state)
+                    await self.ws_hub.broadcast_state(self._state)
+                    logger.info("Post-game exact stats enriched via LCU/Match-V5 for Game %d", summary.game_number)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.debug("Post-game EOG enrichment warning: %s", exc)
 
     async def _build_montage_async(self, summary: PostGameSummary) -> None:
         if not self.config.features.postgame_montage:
@@ -2926,6 +3011,44 @@ class BroadcastServerApp:
             d_attr = getattr(ing, "draft_state")
             if isinstance(d_attr, DraftState):
                 draft = d_attr
+
+        # Mirror LiveClientPoller / HybridSpectatorIngestor structured inhibitors, killfeed & popups
+        if frame is not None:
+            raw_inhibs = getattr(ing, "active_inhibitors", None)
+            if not raw_inhibs and hasattr(ing, "live_client"):
+                raw_inhibs = getattr(ing.live_client, "active_inhibitors", None)
+            if raw_inhibs and not frame.inhibitors:
+                for item in raw_inhibs:
+                    try:
+                        frame.inhibitors.append(
+                            item if isinstance(item, InhibitorTimer) else InhibitorTimer.model_validate(item)
+                        )
+                    except Exception:
+                        pass
+
+            raw_kf = getattr(ing, "recent_killfeed", None)
+            if not raw_kf and hasattr(ing, "live_client"):
+                raw_kf = getattr(ing.live_client, "recent_killfeed", None)
+            if raw_kf and not frame.killfeed:
+                for item in raw_kf:
+                    try:
+                        frame.killfeed.append(
+                            item if isinstance(item, KillfeedEntry) else KillfeedEntry.model_validate(item)
+                        )
+                    except Exception:
+                        pass
+
+            raw_pops = getattr(ing, "active_popups", None)
+            if not raw_pops and hasattr(ing, "live_client"):
+                raw_pops = getattr(ing.live_client, "active_popups", None)
+            if raw_pops and not frame.portrait_popups:
+                for item in raw_pops:
+                    try:
+                        frame.portrait_popups.append(
+                            item if isinstance(item, PortraitPopup) else PortraitPopup.model_validate(item)
+                        )
+                    except Exception:
+                        pass
 
         return frame, events, draft
 
@@ -3455,9 +3578,25 @@ class BroadcastServerApp:
         self._attach_runtime_statuses(self._state)
 
     def _attach_runtime_statuses(self, state: BroadcastState) -> None:
+        if (
+            self._lower_third.active
+            and self._lower_third.expires_at_wall > 0.0
+            and time.time() >= self._lower_third.expires_at_wall
+        ):
+            self._lower_third.active = False
         state.obs_status = self._get_obs_status()
         state.sim_status = self._get_sim_status()
         state.draft_status = self._build_draft_status()
+        state.lower_third = self._lower_third
+        state.panic_hide_hud = self._panic_hide_hud
+        state.fog_of_war = self._fog_of_war  # type: ignore[assignment]
+        state.twitch_prediction = self._twitch_predictions.status()
+        if not self.config.features.inhibitor_timers:
+            state.inhibitors = []
+        if not self.config.features.killfeed:
+            state.killfeed = []
+        if not self.config.features.objective_spawn_banners:
+            state.objective_spawn_banner = None
         self._sync_state_with_show_flow(state)
         self._update_music_state(state)
         state.health = self._build_health_dict()
@@ -3826,6 +3965,7 @@ class BroadcastServerApp:
                     funny_threshold_db=self.config.comms.funny_threshold_db,
                 )
             await self._apply_features_live(self.config.features)
+            self._twitch_predictions.configure(enabled=self.config.twitch_predictions_enabled)
             if "caster_setup" in patch or "features" in patch:
                 await self._auto_align_obs_cameras(force=True)
             if payload.get("persist"):
@@ -4451,6 +4591,151 @@ class BroadcastServerApp:
             result["config"] = self.config.model_dump()
             result["xelo_preview"] = self._xelo_preview
 
+        elif action == "trigger_lower_third":
+            title = str(payload.get("title") or "").strip()
+            subtitle = str(payload.get("subtitle") or "").strip()
+            if not title and payload.get("caster_index") is not None:
+                try:
+                    cidx = int(payload["caster_index"])
+                    casters = self.config.caster_setup.casters
+                    if 0 <= cidx < len(casters):
+                        c = casters[cidx]
+                        title = c.name
+                        subtitle = f"{c.role} · {c.handle}".strip(" ·")
+                except (TypeError, ValueError):
+                    pass
+            if not title:
+                title = self.config.league_name
+            accent = str(payload.get("accent") or "gold").strip().lower()
+            if accent not in ("gold", "blue", "red"):
+                accent = "gold"
+            dur_s = max(1.0, min(60.0, float(payload.get("duration_s") or 8.0)))
+            self._lower_third = LowerThirdState(
+                active=True,
+                title=title,
+                subtitle=subtitle,
+                accent=accent,  # type: ignore[arg-type]
+                expires_at_wall=round(time.time() + dur_s, 3),
+            )
+            result["lower_third"] = self._lower_third.model_dump()
+
+        elif action == "clear_lower_third":
+            self._lower_third = LowerThirdState(active=False)
+            result["lower_third"] = self._lower_third.model_dump()
+
+        elif action == "set_panic_hide_hud":
+            if payload.get("toggle"):
+                self._panic_hide_hud = not self._panic_hide_hud
+            elif "hidden" in payload and payload["hidden"] is not None:
+                self._panic_hide_hud = bool(payload["hidden"])
+            else:
+                self._panic_hide_hud = not self._panic_hide_hud
+            if self._replay_api is not None and hasattr(self._replay_api, "set_clean_feed"):
+                try:
+                    await asyncio.to_thread(self._replay_api.set_clean_feed, self._panic_hide_hud)
+                except Exception as exc:
+                    logger.debug("ReplayAPI set_clean_feed warning: %s", exc)
+            result["panic_hide_hud"] = self._panic_hide_hud
+
+        elif action == "set_fog_of_war":
+            mode_val = str(payload.get("mode") or "all").strip().lower()
+            if mode_val not in ("all", "blue", "red"):
+                return {"ok": False, "error": f"Invalid fog_of_war mode: {mode_val}"}
+            self._fog_of_war = mode_val
+            if self._replay_api is not None and hasattr(self._replay_api, "set_fog_of_war"):
+                try:
+                    await asyncio.to_thread(self._replay_api.set_fog_of_war, mode_val)
+                except Exception as exc:
+                    logger.debug("ReplayAPI set_fog_of_war warning: %s", exc)
+            result["fog_of_war"] = self._fog_of_war
+
+        elif action == "update_sponsors":
+            raw_sponsors = payload.get("sponsors")
+            if isinstance(raw_sponsors, list):
+                cleaned_sponsors: List[SponsorItem] = []
+                for item in raw_sponsors:
+                    if isinstance(item, dict) and str(item.get("name") or "").strip():
+                        cleaned_sponsors.append(SponsorItem.model_validate(item))
+                self.config.sponsors = cleaned_sponsors
+                self._state.config = self.config
+            if payload.get("persist"):
+                try:
+                    self._persist_match_config()
+                    result["persisted"] = True
+                except Exception as exc:
+                    result["persist_error"] = str(exc)
+            result["sponsors"] = [s.model_dump() for s in self.config.sponsors]
+
+        elif action == "set_draft_audio":
+            if "enabled" in payload and payload["enabled"] is not None:
+                self.config.features.draft_voice_lines = bool(payload["enabled"])
+                await self._apply_features_live(self.config.features)
+            if "volume" in payload and payload["volume"] is not None:
+                try:
+                    self.config.draft_vo_volume = round(max(0.0, min(1.0, float(payload["volume"]))), 3)
+                except (TypeError, ValueError):
+                    pass
+            self._state.config = self.config
+            if payload.get("persist"):
+                try:
+                    self._persist_match_config()
+                    result["persisted"] = True
+                except Exception as exc:
+                    result["persist_error"] = str(exc)
+            result["draft_voice_lines"] = self.config.features.draft_voice_lines
+            result["draft_vo_volume"] = self.config.draft_vo_volume
+
+        elif action == "twitch_prediction_control":
+            op = str(payload.get("op") or "status").strip().lower()
+            if "enabled" in payload and payload["enabled"] is not None:
+                en = bool(payload["enabled"])
+                self.config.twitch_predictions_enabled = en
+                self._twitch_predictions.configure(enabled=en)
+            if any(k in payload for k in ("client_id", "access_token", "broadcaster_id")):
+                self._twitch_predictions.configure(
+                    client_id=payload.get("client_id"),
+                    access_token=payload.get("access_token"),
+                    broadcaster_id=payload.get("broadcaster_id"),
+                )
+            if op == "create":
+                title = str(
+                    payload.get("title")
+                    or f"Game {self.config.game_number}: {self.config.blue_team.tag} vs {self.config.red_team.tag}"
+                )
+                outcomes = payload.get("outcomes") or [self.config.blue_team.name, self.config.red_team.name]
+                pred_res = await self._twitch_predictions.create_prediction(
+                    title,
+                    outcomes,
+                    prediction_window_s=int(payload.get("prediction_window_s") or 120),
+                )
+                result.update(pred_res)
+            elif op == "resolve":
+                pred_res = await self._twitch_predictions.resolve_prediction(
+                    winner_index=payload.get("winner_index"),
+                    winner_side=payload.get("winner_side"),
+                )
+                result.update(pred_res)
+            elif op == "cancel":
+                pred_res = await self._twitch_predictions.cancel_prediction()
+                result.update(pred_res)
+            result["twitch_prediction"] = self._twitch_predictions.status()
+
+        elif action == "force_leaderboard":
+            kind = str(payload.get("kind") or "leaderboard_vision").strip().lower()
+            if self.director is not None:
+                dir_res = self.director.handle_command(cmd)
+                result.update(dir_res)
+                self._state.slots = self.director.scheduler.slots
+                self._state.director_metrics.manual_override = self.director.scheduler._manual_override_label
+            else:
+                if kind in ("auto", "clear", "none", "scoreboard"):
+                    self._state.slots.bottom_dock.kind = "scoreboard"
+                    self._state.slots.bottom_dock.manual_override = False
+                else:
+                    self._state.slots.bottom_dock.kind = kind
+                    self._state.slots.bottom_dock.manual_override = True
+                result["kind"] = kind
+
         self._attach_runtime_statuses(self._state)
         await self.ws_hub.broadcast_state(self._state)
         return result
@@ -4699,6 +4984,16 @@ class BroadcastServerApp:
                 clip_fname,
                 range_header=headers.get("range"),
             )
+
+        if raw_path.startswith("/api/vo/") and method in ("GET", "HEAD"):
+            vo_rel = raw_path[len("/api/vo/") :]
+            return await self._serve_champ_vo(vo_rel, range_header=headers.get("range"))
+
+        if norm_path == "/api/runes" and method in ("GET", "HEAD"):
+            return json_response({"ok": True, "runes": self._get_runes_map_safe()})
+
+        if norm_path == "/api/integrations/bitfocus-profile" and method in ("GET", "HEAD"):
+            return self._serve_bitfocus_profile()
 
         if norm_path == "/api/teams" and method in ("GET", "HEAD"):
             try:
@@ -5068,6 +5363,73 @@ class BroadcastServerApp:
                     fallback_content_type="video/mp4",
                 )
         return text_response(f"Clip not found: {cleaned}\n", status=404)
+
+    def _get_runes_map_safe(self) -> Dict[str, str]:
+        """Return rune/tree name -> icon URL map from ddragon_cache (with safe offline fallback)."""
+        try:
+            from broadcast.server import ddragon_cache
+
+            fn = getattr(ddragon_cache, "get_runes_map", None)
+            if callable(fn):
+                res = fn()
+                if isinstance(res, dict) and res:
+                    return {str(k).lower(): str(v) for k, v in res.items()}
+        except Exception as exc:
+            logger.debug("get_runes_map warning: %s", exc)
+        return {
+            "precision": "https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/7201_Precision.png",
+            "domination": "https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/7200_Domination.png",
+            "sorcery": "https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/7202_Sorcery.png",
+            "resolve": "https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/7204_Resolve.png",
+            "inspiration": "https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/7203_Whimsy.png",
+        }
+
+    async def _serve_champ_vo(
+        self, rel_path: str, *, range_header: Optional[str] = None
+    ) -> HttpResponse:
+        """Stream CommunityDragon pick/ban champion voice line .ogg via GET /api/vo/<pick|ban>/<champ_key>."""
+        cleaned = rel_path.replace("\\", "/").strip("/")
+        parts = [p for p in cleaned.split("/") if p]
+        if len(parts) != 2 or any(".." in p or "\x00" in p or ":" in p for p in parts):
+            return text_response("Invalid VO path\n", status=400)
+        kind, champ_raw = parts[0].lower(), parts[1]
+        if kind not in ("pick", "ban"):
+            return text_response("VO kind must be pick or ban\n", status=400)
+        champ_clean = Path(champ_raw).stem
+        if not champ_clean:
+            return text_response("Missing champion key\n", status=400)
+        try:
+            from broadcast.server import ddragon_cache
+
+            fn = getattr(ddragon_cache, "ensure_champ_vo", None)
+            if callable(fn):
+                vo_path = await asyncio.to_thread(fn, champ_clean, kind=kind)
+                if vo_path is not None and Path(vo_path).is_file():
+                    return self._file_response(
+                        Path(vo_path),
+                        cache_control="public, max-age=86400",
+                        range_header=range_header,
+                        fallback_content_type="audio/ogg",
+                    )
+        except Exception as exc:
+            logger.debug("ensure_champ_vo warning (%s/%s): %s", kind, champ_clean, exc)
+        return text_response(f"Champion VO not available: {kind}/{champ_clean}\n", status=404)
+
+    def _serve_bitfocus_profile(self) -> HttpResponse:
+        """Download ready-to-import Bitfocus Companion / Stream Deck preset JSON."""
+        profile_path = self.worktree_root / "obs" / "bitfocus_companion_profile.json"
+        if not profile_path.is_file():
+            return json_response({"ok": False, "error": "Bitfocus profile not found"}, status=404)
+        data = profile_path.read_bytes()
+        return HttpResponse(
+            status=200,
+            body=data,
+            content_type="application/json; charset=utf-8",
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Disposition": 'attachment; filename="shark_broadcast_bitfocus_companion.json"',
+            },
+        )
 
     def _serve_montage_media(
         self,

@@ -6,9 +6,11 @@
 import {
   BroadcastClient,
   animateNumber,
+  champDisplayName,
   champIconUrl,
   drakeCssClass,
   drakeFullName,
+  ensureRunesMapLoaded,
   escapeHtml,
   featureOn,
   fmtCdShort,
@@ -20,6 +22,8 @@ import {
   renderLeagueCrestHtml,
   renderTeamLogoHtml,
   roleLetter,
+  roleShort,
+  runeIconUrl,
   safeImgHtml,
   sanitizeBroadcastText,
   seriesWinNeed,
@@ -33,6 +37,8 @@ import {
   svgTurretIcon,
   triggerStinger,
   ultIconUrl,
+  updateLowerThird,
+  updateSponsorBug,
 } from '/ui/shared.js';
 
 const params = new URLSearchParams(window.location.search);
@@ -49,12 +55,14 @@ let currentTopRightKind = '';
 let prevBlueKills = null;
 let prevRedKills = null;
 let sb10Initialized = false;
+let sidebarsInitialized = false;
 let questsInitialized = false;
 let tfDomInitialized = false;
 let pfDomInitialized = false;
 let staticIconsInitialized = false;
 let lastGoldGraphSig = '';
 let lastPostFightSig = '';
+let lastLeaderboardSig = '';
 const prevTfHp = {};
 const prevTfUlt = {};
 
@@ -514,6 +522,7 @@ function ensureStandardScoreboardDom() {
         </div>
         <div class="sb10-portrait">
           <div data-sb-port="${key}" style="width:100%;height:100%;"></div>
+          <span class="sb10-rune-pip" data-sb-rune="${key}"></span>
           <span class="sb10-lvl tabular" data-sb-lvl="${key}">1</span>
           <span class="sb10-dead-timer tabular" data-sb-dead="${key}"></span>
         </div>
@@ -575,6 +584,16 @@ function renderStandardScoreboard(frame, config) {
     if (portEl && portEl.dataset.sig !== champSig) {
       portEl.dataset.sig = champSig;
       portEl.innerHTML = safeImgHtml(champIconUrl(p.champion, p.champion_key), p.champion);
+    }
+
+    // Keystone micro-icon badge
+    const runeEl = document.querySelector(`[data-sb-rune="${key}"]`);
+    if (runeEl) {
+      const rUrl = runeIconUrl(p.keystone || p.primary_rune_tree, p.keystone_icon);
+      if (runeEl.dataset.sig !== rUrl) {
+        runeEl.dataset.sig = rUrl;
+        runeEl.innerHTML = rUrl ? `<img src="${escapeHtml(rUrl)}" alt="${escapeHtml(p.keystone || 'Rune')}" onerror="this.remove()">` : '';
+      }
     }
 
     // Level & respawn
@@ -1199,9 +1218,26 @@ function renderChampionFocusPanel(frame, config, camera) {
   if (el('cfStatCrit')) el('cfStatCrit').textContent = `${critVal}%`;
   if (el('cfStatMs')) el('cfStatMs').textContent = String(msVal);
 
-  // Footer KDA, CS & Summoners
+  // Footer KDA, CS, Runes & Summoners
   if (el('cfKda')) el('cfKda').textContent = `${p.kills ?? 0}/${p.deaths ?? 0}/${p.assists ?? 0}`;
   if (el('cfCs')) el('cfCs').textContent = `${p.cs ?? 0} CS`;
+
+  const ksEl = el('cfRuneKeystone');
+  if (ksEl) {
+    const ksUrl = runeIconUrl(p.keystone || p.primary_rune_tree, p.keystone_icon);
+    if (ksEl.dataset.sig !== ksUrl) {
+      ksEl.dataset.sig = ksUrl;
+      ksEl.innerHTML = ksUrl ? `<img src="${escapeHtml(ksUrl)}" alt="${escapeHtml(p.keystone || 'Keystone')}" onerror="this.remove()">` : '';
+    }
+  }
+  const secEl = el('cfRuneSecondary');
+  if (secEl) {
+    const secUrl = runeIconUrl(p.secondary_rune_tree, p.secondary_rune_icon);
+    if (secEl.dataset.sig !== secUrl) {
+      secEl.dataset.sig = secUrl;
+      secEl.innerHTML = secUrl ? `<img src="${escapeHtml(secUrl)}" alt="${escapeHtml(p.secondary_rune_tree || 'Secondary')}" onerror="this.remove()">` : '';
+    }
+  }
 
   const summs = Array.isArray(p.summs) ? p.summs : [];
   for (let sIdx = 0; sIdx < 2; sIdx += 1) {
@@ -1282,6 +1318,417 @@ function renderPlayerCamCards(frame, config) {
 }
 
 /* ==========================================================================
+   PRO BROADCAST UPGRADES: CUSTOM SIDEBARS, POPUPS, INHIBITORS, KILLFEED,
+   MULTIKILL, OBJECTIVE SPAWN BANNER & MULTI-TAB LULL LEADERBOARDS
+   ========================================================================== */
+function ensureCustomSidebarsDom() {
+  if (sidebarsInitialized) return;
+  sidebarsInitialized = true;
+  const buildSide = (side) => {
+    let html = '';
+    for (let i = 0; i < 5; i += 1) {
+      const k = `${side}-${i}`;
+      html += `
+        <div class="csb-card" data-csb-card="${k}">
+          <div class="csb-top">
+            <div class="csb-port-wrap">
+              <div class="csb-port" data-csb-port="${k}"></div>
+              <span class="csb-lvl tabular" data-csb-lvl="${k}">1</span>
+              <span class="csb-dead-num tabular" data-csb-dead="${k}"></span>
+            </div>
+            <span class="csb-rune" data-csb-rune="${k}"></span>
+          </div>
+          <div class="csb-mid-row">
+            <span class="csb-ult-diamond" data-csb-ult="${k}" title="Ultimate Ready"></span>
+            <div class="csb-summs">
+              <div class="csb-summ" data-csb-summ="${k}-0"></div>
+              <div class="csb-summ" data-csb-summ="${k}-1"></div>
+            </div>
+          </div>
+          <div class="csb-bars">
+            <div class="csb-hp-track"><div class="csb-hp-fill ${side}" data-csb-hp="${k}" style="width:100%;"></div></div>
+            <div class="csb-mana-track"><div class="csb-mana-fill" data-csb-mana="${k}" style="width:100%;"></div></div>
+          </div>
+          <div class="csb-popup-slot" data-csb-popup="${k}"></div>
+        </div>
+      `;
+    }
+    return html;
+  };
+  if (el('sidebarBlue')) el('sidebarBlue').innerHTML = buildSide('blue');
+  if (el('sidebarRed')) el('sidebarRed').innerHTML = buildSide('red');
+}
+
+function renderCustomSidebars(frame, config, portraitPopups = []) {
+  const show = featureOn(config, 'custom_sidebars');
+  const canvas = el('overlayCanvas');
+  const sbB = el('sidebarBlue');
+  const sbR = el('sidebarRed');
+  if (canvas) canvas.classList.toggle('has-sidebars', show);
+  if (sbB) sbB.classList.toggle('hidden', !show);
+  if (sbR) sbR.classList.toggle('hidden', !show);
+  if (!show) return;
+
+  ensureCustomSidebarsDom();
+  const blues = sortTeamPlayers(frame.players, 'blue');
+  const reds = sortTeamPlayers(frame.players, 'red');
+  const tGame = Number(frame.t_game_s || 0);
+  const activePopups = (Array.isArray(portraitPopups) ? portraitPopups : []).filter(
+    (pp) => pp && (!pp.expires_at_s || pp.expires_at_s >= tGame)
+  );
+
+  const patchSide = (list, side) => {
+    for (let i = 0; i < 5; i += 1) {
+      const p = list[i];
+      const k = `${side}-${i}`;
+      const card = document.querySelector(`[data-csb-card="${k}"]`);
+      if (!card) continue;
+      if (!p) {
+        card.style.visibility = 'hidden';
+        continue;
+      }
+      card.style.visibility = 'visible';
+      const isDead = Boolean(p.is_dead);
+      card.classList.toggle('dead', isDead);
+
+      const portEl = document.querySelector(`[data-csb-port="${k}"]`);
+      const cSig = `${p.champion || ''}|${p.champion_key || ''}`;
+      if (portEl && portEl.dataset.sig !== cSig) {
+        portEl.dataset.sig = cSig;
+        portEl.innerHTML = safeImgHtml(champIconUrl(p.champion, p.champion_key), p.champion);
+      }
+
+      const lvlEl = document.querySelector(`[data-csb-lvl="${k}"]`);
+      if (lvlEl) lvlEl.textContent = String(p.level || 1);
+
+      const deadEl = document.querySelector(`[data-csb-dead="${k}"]`);
+      if (deadEl) {
+        const rem = Math.ceil(Number(p.respawn_s || 0));
+        deadEl.textContent = isDead && rem > 0 ? String(rem) : '';
+        deadEl.classList.toggle('has-timer', isDead && rem > 0);
+      }
+
+      const runeEl = document.querySelector(`[data-csb-rune="${k}"]`);
+      if (runeEl) {
+        const rUrl = runeIconUrl(p.keystone || p.primary_rune_tree, p.keystone_icon);
+        if (runeEl.dataset.sig !== rUrl) {
+          runeEl.dataset.sig = rUrl;
+          runeEl.innerHTML = rUrl ? `<img src="${escapeHtml(rUrl)}" alt="${escapeHtml(p.keystone || '')}" onerror="this.remove()">` : '';
+        }
+      }
+
+      const ultEl = document.querySelector(`[data-csb-ult="${k}"]`);
+      if (ultEl) {
+        const ultUp = Boolean(p.ult_ready) && Number(p.level || 1) >= 6 && !isDead;
+        ultEl.classList.toggle('ready', ultUp);
+      }
+
+      const summs = Array.isArray(p.summs) ? p.summs : [];
+      for (let sIdx = 0; sIdx < 2; sIdx += 1) {
+        const sEl = document.querySelector(`[data-csb-summ="${k}-${sIdx}"]`);
+        if (!sEl) continue;
+        const s = summs[sIdx];
+        if (!s) {
+          if (sEl.dataset.sig !== '') {
+            sEl.dataset.sig = '';
+            sEl.innerHTML = '';
+          }
+          sEl.classList.remove('on-cd');
+          continue;
+        }
+        const sSig = `${s.name || ''}|${s.icon_key || ''}`;
+        if (sEl.dataset.sig !== sSig) {
+          sEl.dataset.sig = sSig;
+          sEl.innerHTML = safeImgHtml(spellIconUrl(s.name, s.icon_key), s.name);
+        }
+        sEl.classList.toggle('on-cd', !s.ready);
+      }
+
+      const hpPct = isDead ? 0 : Math.max(0, Math.min(100, Math.round((p.hp_pct ?? 1) * 100)));
+      const hpEl = document.querySelector(`[data-csb-hp="${k}"]`);
+      if (hpEl) {
+        hpEl.style.width = `${hpPct}%`;
+        hpEl.classList.toggle('low', hpPct > 18 && hpPct <= 35);
+        hpEl.classList.toggle('crit', hpPct > 0 && hpPct <= 18);
+      }
+
+      const rType = String(p.resource_type || 'mana').toLowerCase();
+      const noRes = rType === 'none' || Number(p.mana_max) === 0;
+      const mpPct = isDead || noRes ? 0 : Math.max(0, Math.min(100, Math.round((p.mana_pct ?? 1) * 100)));
+      const mpEl = document.querySelector(`[data-csb-mana="${k}"]`);
+      if (mpEl) {
+        mpEl.style.width = `${mpPct}%`;
+        mpEl.className = `csb-mana-fill ${rType}`;
+      }
+
+      // Portrait Popup matching this player slot
+      const popSlot = document.querySelector(`[data-csb-popup="${k}"]`);
+      if (popSlot) {
+        const match = activePopups.find(
+          (pp) =>
+            String(pp.team || '').toLowerCase() === side &&
+            (Number(pp.slot) === Number(p.slot) || Number(pp.slot) === i || Number(pp.slot) === (side === 'red' ? i + 5 : i))
+        );
+        const popSig = match ? `${match.popup_id}|${match.title}|${match.icon_url || match.item_id || match.level || ''}` : '';
+        if (popSlot.dataset.sig !== popSig) {
+          popSlot.dataset.sig = popSig;
+          if (!match) {
+            popSlot.innerHTML = '';
+          } else {
+            const isLvl = match.kind === 'level';
+            const icoUrl = match.icon_url || (match.item_id ? itemIconUrl(match.item_id) : '');
+            const icoHtml = isLvl
+              ? `<span>L${escapeHtml(match.level || '')}</span>`
+              : icoUrl
+              ? safeImgHtml(icoUrl, match.title, '★')
+              : '<span>★</span>';
+            popSlot.innerHTML = `
+              <div class="csb-popup-pill ${isLvl ? 'level' : 'item'}">
+                <div class="csb-popup-ico">${icoHtml}</div>
+                <div class="csb-popup-copy">
+                  <div class="csb-popup-title">${escapeHtml(sanitizeBroadcastText(match.title || ''))}</div>
+                  ${match.subtitle ? `<div class="csb-popup-sub">${escapeHtml(sanitizeBroadcastText(match.subtitle))}</div>` : ''}
+                </div>
+              </div>
+            `;
+          }
+        }
+      }
+    }
+  };
+
+  patchSide(blues, 'blue');
+  patchSide(reds, 'red');
+}
+
+function renderInhibitors(inhibitors, config, frame) {
+  const bar = el('inhibitorBar');
+  if (!bar) return false;
+  const list = featureOn(config, 'inhibitor_timers') && Array.isArray(inhibitors)
+    ? inhibitors.filter((x) => x && Number(x.remaining_s || 0) > 0)
+    : [];
+  if (!list.length) {
+    bar.classList.remove('visible');
+    if (bar.dataset.sig !== '') {
+      bar.dataset.sig = '';
+      bar.innerHTML = '';
+    }
+    return false;
+  }
+  bar.classList.add('visible');
+  const bTag = frame.blue?.tag || config.blue_team?.tag || 'BLU';
+  const rTag = frame.red?.tag || config.red_team?.tag || 'RED';
+  const sig = JSON.stringify(list.map((x) => [x.team, x.lane, Math.ceil(Number(x.remaining_s || 0)), Boolean(x.respawning_soon)]));
+  if (bar.dataset.sig === sig) return true;
+  bar.dataset.sig = sig;
+  const chips = list
+    .map((x) => {
+      const side = x.team === 'red' ? 'red' : 'blue';
+      const soon = Boolean(x.respawning_soon) || Number(x.remaining_s || 0) <= 15;
+      return `
+        <span class="inhib-chip ${side} ${soon ? 'soon' : ''} tabular">
+          <span>${escapeHtml(side === 'blue' ? bTag : rTag)} ${escapeHtml(String(x.lane || '').toUpperCase())}</span>
+          <span>${fmtClock(x.remaining_s)}</span>
+        </span>
+      `;
+    })
+    .join('');
+  bar.innerHTML = `<span class="inhib-group-lbl">INHIBITORS</span>${chips}`;
+  return true;
+}
+
+function renderObjSpawnBanner(banner, config, inhibVisible) {
+  const node = el('objSpawnBanner');
+  if (!node) return false;
+  const enabled = featureOn(config, 'objective_spawn_banners');
+  const active = Boolean(enabled && banner && banner.label);
+  node.classList.toggle('visible', active);
+  node.classList.toggle('below-inhib', Boolean(inhibVisible));
+  if (!active) return false;
+  const lbl = sanitizeBroadcastText(banner.label || '', { allowWpa: false });
+  if (node.dataset.sig === lbl) return true;
+  node.dataset.sig = lbl;
+  node.innerHTML = `<span class="osb-dot"></span><span class="osb-label tabular">${escapeHtml(lbl)}</span>`;
+  return true;
+}
+
+function renderMultikillBanner(banner, inhibVisible = false, spawnVisible = false) {
+  const node = el('multikillBanner');
+  if (!node) return;
+  const active = Boolean(banner && banner.title);
+  node.classList.toggle('visible', active);
+  node.classList.toggle('below-both', Boolean(inhibVisible && spawnVisible));
+  node.classList.toggle('below-spawn', Boolean(!inhibVisible && spawnVisible));
+  node.classList.toggle('below-inhib', Boolean(inhibVisible && !spawnVisible));
+  if (!active) return;
+  const side = banner.team === 'red' ? 'red' : 'blue';
+  const streak = Number(banner.kill_streak || 2);
+  node.classList.toggle('blue', side === 'blue');
+  node.classList.toggle('red', side === 'red');
+  node.classList.toggle('penta', streak >= 5);
+  const sig = `${banner.title}|${banner.killer_name}|${banner.killer_champ}|${side}|${streak}`;
+  if (node.dataset.sig === sig) return;
+  node.dataset.sig = sig;
+  const champDisp = champDisplayName(banner.killer_champ || '');
+  node.innerHTML = `
+    <div class="mk-port">${safeImgHtml(champIconUrl(banner.killer_champ, banner.killer_champ_key), champDisp)}</div>
+    <div>
+      <div class="mk-title">${escapeHtml(String(banner.title).toUpperCase())}</div>
+      <div class="mk-sub">${escapeHtml(banner.killer_name || 'Player')}${champDisp ? ` · ${escapeHtml(champDisp)}` : ''}</div>
+    </div>
+  `;
+}
+
+function renderKillfeed(killfeed, config, topRightVisible) {
+  const rail = el('killfeedRail');
+  if (!rail) return;
+  rail.classList.toggle('below-card', Boolean(topRightVisible));
+  const enabled = featureOn(config, 'killfeed');
+  const entries = enabled && Array.isArray(killfeed) ? killfeed.slice(-4) : [];
+  const sig = JSON.stringify(entries.map((e) => [e.event_id, e.killer_name, e.victim_name, e.kill_streak]));
+  if (rail.dataset.sig === sig) return;
+  rail.dataset.sig = sig;
+  if (!entries.length) {
+    rail.innerHTML = '';
+    return;
+  }
+  const streakLabels = { 2: '2×', 3: '3×', 4: '4×', 5: 'PENTA' };
+  rail.innerHTML = entries
+    .map((e) => {
+      const kSide = e.killer_team === 'red' ? 'red' : e.killer_team === 'blue' ? 'blue' : '';
+      const vSide = kSide === 'blue' ? 'red' : kSide === 'red' ? 'blue' : '';
+      const assists = Array.isArray(e.assister_champs) && e.assister_champs.length
+        ? `<div class="kf-assists">${e.assister_champs.slice(0, 4).map((c) => `<span class="kf-assist-port">${safeImgHtml(champIconUrl(c), c)}</span>`).join('')}</div>`
+        : '';
+      const streak = Number(e.kill_streak || 1) >= 2
+        ? `<span class="kf-streak">${streakLabels[Number(e.kill_streak)] || `${e.kill_streak}×`}</span>`
+        : '';
+      return `
+        <div class="kf-row ${kSide}">
+          ${assists}
+          <div class="kf-port">${safeImgHtml(champIconUrl(e.killer_champ), e.killer_champ)}</div>
+          <span class="kf-name ${kSide}">${escapeHtml(e.killer_name || '')}</span>
+          ${streak}
+          <span class="kf-sword">⚔</span>
+          <span class="kf-name ${vSide}">${escapeHtml(e.victim_name || '')}</span>
+          <div class="kf-port">${safeImgHtml(champIconUrl(e.victim_champ), e.victim_champ)}</div>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+function renderLeaderboard(dockKind, dockData, frame, config) {
+  const data = dockData || {};
+  const players = Array.isArray(frame.players) ? frame.players : [];
+  const durMin = Math.max(1, Number(frame.t_game_s || 60) / 60);
+
+  if (dockKind === 'leaderboard_role_gold') {
+    const blues = sortTeamPlayers(players, 'blue');
+    const reds = sortTeamPlayers(players, 'red');
+    const rows = Array.isArray(data.rows) && data.rows.length
+      ? data.rows
+      : ROLE_ORDER.map((r, i) => {
+          const b = blues[i] || {};
+          const rd = reds[i] || {};
+          const bg = Number(b.gold_est ?? b.gold ?? 0);
+          const rg = Number(rd.gold_est ?? rd.gold ?? 0);
+          return {
+            role: r,
+            blue_name: b.display_name || '—',
+            blue_champ: b.champion || '',
+            blue_champ_key: b.champion_key || '',
+            blue_gold: bg,
+            red_name: rd.display_name || '—',
+            red_champ: rd.champion || '',
+            red_champ_key: rd.champion_key || '',
+            red_gold: rg,
+            diff: bg - rg,
+          };
+        });
+    const sig = JSON.stringify(['role_gold', rows.map((r) => [r.role, Math.round(r.diff || 0), r.blue_champ, r.red_champ])]);
+    if (sig === lastLeaderboardSig) return;
+    lastLeaderboardSig = sig;
+    el('lbEyebrow').textContent = 'ROLE-BY-ROLE ECONOMY';
+    el('lbTitle').textContent = sanitizeBroadcastText(data.title || 'GOLD DIFFERENCE BY ROLE');
+    el('lbMetricBadge').textContent = data.metric || 'GOLD DIFF BY ROLE';
+    const maxDiff = Math.max(1000, ...rows.map((r) => Math.abs(Number(r.diff || 0))));
+    el('lbBody').innerHTML = rows
+      .slice(0, 5)
+      .map((r) => {
+        const diff = Number(r.diff || 0);
+        const pct = Math.min(100, (Math.abs(diff) / maxDiff) * 100);
+        const bW = diff > 0 ? pct : 0;
+        const rW = diff < 0 ? pct : 0;
+        const diffCol = diff > 250 ? 'var(--blue-bright)' : diff < -250 ? 'var(--red-bright)' : 'var(--text-secondary)';
+        return `
+          <div class="lb-role-row">
+            <div class="lb-role-side blue">
+              <div class="lb-port">${safeImgHtml(champIconUrl(r.blue_champ, r.blue_champ_key), r.blue_champ)}</div>
+              <span class="lb-pname">${escapeHtml(r.blue_name)}</span>
+              <span class="tabular" style="margin-left:auto;font-size:12px;font-weight:700;color:var(--text-secondary);">${fmtGold(r.blue_gold)}</span>
+            </div>
+            <div class="lb-role-bar-half blue"><div class="lb-role-fill blue" style="width:${bW.toFixed(1)}%;"></div></div>
+            <div class="lb-role-badge tabular" style="color:${diffCol};">${escapeHtml(roleShort(r.role))}<br><span style="font-size:10px;">${escapeHtml(fmtGoldDelta(diff))}</span></div>
+            <div class="lb-role-bar-half red"><div class="lb-role-fill red" style="width:${rW.toFixed(1)}%;"></div></div>
+            <div class="lb-role-side red">
+              <div class="lb-port">${safeImgHtml(champIconUrl(r.red_champ, r.red_champ_key), r.red_champ)}</div>
+              <span class="lb-pname">${escapeHtml(r.red_name)}</span>
+              <span class="tabular" style="margin-right:auto;font-size:12px;font-weight:700;color:var(--text-secondary);">${fmtGold(r.red_gold)}</span>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+    return;
+  }
+
+  const isVision = dockKind === 'leaderboard_vision';
+  const rows = Array.isArray(data.rows) && data.rows.length
+    ? data.rows.slice(0, 5)
+    : [...players]
+        .map((p) => {
+          const val = isVision ? Number(p.ward_score || 0) : Number(((p.cs || 0) / durMin).toFixed(1));
+          return {
+            team: p.team,
+            display_name: p.display_name || 'Player',
+            champion: p.champion || '',
+            champion_key: p.champion_key || '',
+            value: val,
+            display: isVision ? `${Math.round(val)} VS` : `${p.cs || 0} (${val.toFixed(1)}/m)`,
+          };
+        })
+        .sort((a, b) => Number(b.value || 0) - Number(a.value || 0))
+        .slice(0, 5);
+
+  const sig = JSON.stringify([dockKind, rows.map((r) => [r.display_name, r.value, r.display])]);
+  if (sig === lastLeaderboardSig) return;
+  lastLeaderboardSig = sig;
+  el('lbEyebrow').textContent = isVision ? 'MAP CONTROL LEADERS' : 'FARM EFFICIENCY LEADERS';
+  el('lbTitle').textContent = sanitizeBroadcastText(data.title || (isVision ? 'TOP 5 VISION SCORE' : 'TOP 5 CS PER MINUTE'));
+  el('lbMetricBadge').textContent = data.metric || (isVision ? 'WARD SCORE' : 'CS / MIN');
+  const maxVal = Math.max(1, ...rows.map((r) => Number(r.value || 0)));
+  el('lbBody').innerHTML = rows
+    .map((r, i) => {
+      const side = r.team === 'red' ? 'red' : 'blue';
+      const pct = Math.max(6, Math.min(100, (Number(r.value || 0) / maxVal) * 100));
+      return `
+        <div class="lb-rank-row ${side}">
+          <span class="lb-rank-num tabular">#${i + 1}</span>
+          <div class="lb-port">${safeImgHtml(champIconUrl(r.champion, r.champion_key), r.champion)}</div>
+          <div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+            <span class="lb-pname">${escapeHtml(r.display_name)}</span>
+            <span class="lb-pchamp">${escapeHtml(champDisplayName(r.champion))}</span>
+          </div>
+          <div class="lb-bar-track"><div class="lb-bar-fill ${side}" style="width:${pct.toFixed(1)}%;"></div></div>
+          <span class="lb-val tabular">${escapeHtml(r.display || String(r.value || 0))}</span>
+        </div>
+      `;
+    })
+    .join('');
+}
+
+/* ==========================================================================
    MASTER RENDER TICK
    ========================================================================== */
 function setBottomDockView(kind) {
@@ -1290,13 +1737,17 @@ function setBottomDockView(kind) {
     teamfight: 'viewTeamfight',
     post_fight: 'viewPostFight',
     gold_graph: 'viewGoldGraph',
+    leaderboard_vision: 'viewLeaderboard',
+    leaderboard_cs: 'viewLeaderboard',
+    leaderboard_role_gold: 'viewLeaderboard',
   };
   const resolved = mapping[kind] ? kind : 'scoreboard';
   const changed = resolved !== currentDockKind;
   currentDockKind = resolved;
   const targetId = mapping[resolved];
-  for (const id of Object.values(mapping)) {
-    el(id).classList.toggle('active', id === targetId);
+  for (const id of new Set(Object.values(mapping))) {
+    const node = el(id);
+    if (node) node.classList.toggle('active', id === targetId);
   }
   if (changed && resolved === 'teamfight') {
     triggerClassPulse(el('tfWrap'), 'engage-flash', 660);
@@ -1319,6 +1770,10 @@ function render(state) {
   const slots = state.slots || {};
   let dockKind = slots.bottom_dock?.kind || 'scoreboard';
 
+  // Panic Hide HUD (Instant clean-feed)
+  const canvas = el('overlayCanvas');
+  if (canvas) canvas.classList.toggle('panic-hidden', Boolean(state.panic_hide_hud));
+
   // Post-fight empty-data guard: never flash an empty damage card
   const fightData = state.last_fight || slots.bottom_dock?.data;
   if (dockKind === 'post_fight' && (!fightData || !Array.isArray(fightData.players) || fightData.players.length === 0)) {
@@ -1332,6 +1787,15 @@ function render(state) {
   renderChampionFocusPanel(frame, config, state.camera);
   renderPlayerCamCards(frame, config);
 
+  // Pro Broadcast Upgrades
+  renderCustomSidebars(frame, config, state.portrait_popups || frame.portrait_popups);
+  const inhibVisible = renderInhibitors(state.inhibitors || frame.inhibitors, config, frame);
+  const spawnVisible = renderObjSpawnBanner(state.objective_spawn_banner, config, inhibVisible);
+  renderMultikillBanner(state.multikill_banner, inhibVisible, spawnVisible);
+  renderKillfeed(state.killfeed || frame.killfeed, config, Boolean(slots.top_right_card && slots.top_right_card.kind));
+  updateLowerThird(el('lowerThird'), state.lower_third);
+  updateSponsorBug(el('sponsorBug'), config.sponsors, featureOn(config, 'sponsor_carousel'));
+
   const dockChanged = setBottomDockView(dockKind);
   if (dockKind === 'scoreboard') {
     renderStandardScoreboard(frame, config);
@@ -1341,6 +1805,8 @@ function render(state) {
     renderPostFight(fightData, frame, dockChanged, config);
   } else if (dockKind === 'gold_graph') {
     renderGoldGraph(state.gold_history, frame, dockChanged, config);
+  } else if (dockKind.startsWith('leaderboard_')) {
+    renderLeaderboard(dockKind, slots.bottom_dock?.data, frame, config);
   }
 
   // Trigger 3-Blade Worlds Stinger Wipe on increment
@@ -1357,5 +1823,6 @@ function render(state) {
   }
 }
 
+ensureRunesMapLoaded();
 const client = new BroadcastClient({ onState: render });
 client.start();

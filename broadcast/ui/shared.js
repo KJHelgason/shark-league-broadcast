@@ -132,6 +132,129 @@ export function spellIconUrl(name, iconKey = null) {
   return `${ASSET_BASE}/spell/${mapped}.png`;
 }
 
+const STATIC_RUNE_ICONS = {
+  precision: 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/7201_Precision.png',
+  domination: 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/7200_Domination.png',
+  sorcery: 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/7202_Sorcery.png',
+  resolve: 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/7204_Resolve.png',
+  inspiration: 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/7203_Whimsy.png',
+  whimsy: 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/7203_Whimsy.png',
+  conqueror: 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Precision/Conqueror/Conqueror.png',
+  'lethal tempo': 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Precision/LethalTempo/LethalTempoTemp.png',
+  'press the attack': 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Precision/PressTheAttack/PressTheAttack.png',
+  'fleet footwork': 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Precision/FleetFootwork/FleetFootwork.png',
+  electrocute: 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Domination/Electrocute/Electrocute.png',
+  'dark harvest': 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Domination/DarkHarvest/DarkHarvest.png',
+  'hail of blades': 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Domination/HailOfBlades/HailOfBlades.png',
+  'arcane comet': 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Sorcery/ArcaneComet/ArcaneComet.png',
+  'summon aery': 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Sorcery/SummonAery/SummonAery.png',
+  'phase rush': 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Sorcery/PhaseRush/PhaseRush.png',
+  'grasp of the undying': 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Resolve/GraspOfTheUndying/GraspOfTheUndying.png',
+  aftershock: 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Resolve/VeteranAftershock/VeteranAftershock.png',
+  guardian: 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Resolve/Guardian/Guardian.png',
+  'glacial augment': 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Inspiration/GlacialAugment/GlacialAugment.png',
+  'first strike': 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Inspiration/FirstStrike/FirstStrike.png',
+  'unsealed spellbook': 'https://ddragon.leagueoflegends.com/cdn/img/perk-images/Styles/Inspiration/UnsealedSpellbook/UnsealedSpellbook.png',
+};
+
+let runtimeRunesMap = { ...STATIC_RUNE_ICONS };
+let runesFetchStarted = false;
+
+export async function ensureRunesMapLoaded() {
+  if (runesFetchStarted) return runtimeRunesMap;
+  runesFetchStarted = true;
+  try {
+    const res = await fetch('/api/runes', { cache: 'force-cache' });
+    if (res.ok) {
+      const data = await res.json();
+      const map = data && typeof data.runes === 'object' ? data.runes : data;
+      if (map && typeof map === 'object') {
+        runtimeRunesMap = { ...STATIC_RUNE_ICONS, ...map };
+      }
+    }
+  } catch {
+    // Offline or endpoint warming up — static fallback remains active
+  }
+  return runtimeRunesMap;
+}
+
+export function runeIconUrl(name, explicitUrl = null) {
+  if (explicitUrl && typeof explicitUrl === 'string' && /^(\/|https?:\/\/)/i.test(explicitUrl.trim())) {
+    return explicitUrl.trim();
+  }
+  if (!name) return '';
+  const low = String(name).trim().toLowerCase();
+  return runtimeRunesMap[low] || STATIC_RUNE_ICONS[low] || '';
+}
+
+/**
+ * Renders the animated Worlds Caster Lower-Third banner (Live, Pre-Game, Break).
+ */
+export function updateLowerThird(node, lowerThird) {
+  if (!node) return;
+  const lt = lowerThird || {};
+  const nowS = Date.now() / 1000;
+  const expired = lt.expires_at_wall > 0 && nowS > Number(lt.expires_at_wall);
+  const active = Boolean(lt.active && !expired && (lt.title || lt.subtitle));
+  const accent = lt.accent === 'blue' || lt.accent === 'red' ? lt.accent : 'gold';
+
+  node.classList.toggle('visible', active);
+  node.classList.remove('accent-gold', 'accent-blue', 'accent-red');
+  node.classList.add(`accent-${accent}`);
+  if (!active) return;
+
+  const title = sanitizeBroadcastText(lt.title || '', { allowWpa: false });
+  const sub = sanitizeBroadcastText(lt.subtitle || '', { allowWpa: false });
+  const sig = `${accent}|${title}|${sub}`;
+  if (node.dataset.sig === sig) return;
+  node.dataset.sig = sig;
+  node.innerHTML = `
+    <div class="lt-accent-bar"></div>
+    <div class="lt-content">
+      <div class="lt-eyebrow">LIVE BROADCAST</div>
+      <div class="lt-title">${escapeHtml(title)}</div>
+      ${sub ? `<div class="lt-sub">${escapeHtml(sub)}</div>` : ''}
+    </div>
+  `;
+}
+
+/**
+ * Renders a subtle 12-second rotating Sponsor Carousel corner bug.
+ */
+export function updateSponsorBug(node, sponsors, enabled = true) {
+  if (!node) return;
+  const list = Array.isArray(sponsors)
+    ? sponsors.filter((s) => s && (String(s.name || '').trim() || String(s.logo_url || '').trim()))
+    : [];
+  if (!enabled || !list.length) {
+    node.classList.remove('visible');
+    return;
+  }
+  node.classList.add('visible');
+  const idx = Math.floor(Date.now() / 12000) % list.length;
+  const item = list[idx];
+  const name = sanitizeBroadcastText(item.name || '', { allowWpa: false });
+  const tag = sanitizeBroadcastText(item.tagline || '', { allowWpa: false });
+  const logo = String(item.logo_url || '').trim();
+  const sig = `${idx}|${name}|${tag}|${logo}|${list.length}`;
+  if (node.dataset.sig === sig) return;
+  node.dataset.sig = sig;
+  node.classList.remove('sponsor-swap');
+  void node.offsetWidth;
+  node.classList.add('sponsor-swap');
+  const logoHtml = logo
+    ? `<img class="sp-logo" src="${escapeHtml(logo)}" alt="${escapeHtml(name)}" onerror="this.style.display='none'">`
+    : '';
+  node.innerHTML = `
+    <span class="sp-eyebrow">PARTNER</span>
+    ${logoHtml}
+    <div class="sp-copy">
+      <div class="sp-name">${escapeHtml(name)}</div>
+      ${tag ? `<div class="sp-tag">${escapeHtml(tag)}</div>` : ''}
+    </div>
+  `;
+}
+
 export function escapeHtml(str) {
   return String(str ?? '')
     .replace(/&/g, '&amp;')

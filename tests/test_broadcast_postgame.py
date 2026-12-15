@@ -566,7 +566,7 @@ def test_feature_toggles_23_defaults_in_schema_and_config():
     expected_off = {"discord_comms", "funny_moments", "objective_setup_card"}
     ft = FeatureToggles()
     dumped = ft.model_dump()
-    assert len(dumped) == 23
+    assert len(dumped) == 30
     assert dumped["loading_screen"] is True
     for k, val in dumped.items():
         expected = k not in expected_off
@@ -574,7 +574,7 @@ def test_feature_toggles_23_defaults_in_schema_and_config():
 
     cfg = load_match_config()
     cfg_feats = cfg.features.model_dump()
-    assert len(cfg_feats) == 23
+    assert len(cfg_feats) == 30
     assert cfg_feats["loading_screen"] is True
     for k, val in cfg_feats.items():
         expected = k not in expected_off
@@ -662,6 +662,7 @@ def test_scheduler_and_replay_respect_in_game_toggles():
         teamfight_overlay=False,
         post_fight_damage=False,
         gold_graph=False,
+        lull_leaderboards=False,
         power_play_bar=False,
         win_prob_card=False,
         objective_setup_card=False,
@@ -897,7 +898,7 @@ def test_broadcast_server_set_features_and_reset_features_e2e(tmp_path: Path):
                 assert r_rst.status_code == 200
                 rst_body = r_rst.json()
                 assert rst_body["ok"] is True
-                assert len(rst_body["features"]) == 23
+                assert len(rst_body["features"]) == 30
                 expected_off = {"discord_comms", "funny_moments", "objective_setup_card"}
                 for k, v in rst_body["features"].items():
                     assert v is (k not in expected_off), f"Reset mismatch for {k}: {v}"

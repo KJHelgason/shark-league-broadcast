@@ -122,9 +122,15 @@
           <span class="cf-sep">·</span>
           <span id="cfCs" class="cf-cs">0 CS</span>
         </div>
-        <div class="cf-summs">
-          <div id="cfSumm0" class="cf-summ"></div>
-          <div id="cfSumm1" class="cf-summ"></div>
+        <div class="cf-footer-icons">
+          <div class="cf-runes" aria-label="Runes">
+            <div id="cfRuneKeystone" class="cf-rune primary"></div>
+            <div id="cfRuneSecondary" class="cf-rune secondary"></div>
+          </div>
+          <div class="cf-summs">
+            <div id="cfSumm0" class="cf-summ"></div>
+            <div id="cfSumm1" class="cf-summ"></div>
+          </div>
         </div>
       </div>
     </aside>
@@ -331,6 +337,26 @@
       </div>
     </div>
 
+    <!-- ==================== 1B. CUSTOM WORLDS SIDEBARS (X:0..68 & X:1852..1920, Y:100..685) ==================== -->
+    <aside id="sidebarBlue" class="custom-sidebar blue" aria-label="Blue Team Sidebar"></aside>
+    <aside id="sidebarRed" class="custom-sidebar red" aria-label="Red Team Sidebar"></aside>
+
+    <!-- ==================== 2B. PER-LANE INHIBITOR RESPAWN TIMERS (BELOW TOP BAR) ==================== -->
+    <div id="inhibitorBar" class="inhibitor-bar" aria-label="Inhibitor Respawn Timers"></div>
+
+    <!-- ==================== 2C. 60s/30s OBJECTIVE SPAWNING BANNER ==================== -->
+    <div id="objSpawnBanner" class="obj-spawn-banner" aria-live="polite"></div>
+
+    <!-- ==================== 2D. DRAMATIC TOP-CENTER MULTIKILL BANNER ==================== -->
+    <div id="multikillBanner" class="multikill-banner" aria-live="assertive"></div>
+
+    <!-- ==================== 3B. TOP-RIGHT KILLFEED RAIL (MAX 4 ROWS) ==================== -->
+    <aside id="killfeedRail" class="killfeed-rail" aria-label="Live Killfeed"></aside>
+
+    <!-- ==================== 3C. DYNAMIC CASTER LOWER-THIRD & SPONSOR CAROUSEL ==================== -->
+    <aside id="lowerThird" class="worlds-lower-third accent-gold" aria-live="polite"></aside>
+    <aside id="sponsorBug" class="sponsor-bug" aria-label="Broadcast Partner"></aside>
+
     <!-- ==================== 4. TOP-RIGHT CONTEXTUAL CARD (3 PERSISTENT SUB-VIEWS) ==================== -->
     <aside id="topRightCard" class="topright-card worlds-brackets">
       <!-- Sub-view 1: Win Probability -->
@@ -481,6 +507,20 @@
           <div class="gg-body">
             <svg id="goldGraphSvg" class="gg-svg" viewBox="0 0 1188 162" preserveAspectRatio="none"></svg>
           </div>
+        </div>
+      </div>
+
+      <!-- VIEW E: Multi-Tab Lull Leaderboards (Vision / CS / Role Gold Diff) -->
+      <div id="viewLeaderboard" class="dock-view">
+        <div class="lb-wrap">
+          <div class="lb-header">
+            <div class="lb-title-group">
+              <span id="lbEyebrow" class="lb-eyebrow">LIVE TELEMETRY</span>
+              <div id="lbTitle" class="lb-title">VISION SCORE LEADERS</div>
+            </div>
+            <div id="lbMetricBadge" class="lb-metric-badge tabular">WARD SCORE</div>
+          </div>
+          <div id="lbBody" class="lb-body"></div>
         </div>
       </div>
     </section>

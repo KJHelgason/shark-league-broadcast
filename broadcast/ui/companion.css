@@ -1368,3 +1368,57 @@ html, body {
 .replay-banner {
   padding: 10px 16px;
 }
+
+/* ==========================================================================
+   LIVE BROADCAST EXTRAS BAR & SPONSORS EDITOR
+   ========================================================================== */
+.pro-extras-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-left: 4px solid var(--gold);
+  border-radius: 3px;
+}
+.pro-extra-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.pro-lt-group {
+  flex: 1 1 100%;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+.lt-mini-input {
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  padding: 5px 9px;
+  border-radius: 3px;
+  font-size: 12px;
+  min-width: 170px;
+  flex: 1;
+}
+.sponsors-textarea {
+  width: 100%;
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 8px 10px;
+  border-radius: 4px;
+  resize: vertical;
+}
+#btnPanicHide.is-hidden-active {
+  background: rgba(238, 62, 84, 0.85);
+  border-color: #fda4af;
+  color: #fff;
+  box-shadow: 0 0 16px rgba(238, 62, 84, 0.55);
+}

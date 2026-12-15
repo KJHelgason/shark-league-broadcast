@@ -16,6 +16,8 @@ import {
   sanitizeBroadcastText,
   seriesWinNeed,
   triggerStinger,
+  updateLowerThird,
+  updateSponsorBug,
 } from '/ui/shared.js';
 
 const el = (id) => document.getElementById(id);
@@ -155,6 +157,10 @@ function render(state) {
     const moreBadge = overflow > 0 ? `<div class="brk-burned-more tabular">+${overflow}</div>` : '';
     return tiles + moreBadge;
   });
+
+  // Dynamic Caster Lower-Third & Sponsor Carousel
+  updateLowerThird(el('lowerThird'), state.lower_third);
+  updateSponsorBug(el('sponsorBug'), cfg.sponsors, featureOn(cfg, 'sponsor_carousel'));
 
   // Stinger trigger
   if (typeof slots.stinger_seq === 'number' && slots.stinger_seq !== lastStingerSeq) {

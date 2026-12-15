@@ -619,7 +619,6 @@ class ShowFlowController:
             stats_source=stats_source,
         )
         self.postgame = summary
-
         # Enter first enabled post-game phase (debrief -> montage -> breakdown -> awaiting_next_draft)
         first_phase = self._first_enabled_postgame_phase("postgame_debrief")
         self.state.montage_status = "building" if self.config.features.postgame_montage else "idle"
@@ -647,6 +646,73 @@ class ShowFlowController:
             self._fire_stinger(f"{winner_tag} VICTORY")
             self.set_phase(first_phase)
         return summary
+
+    def enrich_postgame_exact_stats(
+        self, exact_stats: Dict[str, Dict[str, Any]]
+    ) -> bool:
+        """Patch self.postgame with exact LCU EOG or Riot Match-V5 stats (damage, vision, gold)."""
+        if self.postgame is None or not exact_stats:
+            return False
+        norm_map: Dict[str, Dict[str, Any]] = {}
+        for k, v in exact_stats.items():
+            if not isinstance(v, dict):
+                continue
+            kl = str(k or "").strip().lower()
+            if kl:
+                norm_map[kl] = v
+                base = kl.split("#", 1)[0].strip()
+                if base and base not in norm_map:
+                    norm_map[base] = v
+
+        dur_min = max(1.0, float(self.postgame.duration_s or 60.0) / 60.0)
+        patched_any = False
+        for row in self.postgame.players:
+            keys = [
+                str(row.riot_id or "").strip().lower(),
+                str(row.riot_id or "").split("#", 1)[0].strip().lower(),
+                str(row.display_name or "").strip().lower(),
+            ]
+            hit = next((norm_map[k] for k in keys if k and k in norm_map), None)
+            if hit is None:
+                continue
+            dmg = hit.get("damage_dealt")
+            if dmg is not None:
+                row.damage_dealt = max(0, int(round(float(dmg))))
+                row.dpm = round(row.damage_dealt / dur_min, 1) if row.damage_dealt > 0 else 0.0
+                row.damage_estimated = False
+                patched_any = True
+            taken = hit.get("damage_taken")
+            if taken is not None:
+                row.damage_taken = max(0, int(round(float(taken))))
+                patched_any = True
+            vis = hit.get("vision_score")
+            if vis is not None:
+                row.vision_score = round(max(0.0, float(vis)), 1)
+                patched_any = True
+            gold_earned = hit.get("gold_earned")
+            if gold_earned is not None and int(round(float(gold_earned))) > 0:
+                row.gold = int(round(float(gold_earned)))
+                patched_any = True
+
+        if not patched_any:
+            return False
+
+        # Recompute team damage shares cleanly
+        for side in ("blue", "red"):
+            side_rows = [r for r in self.postgame.players if r.team == side]
+            tot_dmg = sum(max(0, int(r.damage_dealt)) for r in side_rows)
+            for r in side_rows:
+                r.damage_share = round(r.damage_dealt / tot_dmg, 3) if tot_dmg > 0 else 0.0
+
+        # Refresh MVP snapshot reference
+        winning_rows = [r for r in self.postgame.players if r.team == self.postgame.winner_side] or self.postgame.players
+        if winning_rows:
+            for r in self.postgame.players:
+                r.is_mvp = False
+            mvp_row = max(winning_rows, key=lambda r: self._mvp_score(r))
+            mvp_row.is_mvp = True
+            self.postgame.mvp = mvp_row
+        return True
 
     def set_montage_ready(
         self,

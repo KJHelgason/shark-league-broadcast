@@ -343,6 +343,447 @@ def detect_summoner_ready(crop_bgr: Optional[Any]) -> bool:
     return mean_v >= 85.0 and mean_s >= 40.0
 
 
+# ---------------------------------------------------------------------------
+# Self-Contained Top-Bar Team Gold Bitmap Digit OCR (Rust + Pure-Python)
+# ---------------------------------------------------------------------------
+
+_GOLD_GLYPH_TEMPLATES: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    (
+        "0",
+        (
+            ".#####.",
+            "##...##",
+            "##...##",
+            "##...##",
+            "##...##",
+            "##...##",
+            "##...##",
+            "##...##",
+            "##...##",
+            ".#####.",
+        ),
+    ),
+    (
+        "1",
+        (
+            "...##..",
+            "..###..",
+            ".####..",
+            "...##..",
+            "...##..",
+            "...##..",
+            "...##..",
+            "...##..",
+            "...##..",
+            ".######",
+        ),
+    ),
+    (
+        "1",
+        (
+            "...###.",
+            ".#####.",
+            "######.",
+            "....##.",
+            "....##.",
+            "....##.",
+            "....##.",
+            "....##.",
+            "....##.",
+            "....##.",
+        ),
+    ),
+    (
+        "1",
+        (
+            "..###..",
+            ".####..",
+            "...##..",
+            "...##..",
+            "...##..",
+            "...##..",
+            "...##..",
+            "...##..",
+            "...##..",
+            "...##..",
+        ),
+    ),
+    (
+        "2",
+        (
+            ".#####.",
+            "##...##",
+            ".....##",
+            "....##.",
+            "...##..",
+            "..##...",
+            ".##....",
+            "##.....",
+            "##.....",
+            "#######",
+        ),
+    ),
+    (
+        "3",
+        (
+            ".#####.",
+            "##...##",
+            ".....##",
+            ".....##",
+            "..####.",
+            ".....##",
+            ".....##",
+            ".....##",
+            "##...##",
+            ".#####.",
+        ),
+    ),
+    (
+        "4",
+        (
+            "....##.",
+            "...###.",
+            "..####.",
+            ".##.##.",
+            "##..##.",
+            "#######",
+            "....##.",
+            "....##.",
+            "....##.",
+            "....##.",
+        ),
+    ),
+    (
+        "5",
+        (
+            "#######",
+            "##.....",
+            "##.....",
+            "######.",
+            ".....##",
+            ".....##",
+            ".....##",
+            ".....##",
+            "##...##",
+            ".#####.",
+        ),
+    ),
+    (
+        "6",
+        (
+            "..####.",
+            ".##....",
+            "##.....",
+            "######.",
+            "##...##",
+            "##...##",
+            "##...##",
+            "##...##",
+            "##...##",
+            ".#####.",
+        ),
+    ),
+    (
+        "7",
+        (
+            "#######",
+            ".....##",
+            "....##.",
+            "....##.",
+            "...##..",
+            "...##..",
+            "..##...",
+            "..##...",
+            "..##...",
+            "..##...",
+        ),
+    ),
+    (
+        "8",
+        (
+            ".#####.",
+            "##...##",
+            "##...##",
+            "##...##",
+            ".#####.",
+            "##...##",
+            "##...##",
+            "##...##",
+            "##...##",
+            ".#####.",
+        ),
+    ),
+    (
+        "9",
+        (
+            ".#####.",
+            "##...##",
+            "##...##",
+            "##...##",
+            ".######",
+            ".....##",
+            ".....##",
+            ".....##",
+            "##...##",
+            ".#####.",
+        ),
+    ),
+    (
+        "9",
+        (
+            ".#####.",
+            "##...##",
+            "##...##",
+            "##...##",
+            "##...##",
+            ".######",
+            ".....##",
+            ".....##",
+            "##..##.",
+            ".####..",
+        ),
+    ),
+    (
+        "k",
+        (
+            "##.....",
+            "##.....",
+            "##.....",
+            "##..##.",
+            "##.##..",
+            "####...",
+            "####...",
+            "##.##..",
+            "##..##.",
+            "##...##",
+        ),
+    ),
+    (
+        "K",
+        (
+            "##...##",
+            "##..##.",
+            "##.##..",
+            "####...",
+            "###....",
+            "####...",
+            "##.##..",
+            "##..##.",
+            "##..##.",
+            "##...##",
+        ),
+    ),
+)
+
+_PREPARED_GOLD_GLYPHS: Optional[List[Tuple[str, Any]]] = None
+
+
+def _get_prepared_gold_glyphs() -> List[Tuple[str, Any]]:
+    global _PREPARED_GOLD_GLYPHS
+    if _PREPARED_GOLD_GLYPHS is not None:
+        return _PREPARED_GOLD_GLYPHS
+    if np is None:
+        return []
+    out: List[Tuple[str, Any]] = []
+    for ch, rows in _GOLD_GLYPH_TEMPLATES:
+        vec = np.array([1.0 if c == "#" else 0.0 for r in rows for c in r], dtype=np.float32)
+        vec -= vec.mean()
+        norm = float(np.linalg.norm(vec))
+        if norm > 1e-5:
+            out.append((ch, vec / norm))
+    _PREPARED_GOLD_GLYPHS = out
+    return out
+
+
+def _match_gold_glyph_py(mask: Any, x0: int, y0: int, x1: int, y1: int) -> Optional[Tuple[str, float]]:
+    gw = x1 - x0
+    gh = y1 - y0
+    if gw <= 0 or gh <= 0 or np is None:
+        return None
+    sub = mask[y0:y1, x0:x1]
+    density = float(sub.mean())
+    aspect = float(gw) / float(gh)
+    if aspect <= 0.42 and density >= 0.45:
+        return ("1", 0.92)
+
+    sample = np.zeros(70, dtype=np.float32)
+    for ty in range(10):
+        sy0 = min(y1 - 1, y0 + int(math.floor(ty * gh / 10.0)))
+        sy1 = min(y1, y0 + max(1, int(math.ceil((ty + 1) * gh / 10.0))))
+        for tx in range(7):
+            sx0 = min(x1 - 1, x0 + int(math.floor(tx * gw / 7.0)))
+            sx1 = min(x1, x0 + max(1, int(math.ceil((tx + 1) * gw / 7.0))))
+            sample[ty * 7 + tx] = float(mask[sy0:sy1, sx0:sx1].mean())
+
+    s_norm = sample - sample.mean()
+    s_den = float(np.linalg.norm(s_norm))
+    if s_den < 1e-4:
+        return ("1", 0.85) if (aspect <= 0.55 and density >= 0.65) else None
+    s_unit = s_norm / s_den
+
+    best_ch = "?"
+    best_score = -1.0
+    for ch, t_unit in _get_prepared_gold_glyphs():
+        score = float(np.dot(s_unit, t_unit))
+        if ch == "1" and aspect > 0.62:
+            score -= 0.15
+        if score > best_score:
+            best_score = score
+            best_ch = ch
+    return (best_ch, best_score) if best_score >= 0.42 else None
+
+
+def _parse_gold_text(txt: str) -> Optional[int]:
+    s = str(txt or "").strip().lower()
+    if not s:
+        return None
+    is_k = s.endswith("k")
+    num_s = s[:-1] if is_k else s
+    if not num_s or "k" in num_s or num_s.count(".") > 1:
+        return None
+    if not all(c.isdigit() or c == "." for c in num_s):
+        return None
+    try:
+        val = float(num_s)
+    except ValueError:
+        return None
+    gold = int(round(val * 1000.0)) if (is_k or "." in num_s) else int(round(val))
+    return gold if 500 <= gold <= 250_000 else None
+
+
+def _read_top_bar_gold_py(crop_bgr: Any) -> Optional[int]:
+    """Pure-Python/NumPy fallback bitmap digit OCR for Riot Spectator top-bar team gold."""
+    if np is None or crop_bgr is None or not hasattr(crop_bgr, "shape"):
+        return None
+    if len(crop_bgr.shape) != 3 or crop_bgr.shape[0] < 8 or crop_bgr.shape[1] < 12 or crop_bgr.shape[2] < 3:
+        return None
+    h, w = int(crop_bgr.shape[0]), int(crop_bgr.shape[1])
+    b = crop_bgr[:, :, 0].astype(np.int32)
+    g = crop_bgr[:, :, 1].astype(np.int32)
+    r = crop_bgr[:, :, 2].astype(np.int32)
+
+    luma = (r * 30 + g * 59 + b * 11) // 100
+    max_c = np.maximum(np.maximum(r, g), b)
+    min_c = np.minimum(np.minimum(r, g), b)
+    low_sat = (max_c - min_c) <= 78
+
+    if not np.any(low_sat):
+        return None
+    max_luma = int(luma[low_sat].max())
+    mean_luma = float(luma.mean())
+    if max_luma < 140 or (max_luma - mean_luma) < 45.0:
+        return None
+
+    thresh = int(max(max_luma * 0.58, mean_luma + 38.0, 125.0))
+    mask = (low_sat & (luma >= thresh)).astype(np.uint8)
+    total_fg = int(mask.sum())
+    if total_fg < 8 or (total_fg / float(w * h)) > 0.60:
+        return None
+
+    col_counts = mask.sum(axis=0)
+    spans: List[Tuple[int, int, int, int]] = []
+    x = 0
+    while x < w:
+        if col_counts[x] == 0:
+            x += 1
+            continue
+        sx0 = x
+        while x < w and col_counts[x] > 0:
+            x += 1
+        sx1 = x
+        ys = np.nonzero(mask[:, sx0:sx1].any(axis=1))[0]
+        if ys.size > 0:
+            spans.append((sx0, int(ys[0]), sx1, int(ys[-1]) + 1))
+
+    if not spans or len(spans) > 10:
+        return None
+
+    heights = sorted(y1 - y0 for _, y0, _, y1 in spans)
+    ref_h = max(6, heights[len(heights) // 2])
+    tall = [sp for sp in spans if (sp[3] - sp[1]) * 10 >= ref_h * 6]
+    if not tall:
+        return None
+    ref_y0 = sorted(sp[1] for sp in tall)[len(tall) // 2]
+
+    chars: List[str] = []
+    for sx0, sy0, sx1, sy1 in spans:
+        gw = sx1 - sx0
+        gh = sy1 - sy0
+        if gw * gh <= 1 and gh < 3:
+            continue
+        if (
+            gh <= max(4, int(math.ceil(ref_h * 0.40)))
+            and gw <= max(5, int(math.ceil(ref_h * 0.45)))
+            and sy0 >= ref_y0 + int(ref_h * 0.52)
+        ):
+            chars.append(".")
+            continue
+        if gh * 2 < ref_h:
+            continue
+        if gw > ref_h * 1.35 and gw >= 8:
+            lo = max(sx0 + 2, sx0 + gw // 3)
+            hi = min(sx1 - 2, sx1 - gw // 3)
+            best_split = sx0 + gw // 2
+            best_cnt = 10**9
+            for cx in range(lo, hi + 1):
+                if int(col_counts[cx]) < best_cnt:
+                    best_cnt = int(col_counts[cx])
+                    best_split = cx
+            for ax0, ax1 in ((sx0, best_split), (best_split, sx1)):
+                if ax1 > ax0:
+                    m = _match_gold_glyph_py(mask, ax0, sy0, ax1, sy1)
+                    if m is None:
+                        return None
+                    chars.append(m[0])
+            continue
+        m = _match_gold_glyph_py(mask, sx0, sy0, sx1, sy1)
+        if m is None:
+            return None
+        chars.append(m[0])
+
+    return _parse_gold_text("".join(chars))
+
+
+def read_top_bar_gold_raw_bytes(
+    buf: bytes,
+    width: int,
+    height: int,
+    channels: int = 4,
+    *,
+    force_python: bool = False,
+) -> Optional[int]:
+    """Read team gold integer from raw BGR/BGRA crop bytes (Rust native -> pure-Python)."""
+    if not force_python and _cv_native is not None and hasattr(_cv_native, "read_top_bar_gold_raw"):
+        try:
+            res = _cv_native.read_top_bar_gold_raw(buf, int(width), int(height), int(channels))
+            return int(res) if res is not None else None
+        except Exception:
+            pass
+    if np is None or width < 12 or height < 8 or channels < 3:
+        return None
+    try:
+        arr = np.frombuffer(buf, dtype=np.uint8).reshape((int(height), int(width), int(channels)))
+        return _read_top_bar_gold_py(arr)
+    except Exception:
+        return None
+
+
+def read_top_bar_gold_crop(crop_bgr: Any, *, force_python: bool = False) -> Optional[int]:
+    """Read team gold integer (e.g. 45800 for '45.8k') from a BGR/BGRA numpy ROI crop."""
+    if crop_bgr is None:
+        return None
+    if not force_python and _cv_native is not None and hasattr(_cv_native, "read_top_bar_gold_raw"):
+        raw_info = _arr_to_raw(crop_bgr)
+        if raw_info is not None:
+            buf, w, h, c = raw_info
+            try:
+                res = _cv_native.read_top_bar_gold_raw(buf, w, h, c)
+                return int(res) if res is not None else None
+            except Exception:
+                pass
+    return _read_top_bar_gold_py(crop_bgr)
+
+
 def _build_slot_descriptors(
     p: SpectatorROIProfile,
 ) -> Tuple[
@@ -556,12 +997,13 @@ class ScreenCVExtractor:
                                         if int(slot) in players_cv:
                                             players_cv[int(slot)]["pos_norm"] = xy
 
+                    team_gold = self._read_top_bar_gold_mss()
                     self._last_capture_ok = True
                     self._last_read_ts = time.time()
                     return {
                         "ok": True,
                         "players": players_cv,
-                        "team_gold": None,
+                        "team_gold": team_gold,
                         "minimap_ok": minimap_ok,
                         "backend": "mss+rust" if self.sidebar_cv_enabled else "mss+rust_minimap_only",
                     }
@@ -573,6 +1015,13 @@ class ScreenCVExtractor:
             self._last_capture_ok = False
             return {"ok": False, "players": {}, "team_gold": None, "backend": self.capturer.backend}
         return self.extract_from_frame(frame, t_game_s=t_game_s, picks=picks)
+
+    def reset(self) -> None:
+        """Clear cached minimap positions, top-bar gold history, and cooldown edges for a new game."""
+        self._last_positions.clear()
+        self._last_gold = {"blue": None, "red": None}
+        self._ult_edges = {i: CooldownEdgeState(max_cd_s=100.0) for i in range(10)}
+        self._summ_edges = {(i, s): CooldownEdgeState(max_cd_s=300.0) for i in range(10) for s in (0, 1)}
 
     def extract_from_frame(
         self,
@@ -709,26 +1158,39 @@ class ScreenCVExtractor:
             out[int(slot)] = xy
         return out
 
-    def _read_top_bar_gold(self, frame_bgr: Any) -> Optional[Dict[str, int]]:
-        """Read team gold via optional topbar OCR if installed, with outlier clamping."""
-        try:
-            from demon.vision import digits as DG
+    def _read_top_bar_gold_mss(self) -> Optional[Dict[str, int]]:
+        """Grab top-bar blue & red team gold ROIs via mss and run bitmap digit OCR."""
+        p = self.profile
+        out: Dict[str, int] = {}
+        for side, box in (("blue", p.top_gold_blue), ("red", p.top_gold_red)):
+            cap = self.capturer.grab_region_bgra(box, p.width, p.height)
+            if cap is None:
+                continue
+            raw_bytes, cw, ch, cc, _, _, _, _ = cap
+            val = read_top_bar_gold_raw_bytes(raw_bytes, cw, ch, cc)
+            if val is not None and 500 <= val <= 250_000:
+                prev = self._last_gold.get(side)
+                if prev is not None and abs(val - prev) > 12_000:
+                    continue
+                self._last_gold[side] = val
+                out[side] = val
+        return out if len(out) == 2 else None
 
-            model = getattr(DG, "load_fonts", lambda: None)()
-            if not model:
-                return None
+    def _read_top_bar_gold(self, frame_bgr: Any) -> Optional[Dict[str, int]]:
+        """Read exact team gold via self-contained top-bar bitmap digit OCR with outlier clamping."""
+        try:
             out: Dict[str, int] = {}
             for side, box in (("blue", self.profile.top_gold_blue), ("red", self.profile.top_gold_red)):
                 crop = _crop_scaled(frame_bgr, box, self.profile.width, self.profile.height)
                 if crop is None:
                     continue
-                val = getattr(DG, "read_gold", lambda _c: None)(crop)
-                if isinstance(val, (int, float)) and val >= 2500:
+                val = read_top_bar_gold_crop(crop)
+                if isinstance(val, int) and 500 <= val <= 250_000:
                     prev = self._last_gold.get(side)
-                    if prev is not None and abs(int(val) - prev) > 8000:
+                    if prev is not None and abs(val - prev) > 12_000:
                         continue
-                    self._last_gold[side] = int(val)
-                    out[side] = int(val)
+                    self._last_gold[side] = val
+                    out[side] = val
             return out if len(out) == 2 else None
         except Exception:
             return None
