@@ -88,6 +88,9 @@ class InstantReplayController:
         self.on_stinger = on_stinger
         self.on_clip_archived = on_clip_archived
         self.archived_clips: Dict[str, str] = {}
+        self.archived_clip_meta: Dict[str, Dict[str, Any]] = {}
+        self._session_seq: int = 0
+        self._session_prefix: str = f"s{int(time.time())}"
         self.obs.on_event(self._on_obs_event)
         self.reset()
 
@@ -98,29 +101,112 @@ class InstantReplayController:
             self._queued = None
             self.state = ReplayState(status="idle")
 
-    def _archive_clip(self, fight_id: str, saved_path: Optional[str]) -> Optional[str]:
-        """Archive a saved OBS replay clip and ALWAYS return an absolute path OBS can open."""
+    def purge_stale_archive_files(
+        self,
+        *,
+        keep_prefix: Optional[str] = None,
+        min_age_s: float = 0.0,
+    ) -> int:
+        """Delete stale archived clips from prior games/recording sessions."""
+        removed = 0
+        try:
+            archive_dir = Path(self.config.highlight_archive_dir).resolve()
+            if not archive_dir.is_dir():
+                return 0
+            now_wall = time.time()
+            prefix = keep_prefix if keep_prefix is not None else self._session_prefix
+            for p in list(archive_dir.iterdir()):
+                if not p.is_file():
+                    continue
+                if p.suffix.lower() not in (".mp4", ".mkv", ".webm"):
+                    continue
+                if prefix and p.name.startswith(f"{prefix}_"):
+                    continue
+                if min_age_s > 0.0:
+                    try:
+                        if (now_wall - p.stat().st_mtime) < min_age_s:
+                            continue
+                    except OSError:
+                        continue
+                try:
+                    p.unlink()
+                    removed += 1
+                except OSError:
+                    pass
+        except Exception:
+            pass
+        if removed:
+            logger.info("Purged %d stale archived replay clip(s) from previous sessions", removed)
+        return removed
+
+    def _archive_clip(
+        self,
+        fight_id: str,
+        saved_path: Optional[str],
+        *,
+        meta: Optional[Dict[str, Any]] = None,
+    ) -> Optional[str]:
+        """Archive a saved OBS replay clip scoped to the active game session."""
         if not saved_path:
             return None
         raw_str = str(saved_path).strip()
         if not raw_str:
             return None
+        is_real_obs = hasattr(self.obs, "request")
         final_path = raw_str.replace("\\", "/")
         src = Path(raw_str)
         if src.exists() and src.is_file():
             abs_src = src.resolve()
+            # Guard against archiving an ancient OBS file left over from a previous session
+            if is_real_obs:
+                try:
+                    age_s = time.time() - abs_src.stat().st_mtime
+                    if age_s > 120.0:
+                        logger.warning(
+                            "Ignoring stale OBS replay file (age=%.0fs): %s",
+                            age_s,
+                            abs_src.name,
+                        )
+                        return None
+                except OSError:
+                    pass
             final_path = abs_src.as_posix()
             try:
                 archive_dir = Path(self.config.highlight_archive_dir).resolve()
                 archive_dir.mkdir(parents=True, exist_ok=True)
                 ext = abs_src.suffix or ".mp4"
-                dst = (archive_dir / f"{fight_id}{ext}").resolve()
+                safe_fid = "".join(ch if (ch.isalnum() or ch in "-_") else "_" for ch in str(fight_id)).strip("_") or "clip"
+                dst = (archive_dir / f"{self._session_prefix}_{safe_fid}{ext}").resolve()
                 if abs_src != dst:
                     shutil.copy2(abs_src, dst)
                 final_path = dst.as_posix()
             except Exception:
                 final_path = abs_src.as_posix()
         self.archived_clips[fight_id] = final_path
+        clip_meta: Dict[str, Any] = {
+            "fight_id": fight_id,
+            "path": final_path,
+            "session_prefix": self._session_prefix,
+            "saved_wall_ts": time.time(),
+            "buffer_s": float(self.config.replay_buffer_s),
+            "tail_pad_s": float(self.TAIL_PAD_S),
+        }
+        q = self._queued
+        if q is not None and q.fight_id == fight_id:
+            clip_meta.update(
+                {
+                    "t_start_s": float(q.t_start_s),
+                    "t_end_s": float(q.t_end_s),
+                    "fight_dur_s": float(q.fight_dur_s),
+                    "title": str(q.title),
+                    "highlight_score": float(q.highlight_score),
+                    "seek_start_ms": int(q.seek_start_ms),
+                    "play_window_ms": int(q.play_window_ms),
+                }
+            )
+        if isinstance(meta, dict):
+            clip_meta.update(meta)
+        self.archived_clip_meta[fight_id] = clip_meta
         if self.on_clip_archived is not None:
             try:
                 self.on_clip_archived(fight_id, final_path)
@@ -168,16 +254,26 @@ class InstantReplayController:
         self._play_hp_hist: Deque[Tuple[float, Dict[int, float]]] = collections.deque()
         if clear_archive:
             self.archived_clips.clear()
+            self.archived_clip_meta.clear()
+            self._session_seq += 1
+            self._session_prefix = f"s{int(time.time())}_{self._session_seq}"
 
     async def capture_highlight_clip(
-        self, fight_id: str, *, min_cooldown_s: float = 10.0
+        self,
+        fight_id: str,
+        *,
+        min_cooldown_s: float = 10.0,
+        meta: Optional[Dict[str, Any]] = None,
     ) -> Optional[str]:
         """Save & archive a replay-buffer clip for post-game montage without switching OBS scenes."""
+        # Never capture while Scene_Replay is playing (would record a replay-of-a-replay!)
+        if self.state.status == "playing" or self._launching:
+            return self.archived_clips.get(fight_id)
         now = time.monotonic()
         if (now - self._last_archive_save_wall) < max(2.0, float(min_cooldown_s)):
             return self.archived_clips.get(fight_id)
         self._last_archive_save_wall = now
-        return await self._save_and_wait_clip_path(fight_id)
+        return await self._save_and_wait_clip_path(fight_id, meta=meta)
 
     def _count_sides_taking_damage(self, t: float, players: List[PlayerFrame]) -> Tuple[int, int]:
         """Count alive blue & red champions taking >= 5% HP drop within a rolling 2.0s window."""
@@ -336,7 +432,12 @@ class InstantReplayController:
             self._queued = None
             self.state = ReplayState(status="idle", abort_reason=reason)
 
-    async def _save_and_wait_clip_path(self, fight_id: str) -> Optional[str]:
+    async def _save_and_wait_clip_path(
+        self,
+        fight_id: str,
+        *,
+        meta: Optional[Dict[str, Any]] = None,
+    ) -> Optional[str]:
         """Request SaveReplayBuffer and wait cleanly for OBS to finish flushing the NEW MP4."""
         is_real_obs = hasattr(self.obs, "request")
         if is_real_obs and not getattr(self.obs, "connected", False):
@@ -381,7 +482,7 @@ class InstantReplayController:
                 except Exception:
                     fetched = None
                 path = fetched or prev_path
-                return self._archive_clip(fight_id, path) if path else None
+                return self._archive_clip(fight_id, path, meta=meta) if path else None
 
             # Real OBS: wait up to 6.0s for ReplayBufferSaved event OR a brand-new path from
             # GetLastReplayBufferReplay, then verify the MP4 has finished flushing to disk.
@@ -415,7 +516,7 @@ class InstantReplayController:
                     "SaveReplayBuffer timed out waiting for a new MP4 (prev=%r)", prev_path
                 )
                 return None
-            return self._archive_clip(fight_id, fresh_path)
+            return self._archive_clip(fight_id, fresh_path, meta=meta)
         finally:
             if self._obs_saved_evt is evt:
                 self._obs_saved_evt = None

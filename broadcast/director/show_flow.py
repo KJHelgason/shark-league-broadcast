@@ -347,6 +347,18 @@ class ShowFlowController:
             )
         return None
 
+    def reset_live_highlights(self) -> None:
+        """Clear accumulated highlights/fights/clip paths cleanly when a new live game or replay starts."""
+        self._highlights.clear()
+        self.completed_fights.clear()
+        self._clip_paths.clear()
+        self._funny_counter = 0
+
+    @property
+    def all_highlights(self) -> List[HighlightMoment]:
+        """Return all accumulated highlights from the active game (before top-5 truncation)."""
+        return list(self._highlights)
+
     def attach_video_clip(self, fight_id: str, clip_path: str) -> None:
         self._clip_paths[fight_id] = clip_path
         for m in self._highlights:

@@ -699,6 +699,7 @@ class BroadcastServerApp:
         self._full_wp_history: List[Dict[str, Any]] = []
         self._last_history_sample_t: float = -999.0
         self._recorded_event_clip_ids: set[str] = set()
+        self._current_game_started_wall: float = time.time()
         self._last_seen_ingestor_reset_seq: int = 0
         self._replay_sel_client: Any = None
         self._last_replay_selection_name: Optional[str] = None
@@ -1160,6 +1161,9 @@ class BroadcastServerApp:
                 on_stinger=_on_stinger,
                 on_clip_archived=_on_clip_archived,
             )
+            # On live boot, purge stale replay clips from previous recording sessions (>120s old)
+            if self.mode == "live":
+                self.replay_controller.purge_stale_archive_files(min_age_s=120.0)
         except Exception as exc:
             logger.warning("OBS / InstantReplayController unavailable: %s", exc)
             self.obs_client = None
@@ -1831,6 +1835,37 @@ class BroadcastServerApp:
                     state.last_fight.multikill_tag = self._normalize_riot_team_text(state.last_fight.multikill_tag)
                 clip_path = self._lookup_archived_clip(state.last_fight.fight_id)
                 sf.record_fight_summary(state.last_fight, video_clip_path=clip_path)
+                # Ensure every major teamfight is archived for the post-game montage even if
+                # InstantReplayController was on cooldown or disabled when the fight ended!
+                rc = self.replay_controller
+                total_k = int(state.last_fight.kills_blue or 0) + int(state.last_fight.kills_red or 0)
+                if (
+                    rc is not None
+                    and not clip_path
+                    and self.config.features.postgame_montage
+                    and getattr(self.obs_client, "connected", False)
+                    and hasattr(rc, "capture_highlight_clip")
+                    and (total_k >= 2 or float(state.last_fight.highlight_score or 0.0) >= 0.60)
+                    and (rc.state.fight_id != state.last_fight.fight_id)
+                ):
+                    try:
+                        asyncio.get_running_loop().create_task(
+                            self._archive_highlight_event_clip(
+                                state.last_fight.fight_id,
+                                meta={
+                                    "t_start_s": float(state.last_fight.t_start_s),
+                                    "t_end_s": float(state.last_fight.t_end_s),
+                                    "fight_dur_s": float(state.last_fight.duration_s),
+                                    "title": state.last_fight.objective_tag
+                                    or state.last_fight.multikill_tag
+                                    or f"TEAMFIGHT ({state.last_fight.kills_blue}-{state.last_fight.kills_red})",
+                                    "highlight_score": float(state.last_fight.highlight_score or 0.75),
+                                },
+                            ),
+                            name=f"archive-fight-{state.last_fight.fight_id}",
+                        )
+                    except RuntimeError:
+                        pass
 
             # Accumulate SOLO_HIGHLIGHT FightEvents
             if self.director is not None and hasattr(self.director, "latest_fight_events"):
@@ -2509,6 +2544,7 @@ class BroadcastServerApp:
         self._full_wp_history = []
         self._last_history_sample_t = -999.0
         self._recorded_event_clip_ids.clear()
+        self._current_game_started_wall = time.time()
         self._last_recorded_fight_id = None
         self._comms_armed_for_game = None
         self._hud_configured_for_game = None
@@ -2516,11 +2552,15 @@ class BroadcastServerApp:
         self._last_hud_verify_wall = 0.0
         self._last_live_t_game_s = -1.0
         self._game_ended_for_game = None
+        if self.show_flow is not None and hasattr(self.show_flow, "reset_live_highlights"):
+            self.show_flow.reset_live_highlights()
         if self.director is not None:
             self.director.reset()
             self.director.config = self.config
         if self.replay_controller is not None:
             self.replay_controller.reset(clear_archive=True)
+            if self.mode == "live":
+                self.replay_controller.purge_stale_archive_files(min_age_s=5.0)
         if self.camera_director is not None:
             self.camera_director.reset()
 
@@ -2635,12 +2675,14 @@ class BroadcastServerApp:
         except Exception as exc:
             logger.debug("Major event highlight capture warning: %s", exc)
 
-    async def _archive_highlight_event_clip(self, fight_id: str) -> None:
+    async def _archive_highlight_event_clip(
+        self, fight_id: str, *, meta: Optional[Dict[str, Any]] = None
+    ) -> None:
         if self.replay_controller is None or not hasattr(self.replay_controller, "capture_highlight_clip"):
             return
         try:
             await asyncio.sleep(2.5)
-            path = await self.replay_controller.capture_highlight_clip(fight_id)
+            path = await self.replay_controller.capture_highlight_clip(fight_id, meta=meta)
             if path and self.show_flow is not None:
                 self.show_flow.attach_video_clip(fight_id, path)
         except Exception as exc:
@@ -2833,55 +2875,92 @@ class BroadcastServerApp:
 
         match_id = self._current_match_id or self._compute_match_id()
         fights = list(self.show_flow.completed_fights) if self.show_flow else []
-        extra_hl = list(summary.highlights)
+        # Include ALL tracked highlights from the current game (not just the pre-truncated 5)
+        # so real titles, timestamps & scores stay matched to their archived video clips!
+        hl_by_id: Dict[str, HighlightMoment] = {}
+        if self.show_flow is not None and hasattr(self.show_flow, "all_highlights"):
+            for h in self.show_flow.all_highlights:
+                hl_by_id[h.moment_id] = h.model_copy(deep=True)
+        for h in summary.highlights:
+            if h.moment_id not in hl_by_id:
+                hl_by_id[h.moment_id] = h.model_copy(deep=True)
+            elif h.video_clip_path and not hl_by_id[h.moment_id].video_clip_path:
+                hl_by_id[h.moment_id].video_clip_path = h.video_clip_path
+        extra_hl = list(hl_by_id.values())
         clip_dur = float(self.config.postgame_timing.montage_clip_duration_s)
         include_comms = bool(self.config.features.discord_comms)
         include_funny = bool(self.config.features.funny_moments)
 
-        # Hydrate highlights with all real archived OBS clips from ReplayController (and synthesize
-        # HighlightMoments for archived clips that didn't come from a 5v5 FightSummary).
+        # Only accept archived OBS clips recorded during THIS game session (never prior sessions!)
         archived_map: Dict[str, str] = {}
+        archived_meta: Dict[str, Dict[str, Any]] = {}
         if self.replay_controller is not None:
             raw_arch = getattr(self.replay_controller, "archived_clips", None)
+            raw_meta = getattr(self.replay_controller, "archived_clip_meta", None)
+            if isinstance(raw_meta, dict):
+                archived_meta = {str(k): dict(v) for k, v in raw_meta.items() if isinstance(v, dict)}
             if isinstance(raw_arch, dict):
-                archived_map = {str(k): str(v) for k, v in raw_arch.items() if v}
+                for k, v in raw_arch.items():
+                    if not v:
+                        continue
+                    fid_s = str(k)
+                    m_info = archived_meta.get(fid_s)
+                    # Reject stale clips saved before the current live game started
+                    if (
+                        m_info
+                        and m_info.get("saved_wall_ts")
+                        and float(m_info["saved_wall_ts"]) < (self._current_game_started_wall - 5.0)
+                    ):
+                        continue
+                    archived_map[fid_s] = str(v)
 
         existing_ids = {h.moment_id for h in extra_hl}
+        matched_video_count = 0
         for h in extra_hl:
             if not h.video_clip_path and h.moment_id in archived_map:
                 h.video_clip_path = archived_map[h.moment_id]
-            if h.video_clip_path and not h.video_url:
+            if h.video_clip_path:
                 try:
                     cp = Path(str(h.video_clip_path))
                     if cp.is_file() and cp.stat().st_size > 1024:
-                        h.video_url = f"/api/clips/{quote(cp.name, safe='')}"
+                        matched_video_count += 1
+                        if not h.video_url:
+                            h.video_url = f"/api/clips/{quote(cp.name, safe='')}"
                 except OSError:
                     pass
 
-        for idx_a, (fid, fpath) in enumerate(archived_map.items()):
-            if fid in existing_ids:
-                continue
-            try:
-                cp = Path(str(fpath))
-                if not (cp.is_file() and cp.stat().st_size > 1024):
+        # Only synthesize fallback HighlightMoments from unmatched current-session clips when
+        # fewer than 2 real tracked highlights have video, and score them LOW (0.45) so they
+        # NEVER outrank real teamfights, aces, or objective plays!
+        if matched_video_count < 2:
+            for idx_a, (fid, fpath) in enumerate(archived_map.items()):
+                if fid in existing_ids or fid == "manual_replay":
                     continue
-                extra_hl.append(
-                    HighlightMoment(
-                        moment_id=fid,
-                        t_start_s=float(idx_a * 30.0),
-                        t_end_s=float(idx_a * 30.0 + clip_dur),
-                        kind="teamfight",
-                        title=self._normalize_riot_team_text(fid.replace("_", " ").upper()),
-                        subtitle="Archived Game Replay Clip",
-                        score=0.80,
-                        duration_s=clip_dur,
-                        video_clip_path=cp.resolve().as_posix(),
-                        video_url=f"/api/clips/{quote(cp.name, safe='')}",
+                try:
+                    cp = Path(str(fpath))
+                    if not (cp.is_file() and cp.stat().st_size > 1024):
+                        continue
+                    m_info = archived_meta.get(fid) or {}
+                    t0 = float(m_info.get("t_start_s", idx_a * 30.0))
+                    dur = max(8.0, min(clip_dur, float(m_info.get("fight_dur_s", clip_dur)) + 4.0))
+                    raw_title = str(m_info.get("title") or fid.replace("_", " ").upper())
+                    extra_hl.append(
+                        HighlightMoment(
+                            moment_id=fid,
+                            t_start_s=t0,
+                            t_end_s=t0 + dur,
+                            kind="teamfight",
+                            title=self._normalize_riot_team_text(raw_title),
+                            subtitle="Game Highlight Clip",
+                            score=0.45,
+                            duration_s=round(dur, 1),
+                            video_clip_path=cp.resolve().as_posix(),
+                            video_url=f"/api/clips/{quote(cp.name, safe='')}",
+                        )
                     )
-                )
-                existing_ids.add(fid)
-            except OSError:
-                continue
+                    existing_ids.add(fid)
+                except OSError:
+                    continue
 
         try:
             if self.montage_builder is not None:
@@ -2893,6 +2972,8 @@ class BroadcastServerApp:
                     "clip_duration_s": clip_dur,
                 }
                 sig = inspect.signature(self.montage_builder.build)
+                if "archived_clips" in sig.parameters:
+                    build_kwargs["archived_clips"] = archived_map
                 if "include_comms" in sig.parameters:
                     build_kwargs["include_comms"] = include_comms
                 if "include_funny" in sig.parameters:
@@ -3140,6 +3221,9 @@ class BroadcastServerApp:
             self.director.draft = self._draft_state
         if self.replay_controller is not None:
             self.replay_controller.reset(clear_archive=True)
+            if self.mode == "live":
+                self.replay_controller.purge_stale_archive_files(min_age_s=5.0)
+        self._current_game_started_wall = time.time()
         if self.camera_director is not None:
             self.camera_director.reset()
             self._state.camera = self.camera_director.state(0.0)

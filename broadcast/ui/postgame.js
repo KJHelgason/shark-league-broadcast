@@ -753,6 +753,8 @@ function renderMontage(pg, showFlow, config) {
       return {
         ...h,
         video_url: resolvedUrl,
+        seek_from_end_s: matched?.seek_from_end_s ?? h.duration_s ?? 12,
+        is_trimmed_segment: Boolean(matched?.is_trimmed_segment || (resolvedUrl && resolvedUrl.startsWith('/api/montage/'))),
         comms_audio_url: h.comms_audio_url || matched?.comms_audio_url || null,
       };
     });
@@ -763,6 +765,8 @@ function renderMontage(pg, showFlow, config) {
       subtitle: c.subtitle || '',
       t_start_s: Number(c.t_start_s || 0),
       duration_s: Math.max(1, Number(c.duration_s || 12)),
+      seek_from_end_s: Number(c.seek_from_end_s || c.duration_s || 12),
+      is_trimmed_segment: Boolean(c.is_trimmed_segment || String(c.url || c.video_url || '').startsWith('/api/montage/')),
       kind: c.kind || 'teamfight',
       video_url: isSafeMediaUrl(c.url || c.video_url) ? (c.url || c.video_url) : null,
       comms_audio_url: c.comms_audio_url || null,
@@ -844,6 +848,20 @@ function renderMontage(pg, showFlow, config) {
       videoPlayActive = true;
       video.muted = false;
       video.volume = 0.9;
+      // Fallback for untrimmed raw OBS rolling buffers (/api/clips/...): seek to the action tail
+      // at the end of the 45s replay buffer so viewers never sit through 35s of pre-fight laning!
+      const needsTailSeek = Boolean(
+        !activeClip.is_trimmed_segment && clipVideoUrl.startsWith('/api/clips/')
+      );
+      const desiredTailWindow = Math.max(7, Math.min(20, Number(activeClip.seek_from_end_s || activeClip.duration_s || 12)));
+      video.dataset.tailStart = '0';
+      video.onloadedmetadata = () => {
+        if (needsTailSeek && Number.isFinite(video.duration) && video.duration > desiredTailWindow + 2.0) {
+          const seekStart = Math.max(0, video.duration - desiredTailWindow);
+          video.dataset.tailStart = String(seekStart);
+          try { video.currentTime = seekStart; } catch {}
+        }
+      };
       video.src = clipVideoUrl;
       video.currentTime = 0;
       video.classList.add('has-src');
@@ -882,9 +900,12 @@ function renderMontage(pg, showFlow, config) {
   }
 
   const hasLiveVideoTime = Boolean(video && videoPlayActive && Number.isFinite(video.duration) && video.duration > 0.5);
-  const dur = hasLiveVideoTime ? video.duration : Math.max(1, Number(activeClip.duration_s || 12));
+  const tailStartOffset = hasLiveVideoTime ? Math.max(0, Number(video.dataset.tailStart || 0)) : 0;
+  const dur = hasLiveVideoTime
+    ? Math.max(1, video.duration - tailStartOffset)
+    : Math.max(1, Number(activeClip.duration_s || 12));
   const elapsed = hasLiveVideoTime
-    ? Math.max(0, Math.min(dur, video.currentTime || 0))
+    ? Math.max(0, Math.min(dur, (video.currentTime || 0) - tailStartOffset))
     : Math.max(0, Math.min(dur, Number(showFlow.montage_clip_elapsed_s || 0)));
   const rem = Math.max(0, dur - elapsed);
   const progressPct = Math.max(0, Math.min(100, (elapsed / dur) * 100));

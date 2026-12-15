@@ -1218,3 +1218,108 @@ def test_montage_empty_clip_clean_skip_and_valid_clip_playback_to_breakdown(tmp_
     cap_ph = sf_cap.tick(0.1)
     assert cap_ph == "postgame_breakdown"
     assert sf_cap.state.phase == "postgame_breakdown"
+
+
+def test_montage_action_tail_trim_and_stale_clip_isolation(tmp_path: Path):
+    import shutil
+    import subprocess
+    import time
+
+    from broadcast.obs.mock_obs import MockOBSClient
+    from broadcast.obs.replay_controller import InstantReplayController
+    from broadcast.schema import HighlightMoment, OBSConfig
+
+    # 1. Rolling 45s OBS buffer MUST seek to the END (action tail), never t=0s!
+    seek_s, win_s = MontageBuilder.compute_action_tail_trim(45.0, 12.0)
+    assert seek_s == 33.0 and win_s == 12.0
+
+    seek_short, win_short = MontageBuilder.compute_action_tail_trim(8.0, 12.0)
+    assert seek_short == 0.0 and win_short == 8.0
+
+    # 2. Stale clip purging + unique session prefixes prevent prior-session clips leaking in
+    arch_dir = tmp_path / "clips"
+    arch_dir.mkdir(parents=True, exist_ok=True)
+    stale_clip = arch_dir / "pick_001.mp4"
+    stale_clip.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"S" * 4096)
+
+    obs = MockOBSClient()
+    rc = InstantReplayController(obs=obs, config=OBSConfig(highlight_archive_dir=str(arch_dir)))
+    purged = rc.purge_stale_archive_files(min_age_s=0.0)
+    assert purged == 1
+    assert not stale_clip.exists()
+
+    # Archive a current-session clip -> filename carries session prefix, survives purge, cleared on reset
+    live_src = tmp_path / "obs_raw_replay.mp4"
+    live_src.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"L" * 4096)
+    saved = rc._archive_clip("fight_008", str(live_src), meta={"t_start_s": 994.0, "title": "ACE"})
+    assert saved is not None
+    saved_p = Path(saved)
+    assert saved_p.exists() and saved_p.name.startswith(f"{rc._session_prefix}_")
+    assert rc.purge_stale_archive_files(min_age_s=0.0) == 0  # Current-session clip kept!
+
+    old_prefix = rc._session_prefix
+    rc.reset(clear_archive=True)
+    assert rc.archived_clips == {}
+    assert rc.archived_clip_meta == {}
+    assert rc._session_prefix != old_prefix
+    assert rc.purge_stale_archive_files(min_age_s=0.0) == 1  # Prior-game clip purged!
+
+    # 3. End-to-end ffmpeg trim test (when ffmpeg is installed): verifies segment is trimmed from END!
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if ffmpeg_bin:
+        long_mp4 = tmp_path / "obs_20s_buffer.mp4"
+        proc = subprocess.run(
+            [
+                ffmpeg_bin,
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=blue:s=320x180:d=20:r=15",
+                "-f",
+                "lavfi",
+                "-i",
+                "anullsrc=r=44100:cl=stereo:d=20",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "ultrafast",
+                "-c:a",
+                "aac",
+                "-shortest",
+                str(long_mp4),
+            ],
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+        if proc.returncode == 0 and long_mp4.is_file():
+            rec = DiscordCommsRecorder(enabled=False, funny_enabled=False, recordings_dir=tmp_path / "comms")
+            builder = MontageBuilder(rec, runtime_root=tmp_path / "montage", default_clip_duration_s=8.0)
+            hl = HighlightMoment(
+                moment_id="fight_ace",
+                t_start_s=1000.0,
+                t_end_s=1008.0,
+                kind="ace",
+                title="CLEAN ACE",
+                subtitle="16:40 · 5-0",
+                score=0.95,
+                duration_s=8.0,
+                video_clip_path=str(long_mp4),
+            )
+            res = builder.build(
+                match_id="test_tail_trim",
+                game_number=1,
+                extra_highlights=[hl],
+                include_comms=False,
+                include_funny=False,
+            )
+            assert res.ffmpeg_used is True
+            assert len(res.montage_clips) == 1
+            mc = res.montage_clips[0]
+            assert mc["is_trimmed_segment"] is True
+            assert mc["url"].startswith("/api/montage/clip_0_fight_ace_")
+            seg_file = res.output_dir / Path(mc["url"]).name
+            seg_dur = builder._probe_video_duration_s(seg_file)
+            assert seg_dur is not None and 7.0 <= seg_dur <= 9.2, f"Expected ~8s trimmed clip, got {seg_dur}s"
+
