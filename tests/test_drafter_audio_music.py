@@ -602,3 +602,79 @@ def test_server_sfx_route_events_obs_audio_swap_roles_and_music_import(
             await app.stop()
 
     asyncio.run(_run())
+
+
+def test_obs_sync_never_modifies_personal_collection_and_creates_dedicated():
+    """Verify OBS scene/audio sync creates a dedicated collection and NEVER touches a personal collection like Untitled."""
+    from broadcast.obs.client import OBSWebSocketClient
+    from broadcast.schema import OBSConfig
+
+    tpl_path = Path(__file__).resolve().parents[1] / "obs" / "Shark_Gaming_Ligaen_OBS_Scenes.json"
+
+    async def _run():
+        # Case A: OBS is on personal "Untitled" and CreateSceneCollection fails -> MUST REFUSE with 0 scenes created!
+        cli_refuse = OBSWebSocketClient(OBSConfig())
+        cli_refuse._connected = True
+        created_in_untitled: List[str] = []
+
+        async def _req_refuse(req_type: str, req_data=None, *, timeout: float = 4.0):
+            if req_type == "GetSceneCollectionList":
+                return {"currentSceneCollectionName": "Untitled", "sceneCollections": ["Untitled"]}
+            if req_type == "CreateSceneCollection":
+                raise RuntimeError("OBS busy (code=207)")
+            if req_type == "CreateScene":
+                created_in_untitled.append(str((req_data or {}).get("sceneName")))
+            return {}
+
+        cli_refuse.request = _req_refuse  # type: ignore[method-assign]
+        res_ref = await cli_refuse.sync_scenes_from_template(tpl_path, server_port=8787)
+        assert res_ref["ok"] is False
+        assert created_in_untitled == []
+        res_aud_ref = await cli_refuse.ensure_broadcast_audio_sources(server_port=8787)
+        assert res_aud_ref["ok"] is False
+
+        # Case B: OBS is on "Untitled" and CreateSceneCollection succeeds -> switches to new collection & removes default "Scene"
+        cli_ok = OBSWebSocketClient(OBSConfig())
+        cli_ok._connected = True
+        state = {"col": "Untitled", "cols": ["Untitled"], "scenes": {"Untitled": ["MyPersonalScene"]}}
+        created_inputs: List[str] = []
+
+        async def _req_ok(req_type: str, req_data=None, *, timeout: float = 4.0):
+            d = req_data or {}
+            if req_type == "GetSceneCollectionList":
+                return {"currentSceneCollectionName": state["col"], "sceneCollections": list(state["cols"])}
+            if req_type == "CreateSceneCollection":
+                nm = d["sceneCollectionName"]
+                state["cols"].append(nm)
+                state["col"] = nm
+                state["scenes"][nm] = ["Scene"]
+                return {}
+            if req_type == "GetSceneList":
+                return {"scenes": [{"sceneName": s} for s in state["scenes"].get(state["col"], [])]}
+            if req_type == "CreateScene":
+                state["scenes"].setdefault(state["col"], []).append(d["sceneName"])
+                return {}
+            if req_type == "RemoveScene":
+                state["scenes"][state["col"]] = [s for s in state["scenes"][state["col"]] if s != d["sceneName"]]
+                return {}
+            if req_type == "GetInputList":
+                return {"inputs": []}
+            if req_type == "GetSceneItemList":
+                return {"sceneItems": []}
+            if req_type == "CreateInput":
+                created_inputs.append(d["inputName"])
+                return {"sceneItemId": len(created_inputs)}
+            return {}
+
+        cli_ok.request = _req_ok  # type: ignore[method-assign]
+        res_ok = await cli_ok.sync_scenes_from_template(tpl_path, server_port=8787)
+        assert res_ok["ok"] is True
+        assert res_ok["created_collection"] is True
+        assert state["col"] == "Shark Gaming-Ligaen Broadcast"
+        # Untitled untouched!
+        assert state["scenes"]["Untitled"] == ["MyPersonalScene"]
+        # Default empty "Scene" removed cleanly from the brand-new collection
+        assert "Scene" not in state["scenes"]["Shark Gaming-Ligaen Broadcast"]
+        assert "Scene_Live" in state["scenes"]["Shark Gaming-Ligaen Broadcast"]
+
+    asyncio.run(_run())

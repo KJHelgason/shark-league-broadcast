@@ -326,6 +326,90 @@ class OBSWebSocketClient:
             timeout=2.0,
         )
 
+    @staticmethod
+    def _is_broadcast_collection(name: str, target: str = "Shark Gaming-Ligaen Broadcast") -> bool:
+        low = str(name or "").strip().lower()
+        t_low = str(target or "Shark Gaming-Ligaen Broadcast").strip().lower()
+        if not low:
+            return False
+        return low == t_low or low.startswith("shark gaming-ligaen") or low.startswith("shark_gaming")
+
+    async def ensure_dedicated_scene_collection(
+        self, target_collection: str = "Shark Gaming-Ligaen Broadcast"
+    ) -> Dict[str, Any]:
+        """Switch to or CREATE the dedicated broadcast Scene Collection; NEVER modify a personal collection."""
+        if not self._connected:
+            return {"ok": False, "reason": "obs_disconnected"}
+        target = str(target_collection or "Shark Gaming-Ligaen Broadcast").strip()
+        try:
+            col_res = await self.request("GetSceneCollectionList", timeout=2.5)
+        except Exception:
+            return {"ok": True, "collection": "", "created": False, "switched": False, "skipped_check": True}
+
+        cols = [str(c) for c in (col_res.get("sceneCollections") or []) if c]
+        cur_col = str(col_res.get("currentSceneCollectionName") or "").strip()
+        if not cur_col and not cols:
+            return {"ok": True, "collection": "", "created": False, "switched": False, "skipped_check": True}
+
+        if self._is_broadcast_collection(cur_col, target):
+            return {"ok": True, "collection": cur_col, "created": False, "switched": False}
+
+        existing_target = next(
+            (c for c in cols if c.strip().lower() == target.lower()),
+            None,
+        ) or next((c for c in cols if self._is_broadcast_collection(c, target)), None)
+
+        switched = False
+        created = False
+        if existing_target:
+            try:
+                await self.request(
+                    "SetCurrentSceneCollection",
+                    {"sceneCollectionName": existing_target},
+                    timeout=4.0,
+                )
+                switched = True
+            except Exception as exc:
+                return {"ok": False, "reason": f"switch_failed:{exc}", "collection": cur_col}
+        else:
+            try:
+                await self.request(
+                    "CreateSceneCollection",
+                    {"sceneCollectionName": target},
+                    timeout=4.0,
+                )
+                created = True
+                switched = True
+            except Exception as exc:
+                return {"ok": False, "reason": f"create_collection_failed:{exc}", "collection": cur_col}
+
+        # Wait up to 5.0s for OBS to finish switching/creating the collection (OBS returns code=207 while reloading!)
+        after_col = ""
+        for _ in range(20):
+            await asyncio.sleep(0.25)
+            try:
+                verify_res = await self.request("GetSceneCollectionList", timeout=2.5)
+                sc_probe = await self.request("GetSceneList", timeout=2.5)
+                if isinstance(sc_probe, dict) and "scenes" in sc_probe:
+                    after_col = str(verify_res.get("currentSceneCollectionName") or "").strip()
+                    if after_col and self._is_broadcast_collection(after_col, target):
+                        break
+            except Exception:
+                continue
+
+        if after_col and not self._is_broadcast_collection(after_col, target):
+            return {
+                "ok": False,
+                "reason": f"refused_personal_collection:{after_col}",
+                "collection": after_col,
+            }
+        return {
+            "ok": True,
+            "collection": after_col or target,
+            "created": created,
+            "switched": switched,
+        }
+
     async def ensure_broadcast_audio_sources(self, server_port: int = 8787) -> Dict[str, Any]:
         """Auto-create & attach studio-tuned broadcast audio sources across all 8 OBS scenes.
 
@@ -334,6 +418,15 @@ class OBSWebSocketClient:
         """
         if not self._connected:
             return {"ok": False, "ready": False, "reason": "obs_disconnected", "sources": {}}
+
+        col_guard = await self.ensure_dedicated_scene_collection()
+        if not col_guard.get("ok"):
+            return {
+                "ok": False,
+                "ready": False,
+                "reason": str(col_guard.get("reason") or "refused_personal_collection"),
+                "sources": {},
+            }
 
         port = int(server_port or 8787)
         casting_scenes = [
@@ -927,11 +1020,28 @@ class OBSWebSocketClient:
             return st
 
         switched_collection = False
+        created_collection = False
         created_scenes: List[str] = []
         created_inputs: List[str] = []
         added_items: List[str] = []
 
-        # 1. Auto-switch to "Shark Gaming-Ligaen Broadcast" if present and current collection lacks Scene_Live
+        # 1. HARD ISOLATION: Switch to or CREATE the dedicated "Shark Gaming-Ligaen Broadcast"
+        #    Scene Collection — NEVER add scenes/sources to a user's personal collection (e.g. Untitled)!
+        col_guard = await self.ensure_dedicated_scene_collection(target_collection)
+        if not col_guard.get("ok"):
+            return {
+                "ok": False,
+                "reason": str(col_guard.get("reason") or "refused_personal_collection"),
+                "collection": col_guard.get("collection"),
+                "switched_collection": False,
+                "created_collection": False,
+                "created_scenes": [],
+                "created_inputs": [],
+                "added_items": [],
+            }
+        switched_collection = bool(col_guard.get("switched"))
+        created_collection = bool(col_guard.get("created"))
+
         try:
             sc_list_res = await self.request("GetSceneList", timeout=2.5)
             existing_scenes = {
@@ -939,24 +1049,6 @@ class OBSWebSocketClient:
                 for s in (sc_list_res.get("scenes") or [])
                 if isinstance(s, dict)
             }
-            if "Scene_Live" not in existing_scenes and target_collection:
-                col_res = await self.request("GetSceneCollectionList", timeout=2.5)
-                cols = [str(c) for c in (col_res.get("sceneCollections") or [])]
-                cur_col = str(col_res.get("currentSceneCollectionName") or "")
-                if target_collection in cols and cur_col != target_collection:
-                    await self.request(
-                        "SetCurrentSceneCollection",
-                        {"sceneCollectionName": target_collection},
-                        timeout=4.0,
-                    )
-                    switched_collection = True
-                    await asyncio.sleep(0.6)
-                    sc_list_res = await self.request("GetSceneList", timeout=2.5)
-                    existing_scenes = {
-                        str(s.get("sceneName") or "")
-                        for s in (sc_list_res.get("scenes") or [])
-                        if isinstance(s, dict)
-                    }
         except Exception:
             existing_scenes = set()
 
@@ -1086,9 +1178,19 @@ class OBSWebSocketClient:
                     except Exception:
                         pass
 
+        # Remove OBS's empty default "Scene" if we just created a brand-new collection
+        if created_collection and "Scene" in existing_scenes and self.config.scene_pregame in existing_scenes:
+            try:
+                await self.set_current_program_scene(self.config.scene_pregame)
+                await self.request("RemoveScene", {"sceneName": "Scene"}, timeout=2.0)
+            except Exception:
+                pass
+
         return {
             "ok": True,
+            "collection": col_guard.get("collection") or target_collection,
             "switched_collection": switched_collection,
+            "created_collection": created_collection,
             "created_scenes": created_scenes,
             "created_inputs": created_inputs,
             "added_items": added_items,
