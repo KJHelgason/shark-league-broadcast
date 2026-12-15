@@ -211,9 +211,17 @@ class BroadcastModels:
         if summ_json.exists():
             try:
                 data = json.loads(summ_json.read_text(encoding="utf-8")).get("data", {})
+                # Two-pass load: register canonical Summoner's Rift spell IDs first so
+                # retro/mode variants (e.g. SummonerBarrier_Jade, SummonerBoost_Jade)
+                # NEVER overwrite modern Barrier/Cleanse/Flash/Teleport display names!
                 for sid, entry in data.items():
                     self._spell_icon_map[_norm_key(sid)] = sid
-                    self._spell_icon_map[_norm_key(entry.get("name", sid))] = sid
+                    if "_" not in sid:
+                        self._spell_icon_map[_norm_key(entry.get("name", sid))] = sid
+                for sid, entry in data.items():
+                    nk_name = _norm_key(entry.get("name", sid))
+                    if nk_name not in self._spell_icon_map:
+                        self._spell_icon_map[nk_name] = sid
                 self._status["ddragon_spells"] = f"ok ({len(data)})"
             except Exception as exc:
                 self._status["ddragon_spells"] = f"error: {exc}"

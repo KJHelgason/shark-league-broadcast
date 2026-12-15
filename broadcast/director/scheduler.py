@@ -466,7 +466,7 @@ class BroadcastScheduler:
                         },
                     )
                 )
-            elif en in ("ItemCompleted", "ItemSpike") and self.features.item_quest_toasts:
+            elif en in ("ItemCompleted", "ItemSpike") and self.features.item_quest_toasts and not self.features.custom_sidebars:
                 item_id = int(p.get("item_id", 0) or 0)
                 item_name = str(p.get("item_name", f"Item {item_id}"))
                 price = int(p.get("price", 3000) or 3000)

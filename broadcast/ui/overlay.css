@@ -353,12 +353,12 @@ body.debug-backdrop .debug-minimap-guide {
   opacity: 0.92;
 }
 
-/* 2px Dynamic Gold-Momentum Seam Bar */
+/* 2px Dynamic Gold-Momentum Seam Bar (100% solid opaque backing — ZERO Riot top-bar bleed!) */
 .gold-seam-track {
   position: relative;
-  height: 2px;
+  height: 3px;
   width: 100%;
-  background: rgba(255, 255, 255, 0.10);
+  background: #0d1424;
   overflow: hidden;
 }
 .gold-seam-fill {
@@ -630,10 +630,11 @@ body.debug-backdrop .debug-minimap-guide {
   letter-spacing: 0.1em;
 }
 
-/* Smooth Slide-Down Baron / Elder Power-Play Bar (Zero display:none snap) */
+/* Smooth Slide-Down Baron / Elder Power-Play Bar (Indented past 78px Left Sidebar — ZERO overlap!) */
 .powerplay-collapse {
   display: grid;
   grid-template-rows: 0fr;
+  margin-left: 82px;
   opacity: 0;
   transform: translateY(-8px);
   pointer-events: none;
@@ -726,15 +727,15 @@ body.debug-backdrop .debug-minimap-guide {
 }
 
 /* ==========================================================================
-   3. MICRO-TOAST RAIL (X:16..342, Y:176..244)
+   3. MICRO-TOAST RAIL (X:92..408, Y:106..170 — Strictly Clear of Left Sidebar & Top Rail!)
    ========================================================================== */
 .micro-toast {
   position: absolute;
-  left: 16px;
-  top: 176px;
-  width: 326px;
+  left: 92px;
+  top: 106px;
+  width: 316px;
   min-height: 62px;
-  background: var(--surface-obsidian);
+  background: rgba(8, 12, 22, 0.96);
   border: 1px solid var(--border-strong);
   border-left: 4px solid var(--gold);
   box-shadow: var(--shadow-card);
@@ -745,8 +746,14 @@ body.debug-backdrop .debug-minimap-guide {
   opacity: 0;
   transform: translateX(-24px);
   pointer-events: none;
-  transition: opacity var(--t-enter) var(--ease-broadcast), transform var(--t-enter) var(--ease-broadcast);
+  transition:
+    opacity var(--t-enter) var(--ease-broadcast),
+    transform var(--t-enter) var(--ease-broadcast),
+    top 220ms var(--ease-broadcast);
   z-index: 35;
+}
+.micro-toast.below-pp {
+  top: 170px;
 }
 .micro-toast.visible {
   opacity: 1;
@@ -798,21 +805,22 @@ body.debug-backdrop .debug-minimap-guide {
 }
 
 /* ==========================================================================
-   4. TOP-RIGHT CONTEXTUAL CARD (X:1460..1896, Y:16..250)
-   3 Persistent Sub-Views — Zero 10Hz innerHTML destruction!
+   4. TOP-RIGHT CONTEXTUAL CARD (X:1472..1828, Y:106..270 — Zero Overlap!)
+      Strictly below 96px Top Scorebar AND strictly left of 78px Right Sidebar!
+      3 Persistent Sub-Views — Zero 10Hz innerHTML destruction!
    ========================================================================== */
 .topright-card {
   position: absolute;
-  left: 1460px;
-  top: 16px;
-  width: 436px;
-  max-height: 234px;
-  background: var(--surface-obsidian);
+  right: 92px;
+  top: 106px;
+  width: 356px;
+  max-height: 180px;
+  background: rgba(8, 12, 22, 0.96);
   border: 1px solid var(--border-strong);
   border-top: 3px solid var(--gold);
   box-shadow: var(--shadow-card);
   backdrop-filter: blur(8px);
-  padding: 14px 16px;
+  padding: 11px 14px;
   opacity: 0;
   transform: translateX(28px);
   pointer-events: none;
@@ -2374,31 +2382,25 @@ body.debug-backdrop .debug-minimap-guide {
 .sb10-rune-pip img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .sb10-rune-pip:empty { display: none; }
 
-/* 1. CUSTOM WORLDS SIDEBARS (100% Opaque X:0..132 & X:1788..1920, Y:114..658)
-      Completely masks Riot's interfaceFrames portraits, ult rings, AND 16-char player names! */
+/* 1. PIXEL-EXACT WORLDS TRANSPARENT-APERTURE SIDEBAR FRAMES (Exact Riot Footprint!)
+      Aligned 1:1 over Riot's 5 left & 5 right champion slots (Y:150..665, exact 103px pitch).
+      Crisply outlines EVERY sub-component (outer card, portrait, circular Ultimate ring,
+      Spell 1, Spell 2, Keystone, HP+Mana vitals box) over Riot's olive borders while keeping
+      100% of Riot's native icons, live cooldown sweeps, HP/Mana bars & names unobstructed! */
 .custom-sidebar {
   position: absolute;
-  top: 114px;
-  width: 132px;
-  height: 544px;
+  top: 150px;
+  width: 90px;
+  height: 515px;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  gap: 5px;
-  padding: 5px;
-  background: #070b15;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.72);
+  background: transparent;
+  pointer-events: none;
   z-index: 26;
-  transition: opacity 220ms var(--ease-broadcast), transform 220ms var(--ease-broadcast);
+  transition: opacity 220ms var(--ease-broadcast);
 }
-.custom-sidebar.blue {
-  left: 0;
-  border-right: 2px solid rgba(43, 127, 255, 0.62);
-}
-.custom-sidebar.red {
-  right: 0;
-  border-left: 2px solid rgba(238, 62, 84, 0.62);
-}
+.custom-sidebar.blue { left: 0; }
+.custom-sidebar.red { right: 0; }
 .custom-sidebar.hidden {
   opacity: 0;
   pointer-events: none;
@@ -2406,245 +2408,68 @@ body.debug-backdrop .debug-minimap-guide {
 
 .csb-card {
   position: relative;
-  flex: 1;
-  background: #0d1424;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  padding: 4px 6px 5px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 3px;
-}
-.custom-sidebar.blue .csb-card { border-left: 3px solid var(--blue-primary); }
-.custom-sidebar.red .csb-card { border-right: 3px solid var(--red-primary); }
-.csb-card.dead {
-  border-color: rgba(255, 255, 255, 0.08);
-  background: #090c14;
-}
-
-.csb-name-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-  min-width: 0;
-  height: 14px;
-}
-.custom-sidebar.red .csb-name-row {
-  flex-direction: row-reverse;
-}
-.csb-player-name {
-  font-size: 11px;
-  font-weight: 700;
-  color: #e2e8f0;
-  letter-spacing: 0.01em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-  flex: 1;
-}
-.custom-sidebar.red .csb-player-name {
-  text-align: right;
-}
-
-.csb-main {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 7px;
-}
-.custom-sidebar.red .csb-main {
-  flex-direction: row-reverse;
-}
-
-.csb-top {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  height: 103px;
+  width: 90px;
   flex-shrink: 0;
+  background: transparent;
+  pointer-events: none;
 }
-.csb-port-wrap {
-  position: relative;
-  width: 50px;
-  height: 50px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: #060911;
-  overflow: hidden;
-  flex-shrink: 0;
-}
-.csb-port {
-  width: 100%;
-  height: 100%;
-}
-.csb-port img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-  transition: filter 180ms ease;
-}
-.csb-card.dead .csb-port img {
-  filter: grayscale(1) brightness(0.45);
-}
-.csb-dead-num {
-  position: absolute;
-  inset: 0;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--font-display);
-  font-size: 24px;
-  font-weight: 700;
-  color: #fff;
-  text-shadow: 0 2px 8px #000;
-  background: rgba(6, 9, 17, 0.45);
-}
-.csb-card.dead .csb-dead-num.has-timer { display: flex; }
 
-.csb-lvl {
+.csb-frame-svg {
   position: absolute;
-  bottom: 0;
+  top: 0;
   left: 0;
-  padding: 0 4px;
-  background: rgba(7, 10, 18, 0.94);
-  color: var(--text-cream);
-  font-size: 10px;
-  font-weight: 800;
-  line-height: 14px;
+  width: 90px;
+  height: 80px;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.55));
+  transition: opacity 180ms ease;
 }
-.custom-sidebar.red .csb-lvl {
-  left: auto;
-  right: 0;
-}
-.csb-rune {
-  position: absolute;
-  top: -2px;
-  right: -2px;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #070b14;
-  border: 1px solid rgba(232, 194, 102, 0.82);
-  overflow: hidden;
-  z-index: 3;
-}
-.custom-sidebar.red .csb-rune {
-  right: auto;
-  left: -2px;
-}
-.csb-rune img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.csb-rune:empty { display: none; }
-
-/* Right-of-portrait compact column: 2 Summoner Spells + Ult Ready + K/D/A */
-.csb-mid-row {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 5px;
-  height: 50px;
-  padding: 1px 0;
-}
-.custom-sidebar.red .csb-mid-row {
-  align-items: flex-end;
-}
-.csb-summs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.csb-summ {
-  width: 22px;
-  height: 22px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: #060911;
-  overflow: hidden;
-}
-.csb-summ img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.csb-summ.on-cd img { filter: grayscale(1) brightness(0.4); }
-
-.csb-ult-kda {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-}
-.custom-sidebar.red .csb-ult-kda {
-  flex-direction: row-reverse;
-}
-.csb-ult-diamond {
-  width: 11px;
-  height: 11px;
-  transform: rotate(45deg);
-  background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  flex-shrink: 0;
-  margin-left: 2px;
-  transition: background 180ms ease, box-shadow 180ms ease;
-}
-.custom-sidebar.red .csb-ult-diamond {
-  margin-left: 0;
-  margin-right: 2px;
-}
-.csb-ult-diamond.ready {
-  background: #22c55e;
-  border-color: #bbf7d0;
-  box-shadow: 0 0 8px rgba(34, 197, 94, 0.85);
-}
-.csb-kda {
-  font-size: 11px;
-  font-weight: 800;
-  color: rgba(226, 232, 240, 0.88);
-  letter-spacing: 0.01em;
-  white-space: nowrap;
+.custom-sidebar.red .csb-frame-svg {
+  transform: scaleX(-1);
 }
 
-/* Live HP + Mana Bars */
-.csb-bars {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+/* Blue Team Palette */
+.custom-sidebar.blue .csb-team-bar { fill: var(--blue-primary); }
+.custom-sidebar.blue .csb-outer-trim { stroke: rgba(74, 152, 255, 0.78); }
+.custom-sidebar.blue .csb-port-trim { stroke: rgba(116, 178, 255, 0.85); }
+.custom-sidebar.blue .csb-sub-trim { stroke: rgba(148, 176, 214, 0.52); }
+.custom-sidebar.blue .csb-divider-trim { stroke: rgba(148, 176, 214, 0.35); }
+.custom-sidebar.blue .csb-gold-accent { stroke: var(--gold-bright); }
+.custom-sidebar.blue .csb-ult-ring { stroke: var(--gold-bright); }
+
+/* Red Team Palette */
+.custom-sidebar.red .csb-team-bar { fill: var(--red-primary); }
+.custom-sidebar.red .csb-outer-trim { stroke: rgba(244, 86, 106, 0.78); }
+.custom-sidebar.red .csb-port-trim { stroke: rgba(255, 118, 134, 0.85); }
+.custom-sidebar.red .csb-sub-trim { stroke: rgba(214, 154, 166, 0.52); }
+.custom-sidebar.red .csb-divider-trim { stroke: rgba(214, 154, 166, 0.35); }
+.custom-sidebar.red .csb-gold-accent { stroke: var(--gold-bright); }
+.custom-sidebar.red .csb-ult-ring { stroke: var(--gold-bright); }
+
+/* Subtle dead-state visual cue without covering Riot's native death timer */
+.csb-card.dead .csb-team-bar { fill: rgba(148, 163, 184, 0.45); }
+.csb-card.dead .csb-outer-trim,
+.csb-card.dead .csb-port-trim,
+.csb-card.dead .csb-gold-accent,
+.csb-card.dead .csb-ult-ring {
+  stroke: rgba(148, 163, 184, 0.42);
 }
-.csb-hp-track {
-  height: 7px;
-  background: rgba(255, 255, 255, 0.10);
-  overflow: hidden;
+.csb-card.dead .csb-sub-trim {
+  stroke: rgba(148, 163, 184, 0.28);
 }
-.csb-hp-fill {
-  height: 100%;
-  transition: width 160ms linear;
-}
-.csb-hp-fill.blue { background: linear-gradient(90deg, #16a34a, #4ade80); }
-.csb-hp-fill.red { background: linear-gradient(90deg, #dc2626, #f87171); }
-.csb-hp-fill.low { background: linear-gradient(90deg, #d97706, #fbbf24); }
-.csb-hp-fill.crit { background: linear-gradient(90deg, #b91c1c, #ef4444); }
-.csb-mana-track {
-  height: 4px;
-  background: rgba(255, 255, 255, 0.08);
-  overflow: hidden;
-}
-.csb-mana-fill {
-  height: 100%;
-  background: #38bdf8;
-  transition: width 160ms linear;
-}
-.csb-mana-fill.energy { background: #facc15; }
-.csb-mana-fill.rage, .csb-mana-fill.fury { background: #f97316; }
 
 /* Animated Portrait Popup Pill (Level 6/11/16 & Completed Legendary Item) */
 .csb-popup-slot {
   position: absolute;
-  top: 50%;
+  top: 40px;
   transform: translateY(-50%);
   pointer-events: none;
   z-index: 32;
 }
-.custom-sidebar.blue .csb-popup-slot { left: 138px; }
-.custom-sidebar.red .csb-popup-slot { right: 138px; }
+.custom-sidebar.blue .csb-popup-slot { left: 90px; }
+.custom-sidebar.red .csb-popup-slot { right: 90px; }
 
 @keyframes popupSlideRight {
   from { opacity: 0; transform: translateX(-18px); }
@@ -2863,11 +2688,11 @@ body.debug-backdrop .debug-minimap-guide {
   margin-top: 3px;
 }
 
-/* 5. TOP-RIGHT KILLFEED RAIL (Max 4 Rows, Clear of 132px Red Sidebar & Top-Right Card) */
+/* 5. TOP-RIGHT KILLFEED RAIL (Max 4 Rows, Clear of Top Scorebar, Right Sidebar & Contextual Card) */
 .killfeed-rail {
   position: absolute;
-  right: 142px;
-  top: 14px;
+  right: 92px;
+  top: 106px;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -2877,7 +2702,7 @@ body.debug-backdrop .debug-minimap-guide {
   transition: top 220ms var(--ease-broadcast), right 220ms ease;
 }
 .overlay-canvas:not(.has-sidebars) .killfeed-rail { right: 18px; }
-.killfeed-rail.below-card { top: 248px; }
+.killfeed-rail.below-card { top: 294px; }
 
 @keyframes kfSlideIn {
   from { opacity: 0; transform: translateX(24px); }
@@ -3097,7 +2922,7 @@ body.debug-backdrop .debug-minimap-guide {
 /* 7. DYNAMIC CASTER LOWER-THIRD & ROTATING SPONSOR BUG */
 .worlds-lower-third {
   position: absolute;
-  left: 142px;
+  left: 92px;
   bottom: 242px;
   z-index: 34;
   display: flex;

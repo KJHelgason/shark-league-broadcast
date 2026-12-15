@@ -334,7 +334,13 @@ function renderTopLeftRail(frame, config, powerPlay) {
   // Smooth Slide-Down Baron / Elder Power-Play Bar
   const collapseEl = el('powerPlayCollapse');
   const ppEl = el('powerPlayBar');
-  if (featureOn(config, 'power_play_bar') && powerPlay && powerPlay.active && powerPlay.remaining_s > 0) {
+  const ppActive = Boolean(
+    featureOn(config, 'power_play_bar') && powerPlay && powerPlay.active && powerPlay.remaining_s > 0
+  );
+  if (el('microToast')) {
+    el('microToast').classList.toggle('below-pp', ppActive);
+  }
+  if (ppActive) {
     const isElder = String(powerPlay.type || '').toUpperCase() === 'ELDER';
     ppEl.classList.toggle('elder', isElder);
     collapseEl.classList.add('visible');
@@ -357,15 +363,22 @@ function renderTopLeftRail(frame, config, powerPlay) {
 /* ==========================================================================
    3. MICRO-TOAST RAIL (Patch icon only when changed)
    ========================================================================== */
-function renderMicroToast(toast) {
+function renderMicroToast(toast, config = {}) {
   const wrap = el('microToast');
   if (!toast || !toast.kind) {
     wrap.classList.remove('visible');
     return;
   }
+  // Worlds broadcast standard: item spikes appear exclusively beside the champion's
+  // sidebar portrait (.csb-popup-pill) when sidebars are enabled — never duplicated top-left.
+  if (toast.kind === 'item_spike' && featureOn(config, 'custom_sidebars')) {
+    wrap.classList.remove('visible');
+    return;
+  }
   const d = toast.data || {};
   const side = d.team === 'red' ? 'red' : d.team === 'blue' ? 'blue' : 'alert';
-  wrap.className = `micro-toast visible ${side}`;
+  const belowPp = wrap.classList.contains('below-pp');
+  wrap.className = `micro-toast visible ${side}${belowPp ? ' below-pp' : ''}`;
 
   const eyebrows = {
     item_spike: 'ITEM POWER SPIKE',
@@ -1328,35 +1341,50 @@ function ensureCustomSidebarsDom() {
     let html = '';
     for (let i = 0; i < 5; i += 1) {
       const k = `${side}-${i}`;
+      const maskId = `csb-ult-cut-${k}`;
       html += `
         <div class="csb-card" data-csb-card="${k}">
-          <div class="csb-name-row">
-            <span class="csb-player-name" data-csb-name="${k}"></span>
-          </div>
-          <div class="csb-main">
-            <div class="csb-top">
-              <div class="csb-port-wrap">
-                <div class="csb-port" data-csb-port="${k}"></div>
-                <span class="csb-lvl tabular" data-csb-lvl="${k}">1</span>
-                <span class="csb-dead-num tabular" data-csb-dead="${k}"></span>
-              </div>
-              <span class="csb-rune" data-csb-rune="${k}"></span>
-            </div>
-            <div class="csb-mid-row">
-              <div class="csb-summs">
-                <div class="csb-summ" data-csb-summ="${k}-0"></div>
-                <div class="csb-summ" data-csb-summ="${k}-1"></div>
-              </div>
-              <div class="csb-ult-kda">
-                <span class="csb-ult-diamond" data-csb-ult="${k}" title="Ultimate Ready"></span>
-                <span class="csb-kda tabular" data-csb-kda="${k}">0/0/0</span>
-              </div>
-            </div>
-          </div>
-          <div class="csb-bars">
-            <div class="csb-hp-track"><div class="csb-hp-fill ${side}" data-csb-hp="${k}" style="width:100%;"></div></div>
-            <div class="csb-mana-track"><div class="csb-mana-fill" data-csb-mana="${k}" style="width:100%;"></div></div>
-          </div>
+          <svg class="csb-frame-svg" viewBox="0 0 90 80" width="90" height="80" aria-hidden="true">
+            <defs>
+              <mask id="${maskId}">
+                <rect x="0" y="0" width="90" height="80" fill="white" />
+                <circle cx="72" cy="13" r="12.6" fill="black" />
+              </mask>
+            </defs>
+            <g mask="url(#${maskId})">
+              <!-- Outer Card 4-Sided Worlds Frame (masks Riot olive border X:1..77 Y:153..225) -->
+              <rect x="1.5" y="3" width="75.5" height="72" rx="1" fill="none" stroke="#080d19" stroke-width="3.6" />
+              <rect x="1.5" y="3" width="75.5" height="72" rx="1" fill="none" class="csb-outer-trim" stroke-width="1.2" />
+              <rect x="0" y="2" width="3" height="74" class="csb-team-bar" />
+              <polyline points="77,64 77,75 65,75" fill="none" class="csb-gold-accent" stroke-width="1.8" />
+
+              <!-- Champion Portrait 4-Sided Frame (X:29.5..72.5 Y:156.5..199.5) -->
+              <rect x="29.5" y="6.5" width="43" height="43" fill="none" stroke="#080d19" stroke-width="3.2" />
+              <rect x="29.5" y="6.5" width="43" height="43" fill="none" class="csb-port-trim" stroke-width="1.15" />
+            </g>
+
+            <!-- Summoner Spell 1 Frame (X:4.5..25.5 Y:156.5..177) -->
+            <rect x="4.5" y="6.5" width="21" height="20.5" fill="none" stroke="#080d19" stroke-width="2.4" />
+            <rect x="4.5" y="6.5" width="21" height="20.5" fill="none" class="csb-sub-trim" stroke-width="1" />
+
+            <!-- Summoner Spell 2 Frame (X:4.5..25.5 Y:178.5..199) -->
+            <rect x="4.5" y="28.5" width="21" height="20.5" fill="none" stroke="#080d19" stroke-width="2.4" />
+            <rect x="4.5" y="28.5" width="21" height="20.5" fill="none" class="csb-sub-trim" stroke-width="1" />
+
+            <!-- Keystone Rune Frame (X:4.5..25.5 Y:202..222.5) -->
+            <rect x="4.5" y="52" width="21" height="20.5" rx="2" fill="none" stroke="#080d19" stroke-width="2.4" />
+            <rect x="4.5" y="52" width="21" height="20.5" rx="2" fill="none" class="csb-sub-trim" stroke-width="1" />
+
+            <!-- HP + Mana Vitals Frame (X:29.5..72.5 Y:203.5..222.5) -->
+            <rect x="29.5" y="53.5" width="43" height="19" fill="none" stroke="#080d19" stroke-width="2.6" />
+            <rect x="29.5" y="53.5" width="43" height="19" fill="none" class="csb-sub-trim" stroke-width="1" />
+            <line x1="30.5" y1="63" x2="71.5" y2="63" stroke="#080d19" stroke-width="2" />
+            <line x1="30.5" y1="63" x2="71.5" y2="63" class="csb-divider-trim" stroke-width="0.7" />
+
+            <!-- Circular Ultimate Medallion Bezel (cx:72 cy:163 r:12.2) -->
+            <circle cx="72" cy="13" r="12.2" fill="none" stroke="#080d19" stroke-width="3.4" />
+            <circle cx="72" cy="13" r="12.2" fill="none" class="csb-ult-ring" stroke-width="1.35" />
+          </svg>
           <div class="csb-popup-slot" data-csb-popup="${k}"></div>
         </div>
       `;
@@ -1399,89 +1427,7 @@ function renderCustomSidebars(frame, config, portraitPopups = []) {
       const isDead = Boolean(p.is_dead);
       card.classList.toggle('dead', isDead);
 
-      const nameEl = document.querySelector(`[data-csb-name="${k}"]`);
-      if (nameEl) {
-        const dispName = String(p.display_name || p.summoner_name || p.champion || '');
-        if (nameEl.textContent !== dispName) nameEl.textContent = dispName;
-      }
-
-      const kdaEl = document.querySelector(`[data-csb-kda="${k}"]`);
-      if (kdaEl) {
-        const kdaTxt = `${p.kills || 0}/${p.deaths || 0}/${p.assists || 0}`;
-        if (kdaEl.textContent !== kdaTxt) kdaEl.textContent = kdaTxt;
-      }
-
-      const portEl = document.querySelector(`[data-csb-port="${k}"]`);
-      const cSig = `${p.champion || ''}|${p.champion_key || ''}`;
-      if (portEl && portEl.dataset.sig !== cSig) {
-        portEl.dataset.sig = cSig;
-        portEl.innerHTML = safeImgHtml(champIconUrl(p.champion, p.champion_key), p.champion);
-      }
-
-      const lvlEl = document.querySelector(`[data-csb-lvl="${k}"]`);
-      if (lvlEl) lvlEl.textContent = String(p.level || 1);
-
-      const deadEl = document.querySelector(`[data-csb-dead="${k}"]`);
-      if (deadEl) {
-        const rem = Math.ceil(Number(p.respawn_s || 0));
-        deadEl.textContent = isDead && rem > 0 ? String(rem) : '';
-        deadEl.classList.toggle('has-timer', isDead && rem > 0);
-      }
-
-      const runeEl = document.querySelector(`[data-csb-rune="${k}"]`);
-      if (runeEl) {
-        const rUrl = runeIconUrl(p.keystone || p.primary_rune_tree, p.keystone_icon);
-        if (runeEl.dataset.sig !== rUrl) {
-          runeEl.dataset.sig = rUrl;
-          runeEl.innerHTML = rUrl ? `<img src="${escapeHtml(rUrl)}" alt="${escapeHtml(p.keystone || '')}" onerror="this.remove()">` : '';
-        }
-      }
-
-      const ultEl = document.querySelector(`[data-csb-ult="${k}"]`);
-      if (ultEl) {
-        const ultUp = Boolean(p.ult_ready) && Number(p.level || 1) >= 6 && !isDead;
-        ultEl.classList.toggle('ready', ultUp);
-      }
-
-      const summs = Array.isArray(p.summs) ? p.summs : [];
-      for (let sIdx = 0; sIdx < 2; sIdx += 1) {
-        const sEl = document.querySelector(`[data-csb-summ="${k}-${sIdx}"]`);
-        if (!sEl) continue;
-        const s = summs[sIdx];
-        if (!s) {
-          if (sEl.dataset.sig !== '') {
-            sEl.dataset.sig = '';
-            sEl.innerHTML = '';
-          }
-          sEl.classList.remove('on-cd');
-          continue;
-        }
-        const sSig = `${s.name || ''}|${s.icon_key || ''}`;
-        if (sEl.dataset.sig !== sSig) {
-          sEl.dataset.sig = sSig;
-          sEl.innerHTML = safeImgHtml(spellIconUrl(s.name, s.icon_key), s.name);
-        }
-        sEl.classList.toggle('on-cd', !s.ready);
-      }
-
-      const hpPct = isDead ? 0 : Math.max(0, Math.min(100, Math.round((p.hp_pct ?? 1) * 100)));
-      const hpEl = document.querySelector(`[data-csb-hp="${k}"]`);
-      if (hpEl) {
-        hpEl.style.width = `${hpPct}%`;
-        hpEl.classList.toggle('low', hpPct > 18 && hpPct <= 35);
-        hpEl.classList.toggle('crit', hpPct > 0 && hpPct <= 18);
-      }
-
-      const rType = String(p.resource_type || 'mana').toLowerCase();
-      const noRes = rType === 'none' || Number(p.mana_max) === 0;
-      const mpPct = isDead || noRes ? 0 : Math.max(0, Math.min(100, Math.round((p.mana_pct ?? 1) * 100)));
-      const mpEl = document.querySelector(`[data-csb-mana="${k}"]`);
-      if (mpEl) {
-        mpEl.style.width = `${mpPct}%`;
-        mpEl.className = `csb-mana-fill ${rType}`;
-      }
-
-      // Portrait Popup matching this player slot
+      // Portrait Popup matching this player slot (Level 6/11/16 & Completed Legendary Item)
       const popSlot = document.querySelector(`[data-csb-popup="${k}"]`);
       if (popSlot) {
         const match = activePopups.find(
@@ -1802,7 +1748,7 @@ function render(state) {
 
   renderTopScorebar(frame, config);
   renderTopLeftRail(frame, config, slots.power_play);
-  renderMicroToast(slots.micro_toast);
+  renderMicroToast(slots.micro_toast, config);
   renderTopRightCard(slots.top_right_card, frame, config);
   renderChampionFocusPanel(frame, config, state.camera);
   renderPlayerCamCards(frame, config);

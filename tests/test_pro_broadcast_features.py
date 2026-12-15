@@ -568,3 +568,65 @@ def test_twitch_predictions_bridge_safe_noop_and_mocked_lifecycle():
             assert bridge.status()["status"] == "RESOLVED"
 
     asyncio.run(_run())
+
+
+def test_canonical_summoner_spell_icons_never_return_retro_jade():
+    models = BroadcastModels()
+    for spell, expected in (
+        ("Barrier", "SummonerBarrier.png"),
+        ("Cleanse", "SummonerBoost.png"),
+        ("Flash", "SummonerFlash.png"),
+        ("Exhaust", "SummonerExhaust.png"),
+        ("Heal", "SummonerHeal.png"),
+        ("Ignite", "SummonerDot.png"),
+        ("Teleport", "SummonerTeleport.png"),
+        ("Ghost", "SummonerHaste.png"),
+    ):
+        url = models.spell_icon_url(spell)
+        assert "_Jade" not in url, f"Retro _Jade icon returned for {spell}: {url}"
+        assert url.endswith(expected), f"Expected {expected} for {spell}, got {url}"
+
+
+def test_item_spike_deduplicated_to_champion_sidebar_when_sidebars_enabled():
+    from broadcast.director.scheduler import BroadcastScheduler, SchedulerContext
+    from broadcast.schema import FeatureToggles, GameEvent, TelemetryFrame
+
+    ev = GameEvent(
+        t_game_s=620.0,
+        event_id=99,
+        event_name="ItemSpike",
+        payload={
+            "slot": 0,
+            "team": "blue",
+            "player_name": "Marc1305",
+            "champion": "Gwen",
+            "champion_key": "Gwen",
+            "item_id": 3115,
+            "item_name": "Nashor's Tooth",
+            "price": 3000,
+        },
+    )
+    frame = TelemetryFrame(t_game_s=620.0, game_active=True)
+    ctx = SchedulerContext(
+        combat_intensity=0.0,
+        fight_state="IDLE",
+        fight_duration_s=0.0,
+        last_fight_end_s=-999.0,
+        delta_gold_120s=0,
+        gold_lead_flipped=False,
+        delta_wp_90s=0.0,
+        featured_player="",
+        featured_team="blue",
+    )
+
+    # Default: custom_sidebars=True -> item spike appears ONLY beside champion portrait, NOT top-left micro_toast
+    sched_sb = BroadcastScheduler(features=FeatureToggles(custom_sidebars=True, item_quest_toasts=True))
+    sched_sb.update(frame, [ev], ctx)
+    assert sched_sb.slots.micro_toast is None
+
+    # Fallback: custom_sidebars=False -> top-left micro_toast shows the item spike
+    sched_no_sb = BroadcastScheduler(features=FeatureToggles(custom_sidebars=False, item_quest_toasts=True))
+    sched_no_sb.update(frame, [ev], ctx)
+    assert sched_no_sb.slots.micro_toast is not None
+    assert sched_no_sb.slots.micro_toast.kind == "item_spike"
+

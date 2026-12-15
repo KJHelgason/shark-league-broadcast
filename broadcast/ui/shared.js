@@ -120,7 +120,12 @@ export function itemIconUrl(itemId) {
 
 export function spellIconUrl(name, iconKey = null) {
   if (iconKey && typeof iconKey === 'string' && iconKey.trim()) {
-    const clean = iconKey.replace(/\.png$/i, '');
+    // Strip retro/mode suffixes (e.g. SummonerBarrier_Jade -> SummonerBarrier)
+    // so modern 2026 Summoner's Rift icons are ALWAYS rendered.
+    const clean = iconKey
+      .trim()
+      .replace(/\.png$/i, '')
+      .replace(/_(Jade|Arena|UltBook|Cherry|Strawberry|Brawl)$/i, '');
     return `${ASSET_BASE}/spell/${encodeURIComponent(clean)}.png`;
   }
   if (!name) return '';
