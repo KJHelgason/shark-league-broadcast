@@ -121,8 +121,11 @@ let nextStepSecondaryHandler = null;
 let lastPanicHidden = false;
 let lastDraftVoEnabled = true;
 let draftVoDebounce = null;
+let lastSfxMuted = false;
+let sfxVolDebounce = null;
 let lastSponsorsSig = '';
 let lastCastersList = [];
+let lastFlexRoleSig = '';
 
 const DIRTY_TRACKED_IDS = [
   'dsUrl',
@@ -1316,6 +1319,37 @@ function renderMusicControls(music) {
     el('musicTracksSummary').textContent = `${totalLocal} LOCAL TRACKS (B:${(tracks.break || []).length} · D:${(tracks.draft || []).length} · PG:${(tracks.postgame || []).length} · G5:${(tracks.silver_scrapes || []).length})`;
   }
 
+  // 1-Click Riot Bo5 Music Importer progress & quick bar button
+  const prog = m.import_progress || null;
+  const quickImpBtn = el('btnQuickImportRiot');
+  if (quickImpBtn) {
+    quickImpBtn.style.display = totalLocal === 0 && !(prog && prog.running) ? 'inline-flex' : 'none';
+  }
+  const impBtn = el('btnImportRiotMusic');
+  if (impBtn) {
+    impBtn.disabled = Boolean(prog && prog.running);
+    impBtn.textContent = prog && prog.running
+      ? `⏳ Importing (${prog.current_idx || 0}/${prog.total || 11})…`
+      : '⬇ Import Riot Bo5 Music Pack (11 Songs)';
+  }
+  const progWrap = el('musicImportProgressWrap');
+  if (progWrap) {
+    if (prog && (prog.running || prog.done || prog.message)) {
+      progWrap.style.display = 'flex';
+      const cur = Number(prog.current_idx || 0);
+      const tot = Math.max(1, Number(prog.total || 11));
+      const pct = prog.done ? 100 : Math.max(4, Math.min(100, Math.round((cur / tot) * 100)));
+      if (el('musicImportFill')) el('musicImportFill').style.width = `${pct}%`;
+      if (el('musicImportCount')) el('musicImportCount').textContent = prog.done ? 'DONE ✓' : `${cur} / ${tot}`;
+      const statusTxt = prog.running
+        ? `Downloading ${cur}/${tot}: ${prog.current_title || 'Riot Creator-Safe track'}…`
+        : prog.message || `✓ Ready for full Bo5 (${prog.imported_count || 0} imported, ${prog.skipped_count || 0} existing)`;
+      if (el('musicImportStatus')) el('musicImportStatus').textContent = statusTxt;
+    } else {
+      progWrap.style.display = 'none';
+    }
+  }
+
   const fbSig = JSON.stringify(fallbacks);
   if (fbSig !== lastFallbackUrlSig) {
     lastFallbackUrlSig = fbSig;
@@ -1411,6 +1445,87 @@ function render(state) {
     const tpStatus = String(tp.status || (tp.configured ? 'ready' : 'idle')).toUpperCase();
     tpBadge.className = `st-pill ${tpStatus === 'ACTIVE' ? 'ok' : tpStatus === 'LOCKED' ? 'warn' : ''}`;
     if (el('twitchPredTxt')) el('twitchPredTxt').textContent = `TWITCH ${tpStatus}`;
+  }
+
+  // Automatic OBS Audio Status Strip + Broadcast SFX Mixer
+  const audSources = state.obs_audio_status?.sources || {};
+  const audMap = [
+    ['audPillMic', 'mic', 'Mic'],
+    ['audPillLeague', 'league', 'League'],
+    ['audPillDiscord', 'discord', 'Discord'],
+    ['audPillMusic', 'music', 'Music'],
+    ['audPillSfx', 'sfx', 'SFX'],
+  ];
+  for (const [id, key, lbl] of audMap) {
+    const p = el(id);
+    if (!p) continue;
+    const info = audSources[key];
+    const ready = Boolean(info && info.ready);
+    p.className = `aud-pill ${ready ? 'ok' : obs.connected ? 'warn' : ''}`;
+    p.title = info?.name ? `${info.name}${info.db != null ? ` (${Number(info.db).toFixed(1)} dB)` : ''}` : `${lbl} audio source`;
+  }
+  lastSfxMuted = Boolean(state.sfx_muted);
+  const sfxMuteBtn = el('btnSfxMute');
+  if (sfxMuteBtn) {
+    sfxMuteBtn.textContent = lastSfxMuted ? '🔇 SFX: OFF' : '🔊 SFX: ON';
+    sfxMuteBtn.className = `btn btn-compact ${lastSfxMuted ? 'btn-danger' : 'btn-primary'}`;
+  }
+  const sfxPct = Math.round(Math.max(0, Math.min(1, Number(state.sfx_volume ?? 0.75))) * 100);
+  const sfxSlider = el('sfxVolSlider');
+  if (sfxSlider && document.activeElement !== sfxSlider) sfxSlider.value = String(sfxPct);
+  if (el('sfxVolVal')) el('sfxVolVal').textContent = `${sfxPct}%`;
+
+  // Smart Flex-Role Quick-Swap Alert (only visible when draft.role_needs_review === true)
+  const draftState = state.draft || {};
+  const flexAlert = el('flexRoleAlert');
+  if (flexAlert) {
+    const needsReview = Boolean(draftState.role_needs_review);
+    flexAlert.style.display = needsReview ? 'flex' : 'none';
+    if (needsReview) {
+      const confPct = Math.round(Math.max(0, Math.min(1, Number(draftState.role_confidence ?? 0.6))) * 100);
+      if (el('flexRoleTitle')) el('flexRoleTitle').textContent = `Verify Flex Lanes (${confPct}% Auto-Role Confidence)`;
+      const ambB = Array.isArray(draftState.ambiguous_roles_blue) ? draftState.ambiguous_roles_blue : [];
+      const ambR = Array.isArray(draftState.ambiguous_roles_red) ? draftState.ambiguous_roles_red : [];
+      const sig = JSON.stringify([ambB, ambR, cfg.blue_team?.tag, cfg.red_team?.tag]);
+      if (sig !== lastFlexRoleSig) {
+        lastFlexRoleSig = sig;
+        const roleIdxMap = { TOP: 0, JUNGLE: 1, JGL: 1, MIDDLE: 2, MID: 2, BOTTOM: 3, BOT: 3, ADC: 3, UTILITY: 4, SUP: 4 };
+        const roleDisp = ['TOP', 'JGL', 'MID', 'BOT', 'SUP'];
+        const btns = [];
+        const addSideSwap = (side, tag, amb) => {
+          if (amb.length >= 2) {
+            const a = roleIdxMap[String(amb[0]).toUpperCase()] ?? 0;
+            const b = roleIdxMap[String(amb[1]).toUpperCase()] ?? 2;
+            if (a !== b) {
+              btns.push(`<button class="btn btn-compact btn-gold" data-swap-side="${side}" data-slot-a="${a}" data-slot-b="${b}" type="button">⇄ Swap ${escapeHtml(tag)} ${roleDisp[a]} ↔ ${roleDisp[b]}</button>`);
+            }
+          }
+        };
+        addSideSwap('blue', cfg.blue_team?.tag || 'Blue', ambB);
+        addSideSwap('red', cfg.red_team?.tag || 'Red', ambR);
+        if (!btns.length) {
+          btns.push(`<button class="btn btn-compact btn-gold" data-swap-side="blue" data-slot-a="0" data-slot-b="2" type="button">⇄ Swap ${escapeHtml(cfg.blue_team?.tag || 'Blue')} TOP ↔ MID</button>`);
+          btns.push(`<button class="btn btn-compact btn-gold" data-swap-side="red" data-slot-a="0" data-slot-b="2" type="button">⇄ Swap ${escapeHtml(cfg.red_team?.tag || 'Red')} TOP ↔ MID</button>`);
+        }
+        btns.push('<button id="btnDismissFlexReview" class="btn btn-compact btn-primary" type="button">✓ Roles Look Good</button>');
+        const box = el('flexRoleBtns');
+        if (box) {
+          box.innerHTML = btns.join('');
+          box.querySelectorAll('[data-swap-side]').forEach((b) => {
+            b.addEventListener('click', () => {
+              cmd(
+                'swap_draft_roles',
+                { side: b.dataset.swapSide, slot_a: Number(b.dataset.slotA), slot_b: Number(b.dataset.slotB) },
+                `Swapped ${b.textContent.replace('⇄ Swap ', '')} ✓`
+              );
+            });
+          });
+          box.querySelector('#btnDismissFlexReview')?.addEventListener('click', () => {
+            cmd('swap_draft_roles', { dismiss_review: true }, 'Lane Roles Confirmed ✓');
+          });
+        }
+      }
+    }
   }
 
   // Show Flow Phase Pills & Break / Mics-Muted Banner
@@ -2044,6 +2159,40 @@ el('btnTwitchCreate')?.addEventListener('click', () => cmd('twitch_prediction_co
 el('btnTwitchWinBlue')?.addEventListener('click', () => cmd('twitch_prediction_control', { op: 'resolve', winner_side: 'blue' }, 'Twitch Prediction → Blue Wins'));
 el('btnTwitchWinRed')?.addEventListener('click', () => cmd('twitch_prediction_control', { op: 'resolve', winner_side: 'red' }, 'Twitch Prediction → Red Wins'));
 el('btnTwitchCancel')?.addEventListener('click', () => cmd('twitch_prediction_control', { op: 'cancel' }, 'Twitch Prediction Cancelled'));
+
+// 1-Click Riot Bo5 Music Importer, Automatic OBS Audio Setup & SFX Mixer
+function startRiotBo5Import() {
+  const drawer = el('drawerMusic');
+  if (drawer) drawer.open = true;
+  cmd('import_riot_music', {}, '⬇ Importing Riot Bo5 Music Pack (11 Songs)…');
+}
+el('btnImportRiotMusic')?.addEventListener('click', startRiotBo5Import);
+el('btnQuickImportRiot')?.addEventListener('click', startRiotBo5Import);
+el('btnImportCustomMusic')?.addEventListener('click', () => {
+  const url = el('customPlaylistUrlIn')?.value.trim() || '';
+  const bucket = el('customPlaylistBucket')?.value || 'break';
+  if (!url) return showToast('Paste a YouTube playlist or track URL first');
+  cmd('import_riot_music', { custom_playlist_url: url, bucket }, `⬇ Importing custom URL into ${bucket}/…`);
+});
+
+el('btnSetupObsAudio')?.addEventListener('click', () => {
+  cmd('setup_obs_audio', {}, '🔊 Setting up Mic, League, Discord, Music & SFX in OBS…');
+});
+el('btnSfxMute')?.addEventListener('click', () => {
+  lastSfxMuted = !lastSfxMuted;
+  cmd('sfx_control', { muted: lastSfxMuted }, lastSfxMuted ? '🔇 Broadcast SFX Muted' : '🔊 Broadcast SFX Unmuted');
+});
+el('sfxVolSlider')?.addEventListener('input', (e) => {
+  const pct = Math.max(0, Math.min(100, Number(e.target.value) || 0));
+  if (el('sfxVolVal')) el('sfxVolVal').textContent = `${pct}%`;
+  if (sfxVolDebounce) window.clearTimeout(sfxVolDebounce);
+  sfxVolDebounce = window.setTimeout(() => {
+    cmd('sfx_control', { volume: pct / 100 }, `Broadcast SFX Volume → ${pct}%`);
+  }, 100);
+});
+el('btnTestSfx')?.addEventListener('click', () => {
+  cmd('test_sfx', { kind: 'stinger_in', team: 'blue' }, '▶ Test SFX Fired!');
+});
 
 // Single-Caster Global Hotkeys: F7 = Auto-Camera, F8 = Funny Comms, F9 = Veto Replay, F10 = Force Replay, Shift+H = Panic Hide HUD
 window.addEventListener('keydown', (e) => {

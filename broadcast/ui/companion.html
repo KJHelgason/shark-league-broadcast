@@ -52,6 +52,18 @@
       </div>
     </section>
 
+    <!-- ==================== 1C. SMART FLEX-ROLE QUICK-SWAP ALERT (Hidden unless role_needs_review=true) ==================== -->
+    <section id="flexRoleAlert" class="flex-role-alert" style="display:none;">
+      <div class="flex-role-left">
+        <span class="next-step-badge">FLEX PICK CHECK</span>
+        <div>
+          <div id="flexRoleTitle" class="flex-role-title">Verify Ambiguous Flex Lanes</div>
+          <div id="flexRoleSub" class="next-step-sub">Teams skipped drafter.lol role confirmation — click to swap if needed, or confirm roles.</div>
+        </div>
+      </div>
+      <div id="flexRoleBtns" class="next-step-actions"></div>
+    </section>
+
     <!-- ==================== 2. SHOW FLOW & SCENE SWITCHER ==================== -->
     <section class="showflow-bar">
       <div class="phase-pills">
@@ -91,6 +103,7 @@
       </div>
 
       <div class="music-bar-controls">
+        <button id="btnQuickImportRiot" class="btn btn-compact btn-gold" type="button" title="1-click download 11 Riot Creator-Safe tracks for a full Bo5" style="display:none;">⬇ Import Riot Bo5 Pack</button>
         <button id="btnMusicMute" class="btn btn-compact" type="button" title="Mute / Unmute Broadcast Music">🔊 Mute</button>
         <button id="btnMusicSkip" class="btn btn-compact" type="button" title="Skip to Next Track">⏭ Next</button>
         <label class="music-vol-wrap" for="musicVolSlider">
@@ -383,6 +396,24 @@
         <button id="btnLtShow" class="btn btn-compact btn-gold" type="button">Show</button>
         <button id="btnLtClear" class="btn btn-compact" type="button">Clear</button>
       </div>
+
+      <!-- Automatic OBS Audio Status Strip + Broadcast SFX Mixer -->
+      <div class="pro-extra-group pro-audio-group">
+        <span class="eyebrow" style="color:var(--gold-bright);">OBS AUDIO</span>
+        <div class="obs-audio-pills">
+          <span id="audPillMic" class="aud-pill"><span class="st-dot"></span>Mic</span>
+          <span id="audPillLeague" class="aud-pill"><span class="st-dot"></span>League</span>
+          <span id="audPillDiscord" class="aud-pill"><span class="st-dot"></span>Discord</span>
+          <span id="audPillMusic" class="aud-pill"><span class="st-dot"></span>Music</span>
+          <span id="audPillSfx" class="aud-pill"><span class="st-dot"></span>SFX</span>
+        </div>
+        <button id="btnSetupObsAudio" class="btn btn-compact btn-gold" type="button" title="Create and attach studio-tuned Mic, League, Discord, Music &amp; SFX sources across all OBS scenes">🔊 Auto-Setup OBS Audio</button>
+        <span class="eyebrow" style="margin-left:6px;">SFX</span>
+        <button id="btnSfxMute" class="btn btn-compact btn-primary" type="button">🔊 SFX: ON</button>
+        <input id="sfxVolSlider" class="music-vol-slider" type="range" min="0" max="100" value="75" style="width:74px;" aria-label="Broadcast SFX Volume">
+        <span id="sfxVolVal" class="eyebrow tabular" style="min-width:30px;">75%</span>
+        <button id="btnTestSfx" class="btn btn-compact" type="button" title="Play a test stinger sound through Audio_SFX">▶ Test SFX</button>
+      </div>
     </section>
 
     <!-- ==================== 5. COLLAPSIBLE STUDIO & ADVANCED DRAWERS ==================== -->
@@ -483,6 +514,44 @@
           <span id="musicTracksSummary" class="eyebrow tabular">0 LOCAL TRACKS</span>
         </summary>
         <div class="drawer-body">
+          <!-- 1-Click Riot Bo5 Creator-Safe Starter Pack Importer -->
+          <div class="riot-importer-box">
+            <div class="riot-importer-top">
+              <div>
+                <div class="eyebrow" style="color:var(--gold-bright);">1-CLICK RIOT CREATOR-SAFE STARTER PACK (NO FFMPEG REQUIRED)</div>
+                <div style="font-size:12px;color:var(--text-secondary);margin-top:2px;">
+                  Downloads 11 official DMCA-safe Riot Games Music tracks (5 Break Sessions, 3 Draft themes, 2 Post-Game, + Silver Scrapes) directly into <code>music/</code>.
+                </div>
+              </div>
+              <button id="btnImportRiotMusic" class="btn btn-gold" type="button">⬇ Import Riot Bo5 Music Pack (11 Songs)</button>
+            </div>
+
+            <div id="musicImportProgressWrap" class="music-import-progress" style="display:none;">
+              <div class="music-import-head">
+                <span id="musicImportStatus" class="eyebrow" style="color:var(--text-cream);">Preparing download…</span>
+                <span id="musicImportCount" class="eyebrow tabular" style="color:var(--gold-bright);">0 / 11</span>
+              </div>
+              <div class="music-import-track"><div id="musicImportFill" class="music-import-fill" style="width:0%;"></div></div>
+            </div>
+
+            <div class="form-grid" style="grid-template-columns:1fr 140px auto;align-items:end;margin-top:8px;">
+              <div class="field">
+                <label for="customPlaylistUrlIn">Optional: Import Custom YouTube Playlist / Track URL</label>
+                <input id="customPlaylistUrlIn" type="text" placeholder="https://www.youtube.com/playlist?list=...">
+              </div>
+              <div class="field">
+                <label for="customPlaylistBucket">Target Folder</label>
+                <select id="customPlaylistBucket">
+                  <option value="break">break/</option>
+                  <option value="draft">draft/</option>
+                  <option value="postgame">postgame/</option>
+                  <option value="silver_scrapes">silver_scrapes/</option>
+                </select>
+              </div>
+              <button id="btnImportCustomMusic" class="btn btn-primary" type="button">⬇ Import URL</button>
+            </div>
+          </div>
+
           <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px;">
             <span style="font-size:12px;color:var(--text-secondary);">
               Drop Riot Creator-Safe MP3/WAV/OGG files into <code>music/break</code>, <code>music/draft</code>, <code>music/postgame</code>, or <code>music/silver_scrapes</code> — or paste optional direct MP3 / YouTube fallback URLs below.

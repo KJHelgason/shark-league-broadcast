@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=320, initial-scale=1">
+  <title>Shark Gaming-Ligaen — Broadcast SFX Engine</title>
+  <link rel="stylesheet" href="/ui/tokens.css">
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 320px;
+      height: 80px;
+      overflow: hidden;
+      background: transparent;
+      font-family: var(--font-ui, Inter, sans-serif);
+    }
+    .sfx-debug {
+      display: none;
+      width: 320px;
+      height: 80px;
+      padding: 10px 12px;
+      box-sizing: border-box;
+      background: rgba(10, 14, 24, 0.94);
+      border: 1px solid rgba(232, 194, 102, 0.55);
+      border-left: 4px solid #e8c266;
+      color: #f8fafc;
+      flex-direction: column;
+      justify-content: center;
+      gap: 4px;
+    }
+    body.preview-mode .sfx-debug {
+      display: flex;
+    }
+    .sfx-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #e8c266;
+    }
+    .sfx-last {
+      font-size: 13px;
+      font-weight: 700;
+      color: #fff;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  </style>
+</head>
+<body>
+  <div class="sfx-debug" id="sfxDebug">
+    <div class="sfx-row">
+      <span>🔊 AUDIO_SFX MASTER</span>
+      <span id="sfxVolBadge">75%</span>
+    </div>
+    <div id="sfxLastEvent" class="sfx-last">Ready · Listening to /ws/broadcast</div>
+  </div>
+  <script type="module" src="/ui/sfx.js"></script>
+</body>
+</html>

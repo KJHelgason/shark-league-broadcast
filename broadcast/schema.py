@@ -280,6 +280,7 @@ class DraftPick(BaseModel):
     champion_key: Optional[str] = None
     locked: bool = False
     hovering: bool = False
+    timed_out: bool = False
 
 
 class ActiveDraftSlot(BaseModel):
@@ -318,6 +319,11 @@ class DraftState(BaseModel):
     active_slot: Optional[ActiveDraftSlot] = None
     last_lock_in: Optional[ActiveDraftSlot] = None
     roles_confirmed: bool = False
+    role_confidence: float = 1.0
+    role_needs_review: bool = False
+    ambiguous_roles_blue: List[str] = Field(default_factory=list)
+    ambiguous_roles_red: List[str] = Field(default_factory=list)
+    swap_notice: Optional[str] = None
     draft_verdict: Dict[str, Any] = Field(default_factory=dict)
     xelo_preview: Optional[Dict[str, Any]] = None
     game_plan_preview: Optional[Dict[str, Any]] = None
@@ -820,6 +826,7 @@ class MusicState(BaseModel):
     fallback_urls: Dict[str, str] = Field(
         default_factory=lambda: {"break": "", "draft": "", "postgame": "", "silver_scrapes": ""}
     )
+    import_progress: Optional[Dict[str, Any]] = None
 
 
 class SimStatus(BaseModel):
@@ -872,6 +879,10 @@ class BroadcastState(BaseModel):
     objective_spawn_banner: Optional[Dict[str, Any]] = None
     multikill_banner: Optional[Dict[str, Any]] = None
     twitch_prediction: Dict[str, Any] = Field(default_factory=dict)
+    sfx_events: List[Dict[str, Any]] = Field(default_factory=list)
+    sfx_volume: float = Field(default=0.75, ge=0.0, le=1.0)
+    sfx_muted: bool = False
+    obs_audio_status: Dict[str, Any] = Field(default_factory=dict)
     health: Dict[str, Any] = Field(default_factory=dict)
     obs_status: OBSStatus = Field(default_factory=OBSStatus)
     sim_status: SimStatus = Field(default_factory=SimStatus)
@@ -922,6 +933,11 @@ class CasterCommand(BaseModel):
         "set_draft_audio",
         "twitch_prediction_control",
         "force_leaderboard",
+        "import_riot_music",
+        "swap_draft_roles",
+        "setup_obs_audio",
+        "sfx_control",
+        "test_sfx",
     ]
     payload: Dict[str, Any] = Field(default_factory=dict)
 

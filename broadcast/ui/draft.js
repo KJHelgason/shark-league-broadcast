@@ -25,6 +25,7 @@ import {
 const params = new URLSearchParams(window.location.search);
 const forcedSkin = params.get('skin'); // null -> follow state.draft.skin
 const forcedCams = params.get('cams');
+const forceLocalVo = params.get('vo') === 'local';
 if (params.get('bg') === 'transparent') {
   document.body.classList.add('transparent-bg');
 }
@@ -49,9 +50,12 @@ const prevPickOrderSig = { blue: '', red: '' };
 let draftAudioHydrated = false;
 let draftVoEnabled = true;
 let draftVoVolume = 0.7;
+let obsAudioSfxOwnsVo = false;
 let lastDraftTimerInt = null;
 let voAudioEl = null;
 let sfxAudioCtx = null;
+let lastSwapNoticeSig = '';
+let swapNoticeHideTimer = null;
 
 function ensureSfxCtx() {
   if (!sfxAudioCtx) {
@@ -115,7 +119,9 @@ function playSynthSfx(kind) {
 }
 
 function playChampionVo(champName, explicitKey, kind = 'pick') {
+  // When OBS Audio_SFX (/sfx) is active, avoid double VO echo unless ?vo=local is explicitly passed
   if (!draftAudioHydrated || !draftVoEnabled || draftVoVolume <= 0.01) return;
+  if (obsAudioSfxOwnsVo && !forceLocalVo) return;
   const key = champKey(champName, explicitKey);
   if (!key) return;
   playSynthSfx(kind === 'ban' ? 'ban' : 'pick');
@@ -178,6 +184,7 @@ function buildPickSlots(picks, roster, side, rolesConfirmed = false) {
       champion_key: p.champion_key || null,
       locked: Boolean(p.locked),
       hovering: Boolean(p.hovering),
+      timed_out: Boolean(p.timed_out),
     });
   }
 
@@ -261,6 +268,15 @@ function ensureFrameDom() {
   el('blueBansPhase2').innerHTML = buildBanSlots('blue', [3, 4]);
   el('redBansPhase1').innerHTML = buildBanSlots('red', [0, 1, 2]);
   el('redBansPhase2').innerHTML = buildBanSlots('red', [3, 4]);
+
+  if (!el('draftSwapNotice')) {
+    const notice = document.createElement('div');
+    notice.id = 'draftSwapNotice';
+    notice.className = 'draft-swap-notice';
+    notice.setAttribute('aria-live', 'polite');
+    const host = el('draftCanvas') || document.body;
+    host.appendChild(notice);
+  }
 }
 
 function ensureCompleteDom() {
@@ -344,8 +360,10 @@ function patchPickColumn(slots, side, activeSlot, featuredPlayer, rolesConfirmed
 
     const prevChamp = card.dataset.champ || '';
     const wasLocked = card.dataset.locked === '1';
-    if (!wasLocked && isLocked && hasChamp) {
-      triggerClassPulse(card, 'just-locked', 540);
+    const isTimedOut = Boolean(s.timed_out) && !hasChamp;
+    const isChampReplaced = wasLocked && isLocked && hasChamp && prevChamp && prevChamp !== champ;
+    if ((!wasLocked && isLocked && hasChamp) || isChampReplaced) {
+      triggerClassPulse(card, 'just-locked', 580);
       playChampionVo(champ, cKey, 'pick');
     } else if (orderChanged && prevChamp && champ && prevChamp !== champ) {
       triggerClassPulse(card, 'role-swapped', 440);
@@ -358,12 +376,13 @@ function patchPickColumn(slots, side, activeSlot, featuredPlayer, rolesConfirmed
     card.classList.toggle('hovering', isHovering);
     card.classList.toggle('active', active);
     card.classList.toggle('featured', isFeat);
+    card.classList.toggle('timed-out', isTimedOut);
 
     const imgEl = document.querySelector(`[data-pick-img="${key}"]`);
     setSplashImg(imgEl, champ, cKey);
 
     const champEl = document.querySelector(`[data-pick-champ="${key}"]`);
-    if (champEl) champEl.textContent = champ ? champ.toUpperCase() : '';
+    if (champEl) champEl.textContent = champ ? champ.toUpperCase() : isTimedOut ? 'MISSED PICK' : '';
 
     const roleEl = document.querySelector(`[data-pick-role="${key}"]`);
     const roleChipSig = rolesConfirmed ? `role:${s.role}` : s.pick_order > 0 ? `pick:${s.pick_order}` : `slot:${idx + 1}`;
@@ -382,7 +401,15 @@ function patchPickColumn(slots, side, activeSlot, featuredPlayer, rolesConfirmed
 
     const stateEl = document.querySelector(`[data-pick-state="${key}"]`);
     if (stateEl) {
-      stateEl.textContent = active ? 'PICKING...' : isLocked ? 'LOCKED' : s.hovering ? 'HOVER' : '';
+      stateEl.textContent = isTimedOut
+        ? 'TIMED OUT · PENDING FIX'
+        : active
+        ? 'PICKING...'
+        : isLocked
+        ? 'LOCKED'
+        : s.hovering
+        ? 'HOVER'
+        : '';
     }
   }
 }
@@ -934,6 +961,23 @@ function render(state) {
 
   draftVoEnabled = featureOn(config, 'draft_voice_lines');
   draftVoVolume = Math.max(0, Math.min(1, Number(config.draft_vo_volume ?? 0.7)));
+  obsAudioSfxOwnsVo = Boolean(state.obs_status?.connected || state.obs_audio_status?.sources?.sfx?.ready);
+
+  // Swap / Late-Fill Notice Banner (shows for ~5.5s when draft.swap_notice updates)
+  const swapEl = el('draftSwapNotice');
+  const swapTxt = String(draft.swap_notice || '').trim();
+  if (swapEl) {
+    if (swapTxt && swapTxt !== lastSwapNoticeSig) {
+      lastSwapNoticeSig = swapTxt;
+      swapEl.textContent = `⇄ ${swapTxt.toUpperCase()}`;
+      swapEl.classList.add('visible');
+      if (swapNoticeHideTimer) window.clearTimeout(swapNoticeHideTimer);
+      swapNoticeHideTimer = window.setTimeout(() => swapEl.classList.remove('visible'), 5500);
+    } else if (!swapTxt && lastSwapNoticeSig) {
+      lastSwapNoticeSig = '';
+      swapEl.classList.remove('visible');
+    }
+  }
 
   const timerVal = Math.max(0, Math.ceil(draft.timer_s || 0));
   el('draftTimer').style.display = hideTimer ? 'none' : '';

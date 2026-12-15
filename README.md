@@ -79,14 +79,16 @@ Almost the entire Bo3 series runs **hands-free**. Here are the **only** manual c
 - **Draft Voice Lines, Sidebars, Killfeed & Leaderboards:** Champion pick/ban voice lines (`/api/vo/<pick|ban>/<champ>`), custom Worlds sidebars with Level 6/11/16 & Legendary item popups, per-lane Inhibitor timers, top-right Killfeed + Multikill banners, 60s/30s Objective Spawning banners, rotating Sponsor Carousel, and Multi-Tab Lull Leaderboards (Vision, CS/min, Role Gold Diff) all toggle cleanly in the Companion Deck.
 - **Optional Twitch Channel Points Predictions:** Set `TWITCH_CLIENT_ID`, `TWITCH_ACCESS_TOKEN` (`channel:manage:predictions`), and `TWITCH_BROADCASTER_ID` environment variables and enable Twitch Predictions in the Companion Deck to auto-open on Draft Complete and auto-resolve on Game End *(safe no-op when unconfigured)*.
 
-### Broadcast Music & Bo5 Game 5 Silver Scrapes
-Automatic crossfading broadcast music runs via the shared **`Audio_Music`** OBS Browser Source (`http://127.0.0.1:8787/music`, attached to Pre-Game, Draft, Loading, Post-Game, and Break — automatically fading out cleanly during Live gameplay, Instant Replays, and Highlight Montages, while keeping music playing during `Scene_Break` as caster mics mute!):
-- **Drop-in `music/` folders (DMCA-safe):** Drop Riot's official free creator-safe ***Sessions*** albums (MP3/OGG/WAV/M4A/FLAC) straight into:
+### Broadcast Music, 1-Click Riot Bo5 Importer & Automatic OBS Studio Audio
+Zero manual audio setup required! When `2_START_LIVE.bat` connects to OBS WebSocket, it **automatically creates & attaches** all 5 studio-tuned OBS audio sources (`Audio_Caster_Mic` or your existing mic at `0 dB`, `Audio_League_Game` at `-14 dB`, `Audio_Discord_Voice` at `-3 dB`, `Audio_Music` at `-16 dB`, and `Audio_SFX` at `-9 dB` — never overwriting custom volume tweaks after first creation!) and automatically mutes Mic + Discord on `Scene_Break` while keeping Music & SFX live:
+- **1-Click Riot Bo5 Creator-Safe Music Pack (`⬇ Import Riot Bo5 Music Pack`):** Open the **Broadcast Music** card in the Companion Deck and click **`⬇ Import Riot Bo5 Music Pack (11 Songs)`** — automatically downloads official DMCA-safe *Riot Games Music — Sessions*, League Champion Select / Worlds orchestral themes, upbeat Post-Game tracks, and *Silver Scrapes* straight into `music/` (zero `ffmpeg` needed, idempotent!).
+- **Drop-in `music/` folders (DMCA-safe):** Or drop your own MP3/OGG/WAV/M4A/FLAC/WEBM tracks straight into:
   - `music/break/` — Pre-Game Desk, Loading, and Intermission / Break
   - `music/draft/` — Champion Select background music *(falls back to `break/` if empty)*
   - `music/postgame/` — Post-Game Debrief & Breakdown *(falls back to `break/` if empty)*
-  - `music/silver_scrapes/` — Drop `silver_scrapes.mp3` here for **automatic Bo5 Game 5 (`2–2`) hype** or 1-click **`🔥 Silver Scrapes`** in the Companion Deck!
-- **Optional fallback URLs:** Prefer streaming instead of local files? Open the **Broadcast Music** drawer in the Companion Deck to paste optional YouTube video/playlist or direct audio URLs per bucket and click **Rescan `music/` Folder** anytime without restarting.
+  - `music/silver_scrapes/` — Automatic Bo5 Game 5 (`2–2`) hype or 1-click **`🔥 Silver Scrapes`** in the Companion Deck!
+- **Studio-Mastered Broadcast SFX (`/sfx`):** Dedicated `Audio_SFX` OBS source (`http://127.0.0.1:8789/sfx`) plays broadcast-limited sound cues & Champion pick/ban voice lines on Draft locks/bans/swaps, Instant Replay stingers, First Blood, Multikills (Double→Penta), Objective Steals/Barons/Elders/Souls, Aces, 60s/30s spawn alerts, and Inhibitor respawns.
+- **Drafter.lol Timeout / Swap & Flex-Role Resilience:** If a team times out on `drafter.lol`, misses a pick, or swaps an accidental champion late, the overlay clearly flags `TIMED OUT · PENDING FIX`, catches late swaps live (even after `done: true`), and uses a Team-Pool + Global-Prior Hungarian solver to auto-confirm roles (with a 1-click Companion role-swap card if an ambiguous flex pick needs review!).
 
 ---
 

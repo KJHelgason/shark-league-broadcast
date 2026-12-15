@@ -1550,3 +1550,68 @@ body.preview-mode .draft-cam-guide {
 }
 .bottom-tag.blue { color: var(--blue-bright); }
 .bottom-tag.red { color: var(--red-bright); }
+
+/* ==========================================================================
+   DRAFTER.LOL TIMED-OUT PICK STATE & ACCIDENTAL-PICK SWAP NOTICE
+   ========================================================================== */
+@keyframes timeoutAmberPulse {
+  0%, 100% {
+    border-color: rgba(245, 158, 11, 0.55);
+    box-shadow: inset 0 0 24px rgba(245, 158, 11, 0.14);
+  }
+  50% {
+    border-color: rgba(251, 191, 36, 0.95);
+    box-shadow: 0 0 20px rgba(245, 158, 11, 0.34), inset 0 0 32px rgba(245, 158, 11, 0.24);
+  }
+}
+.pick-card.timed-out {
+  background:
+    repeating-linear-gradient(
+      -45deg,
+      rgba(245, 158, 11, 0.08) 0 10px,
+      rgba(15, 21, 35, 0.94) 10px 20px
+    );
+  border: 1px solid rgba(245, 158, 11, 0.78);
+  animation: timeoutAmberPulse 1.6s ease-in-out infinite;
+}
+.pick-card.timed-out .pick-champ-name {
+  color: #fde68a;
+  font-size: 20px;
+  letter-spacing: 0.08em;
+}
+.pick-card.timed-out .pick-state-tag {
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  padding: 2px 7px;
+  border-radius: 2px;
+}
+
+.draft-swap-notice {
+  position: absolute;
+  top: 138px;
+  left: 50%;
+  transform: translateX(-50%) translateY(-10px);
+  z-index: 42;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 18px;
+  background: linear-gradient(90deg, rgba(11, 15, 25, 0.96), rgba(34, 26, 12, 0.96), rgba(11, 15, 25, 0.96));
+  border: 1px solid var(--gold-bright);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.72), 0 0 22px rgba(232, 194, 102, 0.28);
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--gold-bright);
+  text-transform: uppercase;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 240ms var(--ease-broadcast), transform 240ms var(--ease-broadcast);
+}
+.draft-swap-notice.visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}

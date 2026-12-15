@@ -40,7 +40,12 @@ BREAK_AUDIO_KINDS = {
     "pulse_input_capture",
 }
 BREAK_AUDIO_KEYWORDS = ("mic", "voice", "discord", "caster", "aux")
-BREAK_AUDIO_EXCLUDES = ("replay_media", "montage_media", "music", "bgm")
+BREAK_AUDIO_EXCLUDES = ("replay_media", "montage_media", "music", "bgm", "sfx", "league", "game")
+MIC_INPUT_KINDS = {
+    "wasapi_input_capture",
+    "coreaudio_input_capture",
+    "pulse_input_capture",
+}
 CAMERA_INPUT_KINDS = {
     "dshow_input",
     "av_capture_input",
@@ -310,6 +315,239 @@ class OBSWebSocketClient:
             "TriggerMediaInputAction",
             {"inputName": input_name, "mediaAction": action},
         )
+
+    async def set_input_volume(self, input_name: str, volume_db: float) -> None:
+        await self.request(
+            "SetInputVolume",
+            {
+                "inputName": input_name,
+                "inputVolumeDb": float(volume_db),
+            },
+            timeout=2.0,
+        )
+
+    async def ensure_broadcast_audio_sources(self, server_port: int = 8787) -> Dict[str, Any]:
+        """Auto-create & attach studio-tuned broadcast audio sources across all 8 OBS scenes.
+
+        Only applies default studio dB volume on FIRST creation so caster adjustments
+        to Mic / Discord / League gain are never overwritten on reconnect.
+        """
+        if not self._connected:
+            return {"ok": False, "ready": False, "reason": "obs_disconnected", "sources": {}}
+
+        port = int(server_port or 8787)
+        casting_scenes = [
+            self.config.scene_pregame,
+            self.config.scene_draft,
+            self.config.scene_loading,
+            self.config.scene_live,
+            self.config.scene_replay,
+            self.config.scene_postgame,
+            self.config.scene_montage,
+        ]
+        all_scenes = casting_scenes + [self.config.scene_break]
+        league_scenes = [
+            self.config.scene_live,
+            self.config.scene_replay,
+            self.config.scene_loading,
+        ]
+        music_scenes = [
+            self.config.scene_pregame,
+            self.config.scene_draft,
+            self.config.scene_loading,
+            self.config.scene_postgame,
+            self.config.scene_break,
+        ]
+
+        # Discover existing scenes & inputs
+        existing_scenes: set[str] = set()
+        try:
+            sc_data = await self.request("GetSceneList", timeout=2.0)
+            for sc in sc_data.get("scenes") or []:
+                if isinstance(sc, dict) and sc.get("sceneName"):
+                    existing_scenes.add(str(sc["sceneName"]))
+        except Exception:
+            pass
+
+        existing_inputs_map: Dict[str, str] = {}
+        try:
+            in_data = await self.request("GetInputList", timeout=2.0)
+            for item in in_data.get("inputs") or []:
+                if isinstance(item, dict) and item.get("inputName"):
+                    nm = str(item["inputName"])
+                    kd = str(item.get("inputKind") or item.get("unversionedInputKind") or "")
+                    existing_inputs_map[nm] = kd
+        except Exception:
+            pass
+
+        # Reuse any existing user hardware microphone instead of creating a duplicate mic
+        mic_name = "Audio_Caster_Mic"
+        for ex_name, ex_kind in existing_inputs_map.items():
+            if ex_kind.lower() in MIC_INPUT_KINDS:
+                mic_name = ex_name
+                break
+
+        specs: List[Dict[str, Any]] = [
+            {
+                "key": "mic",
+                "name": mic_name,
+                "kind": "wasapi_input_capture",
+                "settings": {"device_id": "default"},
+                "default_db": 0.0,
+                "scenes": casting_scenes,
+                "update_url": None,
+            },
+            {
+                "key": "league",
+                "name": "Audio_League_Game",
+                "kind": "wasapi_process_output_capture",
+                "settings": {
+                    "window": "League of Legends (TM) Client:RiotWindowClass:League of Legends.exe",
+                    "priority": 2,
+                },
+                "default_db": -14.0,
+                "scenes": league_scenes,
+                "update_url": None,
+            },
+            {
+                "key": "discord",
+                "name": "Audio_Discord_Voice",
+                "kind": "wasapi_process_output_capture",
+                "settings": {
+                    "window": "Discord:Chrome_WidgetWin_1:Discord.exe",
+                    "priority": 2,
+                },
+                "default_db": -3.0,
+                "scenes": casting_scenes,
+                "update_url": None,
+            },
+            {
+                "key": "music",
+                "name": "Audio_Music",
+                "kind": "browser_source",
+                "settings": {
+                    "url": f"http://127.0.0.1:{port}/music",
+                    "width": 320,
+                    "height": 80,
+                    "fps": 15,
+                    "fps_custom": True,
+                    "reroute_audio": True,
+                    "shutdown": False,
+                    "restart_when_active": False,
+                },
+                "default_db": -16.0,
+                "scenes": music_scenes,
+                "update_url": f"http://127.0.0.1:{port}/music",
+            },
+            {
+                "key": "sfx",
+                "name": "Audio_SFX",
+                "kind": "browser_source",
+                "settings": {
+                    "url": f"http://127.0.0.1:{port}/sfx",
+                    "width": 320,
+                    "height": 80,
+                    "fps": 15,
+                    "fps_custom": True,
+                    "reroute_audio": True,
+                    "shutdown": False,
+                    "restart_when_active": False,
+                },
+                "default_db": -9.0,
+                "scenes": all_scenes,
+                "update_url": f"http://127.0.0.1:{port}/sfx",
+            },
+        ]
+
+        scene_items_cache: Dict[str, set[str]] = {}
+        for sc_name in all_scenes:
+            if existing_scenes and sc_name not in existing_scenes:
+                continue
+            items = await self.get_scene_item_list(sc_name)
+            scene_items_cache[sc_name] = {
+                str(it.get("sourceName") or "") for it in items if isinstance(it, dict)
+            }
+
+        sources_summary: Dict[str, Dict[str, Any]] = {}
+        for sp in specs:
+            key = sp["key"]
+            src_name = sp["name"]
+            target_scenes = [s for s in sp["scenes"] if (not existing_scenes or s in existing_scenes)]
+            existed = src_name in existing_inputs_map
+            created = False
+            attached_count = 0
+
+            if not existed and target_scenes:
+                first_scene = target_scenes[0]
+                try:
+                    await self.request(
+                        "CreateInput",
+                        {
+                            "sceneName": first_scene,
+                            "inputName": src_name,
+                            "inputKind": sp["kind"],
+                            "inputSettings": sp["settings"],
+                            "sceneItemEnabled": True,
+                        },
+                        timeout=3.0,
+                    )
+                    created = True
+                    existed = True
+                    existing_inputs_map[src_name] = sp["kind"]
+                    scene_items_cache.setdefault(first_scene, set()).add(src_name)
+                    attached_count += 1
+                    try:
+                        await self.set_input_volume(src_name, float(sp["default_db"]))
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
+            elif existed and sp["update_url"]:
+                try:
+                    await self.set_input_settings(
+                        src_name,
+                        {"url": sp["update_url"], "reroute_audio": True},
+                    )
+                except Exception:
+                    pass
+
+            if existed:
+                for sc_name in target_scenes:
+                    sc_set = scene_items_cache.setdefault(sc_name, set())
+                    if src_name in sc_set:
+                        attached_count += 1
+                        continue
+                    try:
+                        await self.request(
+                            "CreateSceneItem",
+                            {
+                                "sceneName": sc_name,
+                                "sourceName": src_name,
+                                "sceneItemEnabled": True,
+                            },
+                            timeout=2.0,
+                        )
+                        sc_set.add(src_name)
+                        attached_count += 1
+                    except Exception:
+                        pass
+
+            sources_summary[key] = {
+                "name": src_name,
+                "kind": existing_inputs_map.get(src_name, sp["kind"]),
+                "ready": bool(existed),
+                "created": created,
+                "reused": bool(existed and not created),
+                "db": float(sp["default_db"]),
+                "scenes_attached": attached_count,
+            }
+
+        all_ready = all(v.get("ready") for v in sources_summary.values())
+        return {
+            "ok": True,
+            "ready": all_ready,
+            "sources": sources_summary,
+        }
 
     def scene_for_phase(self, phase: ShowPhase) -> str:
         mapping = {
@@ -806,7 +1044,7 @@ class OBSWebSocketClient:
                 if item_id is None:
                     continue
 
-                is_managed_overlay = src_name.startswith("Overlay_") or src_name == "Audio_Music"
+                is_managed_overlay = src_name.startswith("Overlay_") or src_name in ("Audio_Music", "Audio_SFX")
                 is_replay_pip = sname == "Scene_Replay" and src_name == "League_Spectator_Capture"
                 if is_managed_overlay or is_replay_pip or (src_name in created_inputs) or (f"{sname}:{src_name}" in added_items):
                     pos = t_item.get("pos") or {}

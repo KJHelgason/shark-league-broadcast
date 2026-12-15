@@ -14,7 +14,9 @@ Hungarian role inference (``pricing/roles.py``) upon draft completion.
 from __future__ import annotations
 
 import base64
+import itertools
 import json
+import math
 import os
 import re
 import threading
@@ -28,7 +30,12 @@ from urllib.parse import parse_qs, urlparse
 import requests
 import urllib3
 
-from broadcast.config.match_config import best_of_int, extract_lineup
+from broadcast.config.match_config import (
+    best_of_int,
+    extract_lineup,
+    find_league_team,
+    load_league_teams,
+)
 from broadcast.models.adapters import BroadcastModels, norm_role
 from broadcast.schema import (
     ActiveDraftSlot,
@@ -126,6 +133,368 @@ DEFAULT_LOCKFILE_PATHS = (
 
 DRAFTER_SOCKET_HTTP_URL = "https://socket.drafter.lol/socket.io/"
 DRAFTER_SOCKET_WS_URL = "wss://socket.drafter.lol/socket.io/?EIO=4&transport=websocket"
+POST_DONE_LISTEN_GRACE_S = 45.0
+SWAP_NOTICE_TTL_S = 6.0
+ROLE_AUTO_CONFIRM_THRESHOLD = 0.78
+
+_EMPTY_SLOT_TOKENS = {"", "none", "null", "timeout", "timed_out", "timedout", "skipped", "empty", "-"}
+
+# Global LoL pro champion-role priors (TOP, JUNGLE, MIDDLE, BOTTOM, UTILITY).
+# Values represent relative role weights (~0..1); multi-role flex picks deliberately share
+# close weights so only team player champion pools (or explicit roleConfirmation) break ties!
+_GLOBAL_CHAMP_ROLE_PRIORS: Dict[str, Tuple[float, float, float, float, float]] = {
+    # Primary Top Laners & Top Flexes
+    "Aatrox": (0.95, 0.02, 0.02, 0.01, 0.01),
+    "Ambessa": (0.86, 0.08, 0.05, 0.01, 0.01),
+    "Camille": (0.92, 0.02, 0.02, 0.01, 0.04),
+    "Chogath": (0.82, 0.04, 0.10, 0.02, 0.02),
+    "Darius": (0.94, 0.04, 0.01, 0.01, 0.01),
+    "DrMundo": (0.92, 0.06, 0.01, 0.01, 0.01),
+    "Fiora": (0.96, 0.01, 0.02, 0.01, 0.01),
+    "Gangplank": (0.88, 0.01, 0.10, 0.01, 0.01),
+    "Garen": (0.92, 0.02, 0.05, 0.01, 0.01),
+    "Gnar": (0.96, 0.01, 0.02, 0.01, 0.01),
+    "Gragas": (0.48, 0.34, 0.16, 0.01, 0.02),
+    "Gwen": (0.86, 0.10, 0.03, 0.01, 0.01),
+    "Illaoi": (0.96, 0.01, 0.02, 0.01, 0.01),
+    "Irelia": (0.58, 0.01, 0.40, 0.01, 0.01),
+    "Jax": (0.90, 0.08, 0.01, 0.01, 0.01),
+    "Jayce": (0.52, 0.02, 0.45, 0.01, 0.01),
+    "KSante": (0.94, 0.01, 0.04, 0.01, 0.01),
+    "Kayle": (0.88, 0.01, 0.10, 0.01, 0.01),
+    "Kennen": (0.88, 0.01, 0.10, 0.01, 0.01),
+    "Kled": (0.93, 0.02, 0.04, 0.01, 0.01),
+    "Malphite": (0.88, 0.03, 0.05, 0.01, 0.04),
+    "Mordekaiser": (0.92, 0.06, 0.01, 0.01, 0.01),
+    "Nasus": (0.94, 0.02, 0.03, 0.01, 0.01),
+    "Olaf": (0.82, 0.16, 0.01, 0.01, 0.01),
+    "Ornn": (0.95, 0.01, 0.02, 0.01, 0.02),
+    "Quinn": (0.90, 0.02, 0.06, 0.02, 0.01),
+    "Renekton": (0.92, 0.01, 0.06, 0.01, 0.01),
+    "Riven": (0.94, 0.02, 0.03, 0.01, 0.01),
+    "Rumble": (0.86, 0.04, 0.08, 0.01, 0.02),
+    "Sett": (0.88, 0.02, 0.05, 0.01, 0.05),
+    "Shen": (0.84, 0.04, 0.02, 0.01, 0.10),
+    "Singed": (0.94, 0.01, 0.04, 0.01, 0.01),
+    "Sion": (0.94, 0.02, 0.02, 0.01, 0.02),
+    "Teemo": (0.88, 0.04, 0.04, 0.02, 0.03),
+    "Trundle": (0.64, 0.33, 0.01, 0.01, 0.02),
+    "Tryndamere": (0.90, 0.02, 0.07, 0.01, 0.01),
+    "Urgot": (0.95, 0.02, 0.02, 0.01, 0.01),
+    "Vladimir": (0.52, 0.01, 0.46, 0.01, 0.01),
+    "Volibear": (0.58, 0.40, 0.01, 0.01, 0.01),
+    "Yorick": (0.95, 0.02, 0.02, 0.01, 0.01),
+    "Zaahen": (0.88, 0.08, 0.03, 0.01, 0.01),
+    # Primary Junglers & Jungle Flexes
+    "Amumu": (0.01, 0.86, 0.01, 0.01, 0.12),
+    "Belveth": (0.02, 0.96, 0.01, 0.01, 0.01),
+    "Brand": (0.01, 0.46, 0.18, 0.06, 0.30),
+    "Briar": (0.04, 0.94, 0.01, 0.01, 0.01),
+    "Diana": (0.02, 0.62, 0.35, 0.01, 0.01),
+    "Ekko": (0.02, 0.56, 0.41, 0.01, 0.01),
+    "Elise": (0.02, 0.88, 0.02, 0.01, 0.08),
+    "Evelynn": (0.01, 0.97, 0.01, 0.01, 0.01),
+    "Fiddlesticks": (0.02, 0.90, 0.02, 0.01, 0.06),
+    "Graves": (0.04, 0.92, 0.03, 0.01, 0.01),
+    "Hecarim": (0.02, 0.96, 0.01, 0.01, 0.01),
+    "Ivern": (0.01, 0.94, 0.02, 0.01, 0.04),
+    "JarvanIV": (0.04, 0.92, 0.02, 0.01, 0.02),
+    "Karthus": (0.01, 0.84, 0.08, 0.06, 0.02),
+    "Kayn": (0.03, 0.95, 0.01, 0.01, 0.01),
+    "Khazix": (0.01, 0.96, 0.02, 0.01, 0.01),
+    "Kindred": (0.01, 0.96, 0.01, 0.02, 0.01),
+    "LeeSin": (0.04, 0.92, 0.03, 0.01, 0.01),
+    "Lillia": (0.06, 0.92, 0.01, 0.01, 0.01),
+    "Maokai": (0.14, 0.50, 0.02, 0.01, 0.34),
+    "MasterYi": (0.01, 0.97, 0.01, 0.01, 0.01),
+    "MonkeyKing": (0.28, 0.70, 0.01, 0.01, 0.01),
+    "Naafiri": (0.04, 0.56, 0.39, 0.01, 0.01),
+    "Nidalee": (0.04, 0.92, 0.02, 0.01, 0.02),
+    "Nocturne": (0.04, 0.92, 0.03, 0.01, 0.01),
+    "Nunu": (0.01, 0.94, 0.04, 0.01, 0.01),
+    "Pantheon": (0.26, 0.38, 0.14, 0.01, 0.22),
+    "Poppy": (0.24, 0.44, 0.01, 0.01, 0.31),
+    "Rammus": (0.03, 0.95, 0.01, 0.01, 0.01),
+    "RekSai": (0.18, 0.80, 0.01, 0.01, 0.01),
+    "Rengar": (0.12, 0.86, 0.01, 0.01, 0.01),
+    "Sejuani": (0.06, 0.91, 0.01, 0.01, 0.02),
+    "Shaco": (0.02, 0.84, 0.02, 0.01, 0.12),
+    "Shyvana": (0.06, 0.92, 0.01, 0.01, 0.01),
+    "Skarner": (0.10, 0.88, 0.01, 0.01, 0.02),
+    "Taliyah": (0.01, 0.44, 0.54, 0.01, 0.01),
+    "Udyr": (0.28, 0.70, 0.01, 0.01, 0.01),
+    "Vi": (0.01, 0.96, 0.02, 0.01, 0.01),
+    "Viego": (0.02, 0.95, 0.02, 0.01, 0.01),
+    "Warwick": (0.34, 0.64, 0.01, 0.01, 0.01),
+    "XinZhao": (0.02, 0.96, 0.01, 0.01, 0.01),
+    "Zac": (0.24, 0.68, 0.02, 0.01, 0.06),
+    "Zed": (0.02, 0.32, 0.65, 0.01, 0.01),
+    "Zyra": (0.01, 0.46, 0.08, 0.02, 0.44),
+    # Primary Mid Laners & Mid Flexes
+    "Ahri": (0.01, 0.01, 0.96, 0.01, 0.02),
+    "Akali": (0.28, 0.01, 0.70, 0.01, 0.01),
+    "Akshan": (0.22, 0.01, 0.74, 0.03, 0.01),
+    "Anivia": (0.02, 0.01, 0.94, 0.01, 0.03),
+    "Annie": (0.01, 0.01, 0.86, 0.01, 0.12),
+    "AurelionSol": (0.02, 0.01, 0.94, 0.03, 0.01),
+    "Aurora": (0.48, 0.01, 0.50, 0.01, 0.01),
+    "Azir": (0.02, 0.01, 0.96, 0.01, 0.01),
+    "Cassiopeia": (0.22, 0.01, 0.74, 0.03, 0.01),
+    "Corki": (0.02, 0.01, 0.48, 0.49, 0.01),
+    "Fizz": (0.01, 0.02, 0.96, 0.01, 0.01),
+    "Galio": (0.08, 0.01, 0.78, 0.01, 0.13),
+    "Heimerdinger": (0.36, 0.01, 0.36, 0.10, 0.18),
+    "Hwei": (0.01, 0.01, 0.82, 0.10, 0.07),
+    "Kassadin": (0.02, 0.01, 0.96, 0.01, 0.01),
+    "Katarina": (0.01, 0.01, 0.97, 0.01, 0.01),
+    "Leblanc": (0.02, 0.01, 0.92, 0.01, 0.05),
+    "Lissandra": (0.04, 0.01, 0.92, 0.01, 0.03),
+    "Lux": (0.01, 0.01, 0.46, 0.06, 0.47),
+    "Malzahar": (0.02, 0.01, 0.95, 0.01, 0.02),
+    "Mel": (0.01, 0.01, 0.74, 0.12, 0.13),
+    "Neeko": (0.04, 0.04, 0.52, 0.02, 0.39),
+    "Orianna": (0.01, 0.01, 0.96, 0.01, 0.02),
+    "Qiyana": (0.01, 0.24, 0.74, 0.01, 0.01),
+    "Ryze": (0.22, 0.01, 0.76, 0.01, 0.01),
+    "Sylas": (0.14, 0.14, 0.64, 0.01, 0.08),
+    "Syndra": (0.01, 0.01, 0.92, 0.06, 0.01),
+    "Talon": (0.01, 0.38, 0.60, 0.01, 0.01),
+    "TwistedFate": (0.16, 0.01, 0.81, 0.02, 0.01),
+    "Veigar": (0.01, 0.01, 0.78, 0.16, 0.05),
+    "Velkoz": (0.01, 0.01, 0.46, 0.04, 0.49),
+    "Vex": (0.01, 0.01, 0.96, 0.01, 0.02),
+    "Viktor": (0.04, 0.01, 0.92, 0.03, 0.01),
+    "Xerath": (0.01, 0.01, 0.48, 0.04, 0.47),
+    "Yasuo": (0.14, 0.01, 0.70, 0.15, 0.01),
+    "Yone": (0.44, 0.01, 0.54, 0.01, 0.01),
+    "Ziggs": (0.01, 0.01, 0.34, 0.63, 0.02),
+    "Zoe": (0.01, 0.01, 0.92, 0.01, 0.06),
+    # Primary Bot Laners / ADCs
+    "Aphelios": (0.01, 0.01, 0.01, 0.97, 0.01),
+    "Ashe": (0.01, 0.01, 0.01, 0.84, 0.14),
+    "Caitlyn": (0.01, 0.01, 0.02, 0.95, 0.02),
+    "Draven": (0.02, 0.01, 0.01, 0.96, 0.01),
+    "Ezreal": (0.01, 0.01, 0.03, 0.95, 0.01),
+    "Jhin": (0.01, 0.01, 0.01, 0.97, 0.01),
+    "Jinx": (0.01, 0.01, 0.01, 0.97, 0.01),
+    "Kaisa": (0.01, 0.01, 0.04, 0.94, 0.01),
+    "Kalista": (0.04, 0.01, 0.01, 0.93, 0.02),
+    "KogMaw": (0.01, 0.01, 0.02, 0.96, 0.01),
+    "Lucian": (0.02, 0.01, 0.14, 0.83, 0.01),
+    "MissFortune": (0.01, 0.01, 0.01, 0.95, 0.03),
+    "Nilah": (0.01, 0.01, 0.01, 0.97, 0.01),
+    "Samira": (0.01, 0.01, 0.01, 0.97, 0.01),
+    "Senna": (0.01, 0.01, 0.01, 0.42, 0.56),
+    "Sivir": (0.01, 0.01, 0.01, 0.97, 0.01),
+    "Smolder": (0.14, 0.01, 0.28, 0.57, 0.01),
+    "Swain": (0.12, 0.01, 0.34, 0.26, 0.28),
+    "Tristana": (0.02, 0.01, 0.44, 0.53, 0.01),
+    "Twitch": (0.01, 0.02, 0.01, 0.92, 0.05),
+    "Varus": (0.08, 0.01, 0.04, 0.87, 0.01),
+    "Vayne": (0.28, 0.01, 0.01, 0.70, 0.01),
+    "Xayah": (0.01, 0.01, 0.01, 0.97, 0.01),
+    "Yunara": (0.01, 0.01, 0.02, 0.96, 0.01),
+    "Zeri": (0.02, 0.01, 0.04, 0.93, 0.01),
+    # Primary Supports
+    "Alistar": (0.01, 0.01, 0.01, 0.01, 0.97),
+    "Bard": (0.01, 0.01, 0.01, 0.01, 0.97),
+    "Blitzcrank": (0.01, 0.01, 0.01, 0.01, 0.97),
+    "Braum": (0.01, 0.01, 0.01, 0.01, 0.97),
+    "Janna": (0.01, 0.01, 0.01, 0.01, 0.97),
+    "Karma": (0.08, 0.01, 0.16, 0.02, 0.74),
+    "Leona": (0.01, 0.01, 0.01, 0.01, 0.97),
+    "Lulu": (0.02, 0.01, 0.02, 0.01, 0.95),
+    "Milio": (0.01, 0.01, 0.01, 0.01, 0.97),
+    "Morgana": (0.01, 0.12, 0.12, 0.02, 0.74),
+    "Nami": (0.01, 0.01, 0.01, 0.01, 0.97),
+    "Nautilus": (0.02, 0.02, 0.02, 0.01, 0.94),
+    "Pyke": (0.01, 0.01, 0.04, 0.01, 0.94),
+    "Rakan": (0.01, 0.01, 0.01, 0.01, 0.97),
+    "Rell": (0.01, 0.04, 0.01, 0.01, 0.94),
+    "Renata": (0.01, 0.01, 0.01, 0.01, 0.97),
+    "Seraphine": (0.01, 0.01, 0.18, 0.34, 0.47),
+    "Sona": (0.01, 0.01, 0.01, 0.02, 0.96),
+    "Soraka": (0.02, 0.01, 0.01, 0.01, 0.96),
+    "TahmKench": (0.42, 0.01, 0.01, 0.08, 0.49),
+    "Taric": (0.02, 0.02, 0.01, 0.01, 0.95),
+    "Thresh": (0.01, 0.01, 0.01, 0.01, 0.97),
+    "Yuumi": (0.01, 0.01, 0.01, 0.01, 0.97),
+    "Zilean": (0.02, 0.01, 0.16, 0.01, 0.81),
+}
+
+_LEAGUE_TEAMS_CACHE: Optional[Dict[str, Any]] = None
+
+
+def _get_league_teams_registry() -> Dict[str, Any]:
+    global _LEAGUE_TEAMS_CACHE
+    if _LEAGUE_TEAMS_CACHE is None:
+        try:
+            _LEAGUE_TEAMS_CACHE = load_league_teams()
+        except Exception:
+            _LEAGUE_TEAMS_CACHE = {"teams": []}
+    return _LEAGUE_TEAMS_CACHE
+
+
+def _step_order_index(
+    kind: Literal["ban", "pick"],
+    side: Literal["blue", "red"],
+    num: int,
+    first_pick_side: Literal["blue", "red"],
+) -> int:
+    """Map (kind, side, 1..5) to its exact 0..19 index in the standard 20-step draft order."""
+    is_fp = side == first_pick_side
+    slot_idx = max(0, min(4, int(num) - 1))
+    for i, (_phase, act, tpl_fp, tpl_slot) in enumerate(DRAFT_ORDER_TEMPLATE):
+        if act == kind and tpl_fp == is_fp and tpl_slot == slot_idx:
+            return i
+    return -1
+
+
+def _norm_player_tag(text: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(text or "").strip().lower())
+
+
+def assign_roles_with_confidence(
+    picks: Sequence[DraftPick],
+    roster: Sequence[str],
+    team_record: Optional[Dict[str, Any]],
+    models: BroadcastModels,
+    *,
+    team_name: str = "",
+) -> Tuple[List[DraftPick], float, List[str]]:
+    """Optimal 5x5 Team-Pool + Global-Prior Hungarian Role Solver (exact over all 5!=120 perms).
+
+    Scores every ``(champion, role_idx)`` pair using:
+      1. Global pro champion-role priors (``_GLOBAL_CHAMP_ROLE_PRIORS`` + ``models._champion_curves``
+         + ``models.infer_roles`` when Demon_Drafter ``pricing/roles.py`` is active), PLUS
+      2. Strong player-specific champion pool bonus from ``shark_s10_div2_teams.json``
+         (scaled by ``games`` and ``mastery_k`` for the exact player in ``roster[role_idx]``).
+
+    Returns ``(reordered_picks, confidence_0_to_1, ambiguous_roles_upper)``.
+    """
+    pick_list = list(picks)[:5]
+    cids = [
+        (pk.champion_key or (models.canonical_champion_id(pk.champion) if pk.champion else "") or "")
+        for pk in pick_list
+    ]
+    if len(pick_list) < 5 or any(not c for c in cids):
+        return list(pick_list), 0.0, []
+
+    # 1. Resolve per-role player champion pools from team_record (matching roster[role_idx] or player["role"])
+    role_pools: List[Dict[str, Tuple[float, float]]] = [{} for _ in range(5)]
+    if isinstance(team_record, dict) and isinstance(team_record.get("players"), list):
+        players_rec = [pl for pl in team_record["players"] if isinstance(pl, dict)]
+        roster_norm = [_norm_player_tag(r) for r in list(roster)[:5]]
+        for r_idx, role_u in enumerate(ROLES_UPPER):
+            matched_pl: Optional[Dict[str, Any]] = None
+            target_r = roster_norm[r_idx] if r_idx < len(roster_norm) else ""
+            if target_r:
+                for pl in players_rec:
+                    if _norm_player_tag(pl.get("gamertag") or pl.get("name") or "") == target_r:
+                        matched_pl = pl
+                        break
+            if matched_pl is None:
+                for pl in players_rec:
+                    p_role = ROLE_LOWER_TO_UPPER.get(norm_role(pl.get("role")))
+                    if p_role == role_u:
+                        matched_pl = pl
+                        break
+            if matched_pl is not None:
+                for entry in matched_pl.get("champion_pool") or []:
+                    if not isinstance(entry, dict):
+                        continue
+                    raw_ch = str(entry.get("champion_key") or entry.get("champion") or "").strip()
+                    if not raw_ch:
+                        continue
+                    ecid = models.canonical_champion_id(raw_ch) or raw_ch
+                    games = max(0.0, float(entry.get("games") or 0.0))
+                    mast_k = max(0.0, float(entry.get("mastery_k") or 0.0))
+                    role_pools[r_idx][ecid] = (games, mast_k)
+
+    # 2. Optional anchor from Demon_Drafter pricing/roles.py when available
+    model_role_for_cid: Dict[str, int] = {}
+    try:
+        inferred = models.infer_roles(team_name or "Team", cids)
+        if isinstance(inferred, dict) and models._status.get("roles") == "ok":
+            for rk, cv in inferred.items():
+                ru = ROLE_LOWER_TO_UPPER.get(norm_role(rk))
+                cc = models.canonical_champion_id(str(cv or "")) or str(cv or "")
+                if ru and cc:
+                    model_role_for_cid[cc] = ROLES_UPPER.index(ru)
+    except Exception:
+        pass
+
+    # 3. Build 5x5 score matrix S[champ_idx][role_idx]
+    curves_map = getattr(models, "_champion_curves", None) or {}
+    curve_role_keys = ("top", "jungle", "mid", "bot", "support")
+    scores: List[List[float]] = [[0.0] * 5 for _ in range(5)]
+
+    for ci, cid in enumerate(cids):
+        prior = _GLOBAL_CHAMP_ROLE_PRIORS.get(cid)
+        if prior is not None:
+            for ri in range(5):
+                scores[ci][ri] = float(prior[ri])
+        else:
+            # Fallback to champion_curves role presence if champion isn't in static table
+            c_entry = curves_map.get(cid) if isinstance(curves_map, dict) else None
+            if isinstance(c_entry, dict):
+                present = [ri for ri, rk in enumerate(curve_role_keys) if rk in c_entry]
+                if present:
+                    w = 0.85 / float(len(present))
+                    for ri in range(5):
+                        scores[ci][ri] = w if ri in present else 0.03
+                else:
+                    scores[ci] = [0.20] * 5
+            else:
+                scores[ci] = [0.20] * 5
+
+        # Modest anchor if external pricing/roles.py resolved a role
+        if cid in model_role_for_cid:
+            scores[ci][model_role_for_cid[cid]] += 0.20
+
+        # Strong team player champion-pool bonus (breaks flex ties cleanly!)
+        for ri in range(5):
+            if cid in role_pools[ri]:
+                games, mast_k = role_pools[ri][cid]
+                pool_bonus = (
+                    0.45
+                    + 0.55 * min(1.0, math.log1p(games) / math.log1p(80.0))
+                    + 0.25 * min(1.0, mast_k / 200.0)
+                )
+                scores[ci][ri] += pool_bonus
+
+    # 4. Exact Hungarian maximum over all 5! = 120 assignments + 2nd-best margin
+    best_score = -1e9
+    best_perm: Tuple[int, ...] = (0, 1, 2, 3, 4)
+    second_score = -1e9
+    second_perm: Tuple[int, ...] = (0, 1, 2, 3, 4)
+
+    for perm in itertools.permutations(range(5)):
+        # perm[role_idx] = champ_idx
+        tot = (
+            scores[perm[0]][0]
+            + scores[perm[1]][1]
+            + scores[perm[2]][2]
+            + scores[perm[3]][3]
+            + scores[perm[4]][4]
+        )
+        if tot > best_score:
+            second_score, second_perm = best_score, best_perm
+            best_score, best_perm = tot, perm
+        elif tot > second_score:
+            second_score, second_perm = tot, perm
+
+    margin = max(0.0, best_score - second_score)
+    confidence = round(min(1.0, 0.50 + 0.50 * math.tanh(margin / 0.85)), 3)
+    ambiguous_roles: List[str] = (
+        [ROLES_UPPER[r] for r in range(5) if best_perm[r] != second_perm[r]]
+        if confidence < ROLE_AUTO_CONFIRM_THRESHOLD
+        else []
+    )
+
+    role_to_champ = {ROLES_UPPER[r]: cids[best_perm[r]] for r in range(5)}
+    reordered = _reorder_picks_by_roles(pick_list, role_to_champ, roster, models)
+    return reordered, confidence, ambiguous_roles
 
 
 def _blank_picks(roster: Sequence[str]) -> List[DraftPick]:
@@ -189,6 +558,7 @@ def _reorder_picks_by_roles(
                     champion_key=src.champion_key,
                     locked=src.locked,
                     hovering=src.hovering,
+                    timed_out=src.timed_out,
                 )
             )
         else:
@@ -339,6 +709,11 @@ class DrafterLolConnector:
         self._ws_draft_id: Optional[str] = None
         self._lock_seq: int = 0
         self._prev_committed_sig: Tuple[Tuple[str, ...], Tuple[str, ...], Tuple[str, ...], Tuple[str, ...]] = ((), (), (), ())
+        self._prev_slot_champs: Dict[Tuple[str, int], str] = {}
+        self._prev_timed_out_slots: set[Tuple[str, int]] = set()
+        self._swap_notice: Optional[str] = None
+        self._swap_notice_until: float = 0.0
+        self._done_since_ts: Optional[float] = None
         self._last_lock_in: Optional[ActiveDraftSlot] = None
 
     def close(self) -> None:
@@ -377,6 +752,11 @@ class DrafterLolConnector:
             self._last_http_poll_ts = 0.0
         self._last_discovery_ts = 0.0
         self._prev_committed_sig = ((), (), (), ())
+        self._prev_slot_champs.clear()
+        self._prev_timed_out_slots.clear()
+        self._swap_notice = None
+        self._swap_notice_until = 0.0
+        self._done_since_ts = None
         self._last_lock_in = None
 
     def advance_to_game(self, game_number: Optional[int] = None) -> None:
@@ -396,7 +776,35 @@ class DrafterLolConnector:
             self._last_http_poll_ts = 0.0
         self._last_discovery_ts = 0.0
         self._prev_committed_sig = ((), (), (), ())
+        self._prev_slot_champs.clear()
+        self._prev_timed_out_slots.clear()
+        self._swap_notice = None
+        self._swap_notice_until = 0.0
+        self._done_since_ts = None
         self._last_lock_in = None
+
+    def _should_stay_listening(self, payload: Dict[str, Any], now_mono: float) -> bool:
+        """Keep Socket.IO / HTTP polling alive while roleConfirmation is pending, any pick is
+        empty/timed-out, or for 45s after ``done: true`` so late swaps & fixes are ALWAYS caught!
+        """
+        if not payload.get("done"):
+            self._done_since_ts = None
+            return True
+        if self._done_since_ts is None:
+            self._done_since_ts = now_mono
+        rc = payload.get("roleConfirmation")
+        if isinstance(rc, dict):
+            rc_phase = str(rc.get("phase") or "").lower()
+            if rc_phase in ("waiting", "active"):
+                return True
+        pick_obj = (payload.get("draft") or {}).get("pick") or {}
+        for side_name in ("blue", "red"):
+            smap = pick_obj.get(side_name) or {}
+            for num in range(1, 6):
+                raw_v = smap.get(str(num)) if isinstance(smap, dict) else (smap[num - 1] if isinstance(smap, list) and num - 1 < len(smap) else "")
+                if str(raw_v or "").strip().lower() in _EMPTY_SLOT_TOKENS:
+                    return True
+        return (now_mono - self._done_since_ts) < POST_DONE_LISTEN_GRACE_S
 
     def status(self) -> Dict[str, Any]:
         """Structured connection & series status for Companion Deck / server health."""
@@ -668,7 +1076,7 @@ class DrafterLolConnector:
                                     self._last_ws_msg_ts = time.monotonic()
                                     self.connected = True
                                     self.last_error = None
-                                if payload.get("done"):
+                                if payload.get("done") and not self._should_stay_listening(payload, time.monotonic()):
                                     with self._lock:
                                         self._room_closed = True
                                         self._ws_connected = False
@@ -741,8 +1149,9 @@ class DrafterLolConnector:
             ws_ok = self._ws_connected
             last_ws_ts = self._last_ws_msg_ts
 
-        # Fast path: live WS stream is active and receiving updates
-        if cached is not None and not room_closed and self.active_draft_id:
+        # Fast path: live WS stream is active and receiving updates (or within 45s post-done grace!)
+        stay_open = cached is not None and (not room_closed or self._should_stay_listening(cached, now))
+        if cached is not None and stay_open and self.active_draft_id:
             # Resilient fallback: if WS isn't connected or hasn't heard from server in >=4s,
             # refresh via HTTP Engine.IO polling every 2.0s so draft updates NEVER freeze!
             if (not ws_ok or (now - last_ws_ts) >= 4.0) and (now - self._last_http_poll_ts) >= 2.0:
@@ -753,12 +1162,12 @@ class DrafterLolConnector:
                         with self._lock:
                             self._live_payload = snap
                             self._live_payload_seq += 1
-                            if snap.get("done"):
+                            if snap.get("done") and not self._should_stay_listening(snap, now):
                                 self._room_closed = True
                         cached = snap
                 except Exception:
                     pass
-                if self._ws_thread is None or not self._ws_thread.is_alive():
+                if (self._ws_thread is None or not self._ws_thread.is_alive()) and self._should_stay_listening(cached, now):
                     self._ensure_ws_stream(self.active_draft_id)
             self.connected = True
             self.last_error = None
@@ -900,7 +1309,15 @@ class DrafterLolConnector:
             else:
                 v = ""
             txt = str(v).strip()
-            return "" if txt.lower() == "none" else txt
+            return "" if txt.lower() in _EMPTY_SLOT_TOKENS else txt
+
+        # Active step position in standard 20-step order (used to flag earlier empty slots as timed_out!)
+        if done or step_low in ("end", "roleconfirm", "roleconfirmation"):
+            active_order_idx = 20
+        elif active_kind and active_side and active_num:
+            active_order_idx = _step_order_index(active_kind, active_side, active_num, first_pick_side)
+        else:
+            active_order_idx = -1
 
         # Bans (exclude currently-hovered un-locked ban from committed bans list)
         bans_b: List[str] = []
@@ -918,6 +1335,7 @@ class DrafterLolConnector:
                 target.append(models.canonical_champion_id(raw_c) or raw_c)
 
         # Picks in top-to-bottom pick order (slot 0 = Pick 1 .. slot 4 = Pick 5)
+        # Always reconcile all 10 pick slots live: detect missed/timed-out slots AND late fills/swaps!
         picks_b = _blank_picks(config.blue_team.roster)
         picks_r = _blank_picks(config.red_team.roster)
         for side_name, plist in (("blue", picks_b), ("red", picks_r)):
@@ -926,7 +1344,14 @@ class DrafterLolConnector:
                 idx = num - 1
                 plist[idx].pick_order = num
                 raw_c = _slot_val(side_map, num)
+                slot_order = _step_order_index("pick", side_name, num, first_pick_side)  # type: ignore[arg-type]
                 if not raw_c:
+                    if active_order_idx > slot_order >= 0:
+                        plist[idx].timed_out = True
+                        plist[idx].locked = False
+                        plist[idx].hovering = False
+                        plist[idx].champion = ""
+                        plist[idx].champion_key = None
                     continue
                 cid = models.canonical_champion_id(raw_c) or raw_c
                 disp_c = _display_champ_name(raw_c, cid)
@@ -940,6 +1365,7 @@ class DrafterLolConnector:
                 plist[idx].champion_key = cid
                 plist[idx].hovering = is_hover
                 plist[idx].locked = not is_hover
+                plist[idx].timed_out = False
                 if is_hover:
                     hovered_champ = disp_c
 
@@ -957,34 +1383,69 @@ class DrafterLolConnector:
                 lock_seq=self._lock_seq,
             )
 
-        # Track new ban/pick lock-ins so Draft overlay fires lock-in animations smoothly
+        # Track per-slot missed-pick fills, accidental-pick swaps, AND normal lock-ins!
+        now_m = time.monotonic()
+        slot_event_fired = False
+        for side_name, plist in (("blue", picks_b), ("red", picks_r)):
+            for pk in plist:
+                key = (side_name, pk.slot_idx)
+                cur_cid = pk.champion_key if pk.locked and pk.champion_key else ""
+                prev_cid = self._prev_slot_champs.get(key, "")
+                was_timed_out = key in self._prev_timed_out_slots
+
+                if cur_cid:
+                    if was_timed_out or (prev_cid and cur_cid != prev_cid):
+                        # Late missed-pick fill OR accidental-pick champion swap!
+                        self._lock_seq += 1
+                        self._last_lock_in = ActiveDraftSlot(
+                            side=side_name,  # type: ignore[arg-type]
+                            action_type="pick",
+                            index=pk.slot_idx,
+                            champion=pk.champion,
+                            champion_key=cur_cid,
+                            player_name=pk.player_name,
+                            lock_seq=self._lock_seq,
+                        )
+                        self._swap_notice = f"{side_name.upper()} Pick {pk.slot_idx + 1} updated → {pk.champion}"
+                        self._swap_notice_until = now_m + SWAP_NOTICE_TTL_S
+                        slot_event_fired = True
+                    elif not prev_cid:
+                        self._lock_seq += 1
+                        self._last_lock_in = ActiveDraftSlot(
+                            side=side_name,  # type: ignore[arg-type]
+                            action_type="pick",
+                            index=pk.slot_idx,
+                            champion=pk.champion,
+                            champion_key=cur_cid,
+                            player_name=pk.player_name,
+                            lock_seq=self._lock_seq,
+                        )
+                        slot_event_fired = True
+                    self._prev_slot_champs[key] = cur_cid
+                    self._prev_timed_out_slots.discard(key)
+                else:
+                    if prev_cid:
+                        self._prev_slot_champs.pop(key, None)
+                    if pk.timed_out:
+                        self._prev_timed_out_slots.add(key)
+
         cur_sig = (
             tuple(bans_b),
             tuple(bans_r),
-            tuple(p.champion_key or "" for p in picks_b if p.locked),
-            tuple(p.champion_key or "" for p in picks_r if p.locked),
+            tuple(p.champion_key or "" for p in picks_b),
+            tuple(p.champion_key or "" for p in picks_r),
         )
         if cur_sig != self._prev_committed_sig:
-            prev_bb, prev_br, prev_pb, prev_pr = self._prev_committed_sig
-            if len(cur_sig[0]) > len(prev_bb):
-                self._lock_seq += 1
-                ck = cur_sig[0][-1]
-                self._last_lock_in = ActiveDraftSlot(side="blue", action_type="ban", index=len(cur_sig[0]) - 1, champion=ck, champion_key=ck, lock_seq=self._lock_seq)
-            elif len(cur_sig[1]) > len(prev_br):
-                self._lock_seq += 1
-                ck = cur_sig[1][-1]
-                self._last_lock_in = ActiveDraftSlot(side="red", action_type="ban", index=len(cur_sig[1]) - 1, champion=ck, champion_key=ck, lock_seq=self._lock_seq)
-            elif len(cur_sig[2]) > len(prev_pb):
-                self._lock_seq += 1
-                idx_l = len(cur_sig[2]) - 1
-                pk = next((p for p in reversed(picks_b) if p.locked), None)
-                if pk:
-                    self._last_lock_in = ActiveDraftSlot(side="blue", action_type="pick", index=pk.slot_idx, champion=pk.champion, champion_key=pk.champion_key, player_name=pk.player_name, lock_seq=self._lock_seq)
-            elif len(cur_sig[3]) > len(prev_pr):
-                self._lock_seq += 1
-                pk = next((p for p in reversed(picks_r) if p.locked), None)
-                if pk:
-                    self._last_lock_in = ActiveDraftSlot(side="red", action_type="pick", index=pk.slot_idx, champion=pk.champion, champion_key=pk.champion_key, player_name=pk.player_name, lock_seq=self._lock_seq)
+            prev_bb, prev_br, _prev_pb, _prev_pr = self._prev_committed_sig
+            if not slot_event_fired:
+                if len(cur_sig[0]) > len(prev_bb):
+                    self._lock_seq += 1
+                    ck = cur_sig[0][-1]
+                    self._last_lock_in = ActiveDraftSlot(side="blue", action_type="ban", index=len(cur_sig[0]) - 1, champion=ck, champion_key=ck, lock_seq=self._lock_seq)
+                elif len(cur_sig[1]) > len(prev_br):
+                    self._lock_seq += 1
+                    ck = cur_sig[1][-1]
+                    self._last_lock_in = ActiveDraftSlot(side="red", action_type="ban", index=len(cur_sig[1]) - 1, champion=ck, champion_key=ck, lock_seq=self._lock_seq)
             self._prev_committed_sig = cur_sig
 
         # Phase mapping from real drafter.lol step
@@ -1011,8 +1472,13 @@ class DrafterLolConnector:
         else:
             phase = "PICK_PHASE_2"
 
-        # Role confirmation & role-swap reordering
+        # Role confirmation & high-confidence Team-Pool + Global-Prior Hungarian solver
         roles_confirmed = False
+        role_confidence = 1.0
+        role_needs_review = False
+        ambiguous_roles_blue: List[str] = []
+        ambiguous_roles_red: List[str] = []
+
         rc = data.get("roleConfirmation")
         if isinstance(rc, dict):
             rc_phase = str(rc.get("phase") or "").lower()
@@ -1024,28 +1490,33 @@ class DrafterLolConnector:
                     picks_b = _reorder_picks_by_roles(picks_b, b_map, config.blue_team.roster, models)
                     picks_r = _reorder_picks_by_roles(picks_r, r_map, config.red_team.roster, models)
                     roles_confirmed = True
+                    role_confidence = 1.0
+                    role_needs_review = False
                 if rc_phase == "revealed":
                     phase = "COMPLETE"
 
-        # Fallback: once draft is COMPLETE with 10 locked picks, infer roles via pricing/roles.py
-        if phase == "COMPLETE" and not roles_confirmed and n_locked >= 10:
-            b_champs = [p.champion_key or p.champion or "" for p in picks_b if p.champion_key or p.champion]
-            r_champs = [p.champion_key or p.champion or "" for p in picks_r if p.champion_key or p.champion]
-            if len(b_champs) == 5 and len(r_champs) == 5:
-                picks_b = _reorder_picks_by_roles(
-                    picks_b,
-                    models.infer_roles(config.blue_team.name, b_champs),
-                    config.blue_team.roster,
-                    models,
-                )
-                picks_r = _reorder_picks_by_roles(
-                    picks_r,
-                    models.infer_roles(config.red_team.name, r_champs),
-                    config.red_team.roster,
-                    models,
-                )
+        # High-confidence Team-Pool + Global-Prior Hungarian Role Solver on FINALIZATION / COMPLETE
+        if phase in ("COMPLETE", "FINALIZATION") and not roles_confirmed and n_locked >= 10:
+            registry = _get_league_teams_registry()
+            b_rec = find_league_team(registry, config.blue_team.tag) or find_league_team(registry, config.blue_team.name)
+            r_rec = find_league_team(registry, config.red_team.tag) or find_league_team(registry, config.red_team.name)
+            picks_b, b_conf, amb_b = assign_roles_with_confidence(
+                picks_b, config.blue_team.roster, b_rec, models, team_name=config.blue_team.name
+            )
+            picks_r, r_conf, amb_r = assign_roles_with_confidence(
+                picks_r, config.red_team.roster, r_rec, models, team_name=config.red_team.name
+            )
+            role_confidence = round(min(b_conf, r_conf), 3)
+            ambiguous_roles_blue = amb_b
+            ambiguous_roles_red = amb_r
+            if role_confidence >= ROLE_AUTO_CONFIRM_THRESHOLD:
                 roles_confirmed = True
+                role_needs_review = False
+            else:
+                roles_confirmed = False
+                role_needs_review = True
 
+        active_swap_notice = self._swap_notice if (self._swap_notice and now_m < self._swap_notice_until) else None
         burned = _collect_fearless_burned(data, config, models)
         return DraftState(
             phase=phase,
@@ -1059,6 +1530,11 @@ class DrafterLolConnector:
             active_slot=active_slot,
             last_lock_in=self._last_lock_in,
             roles_confirmed=roles_confirmed,
+            role_confidence=role_confidence,
+            role_needs_review=role_needs_review,
+            ambiguous_roles_blue=ambiguous_roles_blue,
+            ambiguous_roles_red=ambiguous_roles_red,
+            swap_notice=active_swap_notice,
         )
 
     def _parse_drafter_lol_rsc_game(
@@ -1103,22 +1579,35 @@ class DrafterLolConnector:
         first_pick_side: Literal["blue", "red"] = "red" if fp_raw == "red" else ("blue" if fp_raw == "blue" else config.first_pick_side)
 
         roles_confirmed = False
+        role_confidence = 1.0
+        role_needs_review = False
+        ambiguous_roles_blue: List[str] = []
+        ambiguous_roles_red: List[str] = []
+
         ra = data.get("roleAssignments")
         if isinstance(ra, dict) and isinstance(ra.get("blue"), dict) and isinstance(ra.get("red"), dict):
             picks_b = _reorder_picks_by_roles(picks_b, ra["blue"], config.blue_team.roster, models)
             picks_r = _reorder_picks_by_roles(picks_r, ra["red"], config.red_team.roster, models)
             roles_confirmed = True
         elif done and n_locked >= 10:
-            b_champs = [p.champion_key or "" for p in picks_b if p.champion_key]
-            r_champs = [p.champion_key or "" for p in picks_r if p.champion_key]
-            if len(b_champs) == 5 and len(r_champs) == 5:
-                picks_b = _reorder_picks_by_roles(
-                    picks_b, models.infer_roles(config.blue_team.name, b_champs), config.blue_team.roster, models
-                )
-                picks_r = _reorder_picks_by_roles(
-                    picks_r, models.infer_roles(config.red_team.name, r_champs), config.red_team.roster, models
-                )
+            registry = _get_league_teams_registry()
+            b_rec = find_league_team(registry, config.blue_team.tag) or find_league_team(registry, config.blue_team.name)
+            r_rec = find_league_team(registry, config.red_team.tag) or find_league_team(registry, config.red_team.name)
+            picks_b, b_conf, amb_b = assign_roles_with_confidence(
+                picks_b, config.blue_team.roster, b_rec, models, team_name=config.blue_team.name
+            )
+            picks_r, r_conf, amb_r = assign_roles_with_confidence(
+                picks_r, config.red_team.roster, r_rec, models, team_name=config.red_team.name
+            )
+            role_confidence = round(min(b_conf, r_conf), 3)
+            ambiguous_roles_blue = amb_b
+            ambiguous_roles_red = amb_r
+            if role_confidence >= ROLE_AUTO_CONFIRM_THRESHOLD:
                 roles_confirmed = True
+                role_needs_review = False
+            else:
+                roles_confirmed = False
+                role_needs_review = True
 
         return DraftState(
             phase=phase,
@@ -1130,6 +1619,10 @@ class DrafterLolConnector:
             picks_blue=picks_b,
             picks_red=picks_r,
             roles_confirmed=roles_confirmed,
+            role_confidence=role_confidence,
+            role_needs_review=role_needs_review,
+            ambiguous_roles_blue=ambiguous_roles_blue,
+            ambiguous_roles_red=ambiguous_roles_red,
         )
 
     def _parse_legacy_payload(
@@ -1657,6 +2150,8 @@ class DraftWaterfall:
         self._cached_verdict: Dict[str, Any] = {}
         self._last_plan_sig: Optional[Tuple[str, ...]] = None
         self._last_polled_state: Optional[DraftState] = None
+        self._manual_role_overrides: Dict[str, List[str]] = {}
+        self._review_dismissed: bool = False
 
     def set_source_mode(
         self,
@@ -1704,8 +2199,84 @@ class DraftWaterfall:
         self._cached_plan = None
         self._cached_verdict = {}
         self._last_polled_state = None
+        self._manual_role_overrides.clear()
+        self._review_dismissed = False
         st = self.tier3.reset(self.config)
         return self._enrich(st)
+
+    def swap_pick_roles(
+        self,
+        side: Literal["blue", "red"],
+        slot_a: int,
+        slot_b: int,
+    ) -> DraftState:
+        """Manually swap two role slots on ``side``, lock the override, and clear role review."""
+        side_norm: Literal["blue", "red"] = "red" if str(side).strip().lower() == "red" else "blue"
+        ia, ib = int(slot_a), int(slot_b)
+        st = (self._last_polled_state or self.tier3.state).model_copy(deep=True)
+        picks = st.picks_blue if side_norm == "blue" else st.picks_red
+        roster = self.config.blue_team.roster if side_norm == "blue" else self.config.red_team.roster
+        names = list(roster) + [""] * max(0, 5 - len(roster))
+
+        if 0 <= ia < len(picks) and 0 <= ib < len(picks) and ia != ib:
+            pa, pb = picks[ia], picks[ib]
+            # Swap champion payload & pick_order while keeping slot_idx, canonical role & lane player_name
+            picks[ia] = pa.model_copy(
+                update={
+                    "champion": pb.champion,
+                    "champion_key": pb.champion_key,
+                    "pick_order": pb.pick_order,
+                    "locked": pb.locked,
+                    "hovering": pb.hovering,
+                    "timed_out": pb.timed_out,
+                    "player_name": names[ia] or pa.player_name,
+                    "role": ROLES_UPPER[ia],
+                }
+            )
+            picks[ib] = pb.model_copy(
+                update={
+                    "champion": pa.champion,
+                    "champion_key": pa.champion_key,
+                    "pick_order": pa.pick_order,
+                    "locked": pa.locked,
+                    "hovering": pa.hovering,
+                    "timed_out": pa.timed_out,
+                    "player_name": names[ib] or pb.player_name,
+                    "role": ROLES_UPPER[ib],
+                }
+            )
+            cids = [p.champion_key or "" for p in picks[:5]]
+            if len(cids) == 5 and all(cids):
+                self._manual_role_overrides[side_norm] = cids
+
+        self._review_dismissed = True
+        st.roles_confirmed = True
+        st.role_confidence = 1.0
+        st.role_needs_review = False
+        if side_norm == "blue":
+            st.ambiguous_roles_blue = []
+        else:
+            st.ambiguous_roles_red = []
+        self._last_plan_sig = None
+        self.tier3.state = st.model_copy(deep=True)
+        self._last_polled_state = self._enrich(st)
+        return self._last_polled_state
+
+    def dismiss_role_review(self) -> DraftState:
+        """Accept the current role assignment and dismiss the Companion flex-role review prompt."""
+        st = (self._last_polled_state or self.tier3.state).model_copy(deep=True)
+        for side_norm, picks in (("blue", st.picks_blue), ("red", st.picks_red)):
+            cids = [p.champion_key or "" for p in picks[:5]]
+            if len(cids) == 5 and all(cids):
+                self._manual_role_overrides[side_norm] = cids
+        self._review_dismissed = True
+        st.roles_confirmed = True
+        st.role_confidence = 1.0
+        st.role_needs_review = False
+        st.ambiguous_roles_blue = []
+        st.ambiguous_roles_red = []
+        self._last_polled_state = st
+        return st
 
     def status(self) -> Dict[str, Any]:
         """Unified draft auto-sync status for Companion Deck & BroadcastState.draft_status."""
@@ -1813,24 +2384,58 @@ class DraftWaterfall:
             )
         st.xelo_preview = self._cached_xelo
 
-        # Ensure roles are confirmed once all 10 picks are locked (both FINALIZATION & COMPLETE)
+        # Apply caster manual role overrides if the 5-champion set still matches
+        applied_manual = False
+        for side_norm, attr, roster in (
+            ("blue", "picks_blue", self.config.blue_team.roster),
+            ("red", "picks_red", self.config.red_team.roster),
+        ):
+            override = self._manual_role_overrides.get(side_norm)
+            picks_side = getattr(st, attr)
+            cur_cids = [p.champion_key or "" for p in picks_side[:5]]
+            if override and len(cur_cids) == 5 and set(override) == set(cur_cids):
+                role_map = {ROLES_UPPER[i]: override[i] for i in range(5)}
+                setattr(st, attr, _reorder_picks_by_roles(picks_side, role_map, roster, self.models))
+                applied_manual = True
+            elif override and len(cur_cids) == 5 and all(cur_cids) and set(override) != set(cur_cids):
+                # Draft champions changed (e.g. accidental-pick swap) -> invalidate stale override
+                self._manual_role_overrides.pop(side_norm, None)
+
+        if applied_manual or self._review_dismissed:
+            st.roles_confirmed = True
+            st.role_confidence = 1.0
+            st.role_needs_review = False
+            st.ambiguous_roles_blue = []
+            st.ambiguous_roles_red = []
+
+        # High-confidence Team-Pool + Global-Prior Hungarian Role Solver on FINALIZATION / COMPLETE
         b_locked = [p.champion_key for p in st.picks_blue if p.locked and p.champion_key]
         r_locked = [p.champion_key for p in st.picks_red if p.locked and p.champion_key]
-        if st.phase in ("COMPLETE", "FINALIZATION") and not st.roles_confirmed and len(b_locked) == 5 and len(r_locked) == 5:
-            st.picks_blue = _reorder_picks_by_roles(
-                st.picks_blue,
-                self.models.infer_roles(self.config.blue_team.name, b_locked),
-                self.config.blue_team.roster,
-                self.models,
+        if (
+            st.phase in ("COMPLETE", "FINALIZATION")
+            and not st.roles_confirmed
+            and not st.role_needs_review
+            and len(b_locked) == 5
+            and len(r_locked) == 5
+        ):
+            registry = _get_league_teams_registry()
+            b_rec = find_league_team(registry, self.config.blue_team.tag) or find_league_team(registry, self.config.blue_team.name)
+            r_rec = find_league_team(registry, self.config.red_team.tag) or find_league_team(registry, self.config.red_team.name)
+            st.picks_blue, b_conf, amb_b = assign_roles_with_confidence(
+                st.picks_blue, self.config.blue_team.roster, b_rec, self.models, team_name=self.config.blue_team.name
             )
-            st.picks_red = _reorder_picks_by_roles(
-                st.picks_red,
-                self.models.infer_roles(self.config.red_team.name, r_locked),
-                self.config.red_team.roster,
-                self.models,
+            st.picks_red, r_conf, amb_r = assign_roles_with_confidence(
+                st.picks_red, self.config.red_team.roster, r_rec, self.models, team_name=self.config.red_team.name
             )
-            if st.phase == "COMPLETE":
+            st.role_confidence = round(min(b_conf, r_conf), 3)
+            st.ambiguous_roles_blue = amb_b
+            st.ambiguous_roles_red = amb_r
+            if st.role_confidence >= ROLE_AUTO_CONFIRM_THRESHOLD:
                 st.roles_confirmed = True
+                st.role_needs_review = False
+            else:
+                st.roles_confirmed = False
+                st.role_needs_review = True
 
         bp = {norm_role(p.role): p.champion_key for p in st.picks_blue if p.champion_key}
         rp = {norm_role(p.role): p.champion_key for p in st.picks_red if p.champion_key}

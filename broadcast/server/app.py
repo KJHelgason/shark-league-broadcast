@@ -15,6 +15,7 @@ import json
 import logging
 import mimetypes
 import re
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -96,7 +97,7 @@ MIME_OVERRIDES: Dict[str, str] = {
 }
 
 MUSIC_BUCKETS: Tuple[str, ...] = ("break", "draft", "postgame", "silver_scrapes")
-MUSIC_EXTENSIONS: Tuple[str, ...] = (".mp3", ".wav", ".ogg", ".m4a", ".flac")
+MUSIC_EXTENSIONS: Tuple[str, ...] = (".mp3", ".wav", ".ogg", ".m4a", ".flac", ".webm")
 
 ASSET_FOLDER_ALIASES: Dict[str, str] = {
     "champions": "champion",
@@ -599,6 +600,7 @@ class BroadcastServerApp:
         "/postgame": "postgame.html",
         "/break": "break.html",
         "/music": "music.html",
+        "/sfx": "sfx.html",
         "/stage": "stage.html",
         "/companion": "companion.html",
     }
@@ -710,6 +712,20 @@ class BroadcastServerApp:
         self._twitch_predictions: TwitchPredictionsBridge = TwitchPredictionsBridge(
             enabled=self.config.twitch_predictions_enabled
         )
+        self._sfx_events: List[Dict[str, Any]] = []
+        self._sfx_seq: int = 0
+        self._sfx_volume: float = 0.75
+        self._sfx_muted: bool = False
+        self._obs_audio_status: Dict[str, Any] = {}
+        self._music_import_thread: Optional[threading.Thread] = None
+        self._last_sfx_draft_lock_seq: int = 0
+        self._last_sfx_draft_phase: str = ""
+        self._last_sfx_swap_notice: Optional[str] = None
+        self._last_sfx_spawn_banner_key: Optional[Tuple[Any, ...]] = None
+        self._last_sfx_inhib_soon_keys: set[Tuple[str, str]] = set()
+        self._last_sfx_break_10s_fired: bool = False
+        self._last_sfx_show_phase: str = ""
+        self._last_sfx_replay_status: str = "idle"
         self._last_music_scan_wall: float = 0.0
         self._was_liveclient_active: bool = False
         self._manual_phase_lock: Optional[str] = None
@@ -1413,7 +1429,20 @@ class BroadcastServerApp:
                     ):
                         await self._start_next_draft_flow()
 
-        if draft_update is not None:
+        sim_empty_clobber = (
+            self.mode == "sim"
+            and not self.config.draft_source.drafter_lol_url
+            and draft_update is not None
+            and not any(
+                p.champion or p.champion_key
+                for p in (draft_update.picks_blue + draft_update.picks_red)
+            )
+            and any(
+                p.champion or p.champion_key
+                for p in (self._draft_state.picks_blue + self._draft_state.picks_red)
+            )
+        )
+        if draft_update is not None and not sim_empty_clobber:
             # Preserve skin choice, carried-over Hard-Fearless pool & analytics enrichments
             skin = self._draft_state.skin
             merged_burned: List[str] = []
@@ -1429,6 +1458,7 @@ class BroadcastServerApp:
             if self.mode == "sim" and not self.config.draft_source.drafter_lol_url:
                 self._sync_sim_draft_rosters(self._draft_state)
             self._enrich_draft_state()
+            self._check_draft_sfx_triggers(self._draft_state)
             if self._draft_state.phase == "COMPLETE":
                 st_info = self._build_draft_status()
                 if st_info.get("active_draft_id"):
@@ -1822,6 +1852,30 @@ class BroadcastServerApp:
                     game_end_ev = ev
                 elif ev.event_name in ("BaronKill", "DragonKill", "Multikill", "Ace", "FirstBlood"):
                     self._capture_major_event_highlight(ev, sf)
+                    self._emit_live_event_sfx(ev, frame)
+
+            # Objective spawn alert (60s/30s) & Inhibitor respawning-soon SFX triggers
+            sb = state.objective_spawn_banner
+            if isinstance(sb, dict) and sb.get("objective"):
+                sb_key = (sb.get("objective"), sb.get("threshold_s"))
+                if sb_key != self._last_sfx_spawn_banner_key:
+                    self._last_sfx_spawn_banner_key = sb_key
+                    self._emit_sfx("objective_spawn_alert", label=str(sb.get("label") or ""))
+            else:
+                self._last_sfx_spawn_banner_key = None
+
+            active_soon = {
+                (inh.team, inh.lane)
+                for inh in (state.inhibitors or [])
+                if getattr(inh, "respawning_soon", False)
+            }
+            for new_soon in active_soon - self._last_sfx_inhib_soon_keys:
+                self._emit_sfx(
+                    "inhib_respawning_soon",
+                    team=new_soon[0],
+                    label=f"{new_soon[0].upper()} {new_soon[1]} INHIB RESPAWNING SOON",
+                )
+            self._last_sfx_inhib_soon_keys = active_soon
 
             if game_end_ev is not None and self._game_ended_for_game != game_num:
                 winner = (game_end_ev.payload or {}).get("winner_side") or (
@@ -1840,6 +1894,13 @@ class BroadcastServerApp:
         new_phase = sf.tick(dt)
         if new_phase is not None:
             await self._sync_obs_scene_for_phase(new_phase)
+        if (
+            sf.state.phase == "break"
+            and 0.0 < float(sf.state.phase_remaining_s) <= 10.5
+            and not self._last_sfx_break_10s_fired
+        ):
+            self._last_sfx_break_10s_fired = True
+            self._emit_sfx("break_countdown_10s", label="BACK IN 10 SECONDS")
 
         # C. In awaiting_next_draft: poll DraftWaterfall.poll_next_draft_started() at ~1Hz
         #    ONLY when features.auto_next_draft is enabled!
@@ -2215,11 +2276,123 @@ class BroadcastServerApp:
                 self.show_flow.state.break_mics_muted = False
             self._state.show_flow.break_mics_muted = False
 
+        # Emit scene transition SFX & reset break countdown flag when phase changes
+        if phase != self._last_sfx_show_phase:
+            if self._last_sfx_show_phase:
+                self._emit_sfx("scene_transition", label=phase.upper())
+            self._last_sfx_show_phase = phase
+            if phase == "break":
+                self._last_sfx_break_10s_fired = False
+
         # Auto-position & size OBS caster cameras for the active show phase/layout
         await self._auto_align_obs_cameras()
 
+    async def _setup_obs_audio(self) -> Dict[str, Any]:
+        """Auto-create & attach studio-tuned broadcast audio sources in OBS."""
+        if self.obs_client is None or not hasattr(self.obs_client, "ensure_broadcast_audio_sources"):
+            return {"ok": False, "ready": False, "reason": "obs_client_unavailable", "sources": {}}
+        try:
+            res = await self.obs_client.ensure_broadcast_audio_sources(
+                server_port=self.bound_port or self.port,
+            )
+            if isinstance(res, dict):
+                self._obs_audio_status = res
+                return res
+        except Exception as exc:
+            logger.debug("OBS ensure_broadcast_audio_sources warning: %s", exc)
+            self._obs_audio_status = {"ok": False, "ready": False, "error": str(exc), "sources": {}}
+        return self._obs_audio_status
+
+    def _emit_sfx(
+        self,
+        kind: str,
+        *,
+        team: str = "",
+        label: str = "",
+        champ_key: str = "",
+        streak: int = 0,
+    ) -> Dict[str, Any]:
+        """Push a studio SFX event onto the 12-item monotonic ring buffer for /sfx."""
+        self._sfx_seq += 1
+        evt: Dict[str, Any] = {
+            "seq": self._sfx_seq,
+            "kind": str(kind),
+            "team": str(team or ""),
+            "label": str(label or ""),
+            "champ_key": str(champ_key or ""),
+            "streak": int(streak or 0),
+            "t_wall": round(time.time(), 3),
+        }
+        self._sfx_events.append(evt)
+        if len(self._sfx_events) > 12:
+            self._sfx_events = self._sfx_events[-12:]
+        return evt
+
+    def _check_draft_sfx_triggers(self, draft: DraftState) -> None:
+        """Emit draft_pick / draft_ban / draft_swap / draft_complete SFX on state transitions."""
+        swap_notice = getattr(draft, "swap_notice", None)
+        swap_fired = False
+        if swap_notice and swap_notice != self._last_sfx_swap_notice:
+            self._last_sfx_swap_notice = str(swap_notice)
+            self._emit_sfx("draft_swap", label=str(swap_notice))
+            swap_fired = True
+        elif not swap_notice:
+            self._last_sfx_swap_notice = None
+
+        li = draft.last_lock_in
+        if li is not None and int(li.lock_seq or 0) > self._last_sfx_draft_lock_seq:
+            self._last_sfx_draft_lock_seq = int(li.lock_seq)
+            if not swap_fired:
+                kind = "draft_ban" if li.action_type == "ban" else "draft_pick"
+                self._emit_sfx(
+                    kind,
+                    team=li.side,
+                    label=str(li.champion or li.champion_key or ""),
+                    champ_key=str(li.champion_key or li.champion or ""),
+                )
+
+        if draft.phase == "COMPLETE" and self._last_sfx_draft_phase != "COMPLETE":
+            self._emit_sfx("draft_complete", label="DRAFT COMPLETE")
+        self._last_sfx_draft_phase = str(draft.phase)
+
+    def _emit_live_event_sfx(self, ev: GameEvent, frame: TelemetryFrame) -> None:
+        en = str(ev.event_name or "")
+        pl = ev.payload or {}
+        team = str(pl.get("team") or pl.get("killer_team") or "").lower().strip()
+        if team not in ("blue", "red"):
+            raw_t = str(pl.get("AcingTeam") or pl.get("KillerTeam") or "").upper()
+            team = "blue" if "ORDER" in raw_t else ("red" if "CHAOS" in raw_t else "")
+        if en == "FirstBlood":
+            self._emit_sfx("first_blood", team=team, label="FIRST BLOOD")
+        elif en == "Multikill":
+            streak = int(pl.get("KillStreak") or pl.get("kill_streak") or pl.get("multikill") or 0)
+            if streak >= 2:
+                self._emit_sfx(
+                    "multikill",
+                    team=team,
+                    label=f"{streak}X KILL",
+                    champ_key=str(pl.get("killer_champ") or pl.get("champion_key") or ""),
+                    streak=min(5, streak),
+                )
+        elif en == "Ace":
+            self._emit_sfx("ace", team=team, label="ACE")
+        elif en in ("BaronKill", "DragonKill", "HeraldKill"):
+            if pl.get("Stolen") or pl.get("stolen"):
+                self._emit_sfx("objective_steal", team=team, label=f"{en.replace('Kill', '').upper()} STOLEN")
+            elif en == "BaronKill":
+                self._emit_sfx("baron_secured", team=team, label="BARON SECURED")
+            elif en == "DragonKill":
+                dtype = str(pl.get("DragonType") or pl.get("dragon_type") or "").lower()
+                if "elder" in dtype:
+                    self._emit_sfx("elder_secured", team=team, label="ELDER DRAGON SECURED")
+                elif (
+                    (team == "blue" and len(frame.blue.drakes) >= 4)
+                    or (team == "red" and len(frame.red.drakes) >= 4)
+                ):
+                    self._emit_sfx("soul_secured", team=team, label="DRAGON SOUL SECURED")
+
     async def _on_obs_connected(self) -> None:
-        """Auto-sync OBS scenes/sources, start Replay Buffer & auto-align caster cameras on connect."""
+        """Auto-sync OBS scenes/sources, setup studio audio, start Replay Buffer & align cameras."""
         if self.obs_client is None:
             return
         if hasattr(self.obs_client, "sync_scenes_from_template"):
@@ -2234,6 +2407,7 @@ class BroadcastServerApp:
                         logger.info("OBS scenes auto-synced: %s", sync_res)
                 except Exception as exc:
                     logger.debug("OBS scene auto-sync warning: %s", exc)
+        await self._setup_obs_audio()
         if self.mode == "live" or self.config.obs.enabled:
             if not getattr(self.obs_client, "replay_buffer_active", False) and hasattr(
                 self.obs_client, "start_replay_buffer"
@@ -2563,6 +2737,11 @@ class BroadcastServerApp:
             winner_side=w_side,  # type: ignore[arg-type]
         )
         self._sync_state_with_show_flow(self._state)
+        self._emit_sfx(
+            "game_victory",
+            team=summary.winner_side,
+            label=f"{summary.winner_tag} VICTORY",
+        )
         await self._sync_obs_scene_for_phase(self.show_flow.state.phase)
 
         # Launch non-blocking MontageBuilder in background thread ONLY when postgame_montage is enabled
@@ -3558,7 +3737,13 @@ class BroadcastServerApp:
             elif isinstance(getattr(rc, "state", None), ReplayState):
                 state.replay = rc.state
 
-            # Synchronize scene slot if replay is actively playing / just finished
+            # Synchronize scene slot & emit stinger SFX if replay is actively playing / just finished
+            if state.replay.status == "playing" and self._last_sfx_replay_status != "playing":
+                self._emit_sfx("stinger_in", label="INSTANT REPLAY")
+            elif self._last_sfx_replay_status == "playing" and state.replay.status != "playing":
+                self._emit_sfx("stinger_out", label="BACK TO LIVE")
+            self._last_sfx_replay_status = str(state.replay.status)
+
             if state.replay.status == "playing" and state.slots.scene != "replay":
                 state.slots.scene = "replay"
             elif state.replay.status in ("idle", "aborted") and state.slots.scene == "replay":
@@ -3591,6 +3776,10 @@ class BroadcastServerApp:
         state.panic_hide_hud = self._panic_hide_hud
         state.fog_of_war = self._fog_of_war  # type: ignore[assignment]
         state.twitch_prediction = self._twitch_predictions.status()
+        state.sfx_events = list(self._sfx_events)
+        state.sfx_volume = self._sfx_volume
+        state.sfx_muted = self._sfx_muted
+        state.obs_audio_status = dict(self._obs_audio_status)
         if not self.config.features.inhibitor_timers:
             state.inhibitors = []
         if not self.config.features.killfeed:
@@ -3897,6 +4086,7 @@ class BroadcastServerApp:
                 else:
                     self._state.slots.stinger_seq += 1
                 self._state.slots.stinger_label = label
+                self._emit_sfx("stinger_in", label=label)
                 result["stinger_seq"] = self._state.slots.stinger_seq
 
         elif action == "sim_control":
@@ -3917,6 +4107,7 @@ class BroadcastServerApp:
                     result.update(self._handle_draft_action(payload))
             else:
                 result.update(self._handle_draft_action(payload))
+            self._check_draft_sfx_triggers(self._draft_state)
 
             # If draft just completed via Companion and loading_screen is ON, auto-enter Loading phase
             if (
@@ -4617,6 +4808,7 @@ class BroadcastServerApp:
                 accent=accent,  # type: ignore[arg-type]
                 expires_at_wall=round(time.time() + dur_s, 3),
             )
+            self._emit_sfx("lower_third_in", label=title)
             result["lower_third"] = self._lower_third.model_dump()
 
         elif action == "clear_lower_third":
@@ -4735,6 +4927,196 @@ class BroadcastServerApp:
                     self._state.slots.bottom_dock.kind = kind
                     self._state.slots.bottom_dock.manual_override = True
                 result["kind"] = kind
+
+        elif action == "setup_obs_audio":
+            audio_res = await self._setup_obs_audio()
+            result["obs_audio_status"] = audio_res
+            result["ok"] = bool(audio_res.get("ok", False))
+
+        elif action == "sfx_control":
+            if "volume" in payload and payload["volume"] is not None:
+                try:
+                    self._sfx_volume = round(max(0.0, min(1.0, float(payload["volume"]))), 3)
+                except (TypeError, ValueError):
+                    pass
+            if "muted" in payload and payload["muted"] is not None:
+                self._sfx_muted = bool(payload["muted"])
+            result["sfx_volume"] = self._sfx_volume
+            result["sfx_muted"] = self._sfx_muted
+
+        elif action == "test_sfx":
+            kind = str(payload.get("kind") or "stinger_in").strip()
+            evt = self._emit_sfx(
+                kind,
+                team=str(payload.get("team") or "blue"),
+                label=str(payload.get("label") or kind.replace("_", " ").upper()),
+                champ_key=str(payload.get("champ_key") or ("Ahri" if kind in ("draft_pick", "draft_ban") else "")),
+                streak=int(payload.get("streak") or (5 if kind == "multikill" else 0)),
+            )
+            result["sfx_event"] = evt
+
+        elif action == "import_riot_music":
+            if self._music_import_thread is not None and self._music_import_thread.is_alive():
+                result["already_running"] = True
+                result["import_progress"] = self._music_state.import_progress
+            else:
+                custom_url = str(payload.get("custom_playlist_url") or "").strip() or None
+                bucket = str(payload.get("bucket") or "break").strip().lower()
+                if bucket not in MUSIC_BUCKETS:
+                    bucket = "break"
+                max_tracks = max(1, min(30, int(payload.get("max_tracks") or 12)))
+                music_dir = self.worktree_root / "music"
+                self._music_state.import_progress = {
+                    "running": True,
+                    "current_idx": 0,
+                    "total": max_tracks,
+                    "current_title": "Starting Riot Music Pack import…",
+                    "imported_count": 0,
+                    "skipped_count": 0,
+                    "errors": [],
+                    "done": False,
+                    "message": "Starting download…",
+                }
+
+                def _progress_cb(prog: Dict[str, Any]) -> None:
+                    self._music_state.import_progress = dict(prog)
+
+                def _run_import() -> None:
+                    try:
+                        from broadcast.music.riot_importer import import_riot_bo5_pack
+
+                        summary = import_riot_bo5_pack(
+                            music_dir,
+                            progress_cb=_progress_cb,
+                            custom_playlist_url=custom_url,
+                            bucket=bucket,
+                            max_tracks=max_tracks,
+                        )
+                        self._scan_music_folders(force=True)
+                        if isinstance(summary, dict):
+                            done_prog = dict(self._music_state.import_progress or {})
+                            done_prog.update(summary)
+                            done_prog["running"] = False
+                            done_prog["done"] = True
+                            self._music_state.import_progress = done_prog
+                    except Exception as exc:
+                        logger.warning("Riot music import failed: %s", exc)
+                        self._music_state.import_progress = {
+                            "running": False,
+                            "current_idx": 0,
+                            "total": 0,
+                            "current_title": "",
+                            "imported_count": 0,
+                            "skipped_count": 0,
+                            "errors": [str(exc)],
+                            "done": True,
+                            "message": f"Import error: {exc}",
+                        }
+
+                t_imp = threading.Thread(target=_run_import, name="riot-music-import", daemon=True)
+                self._music_import_thread = t_imp
+                t_imp.start()
+                result["started"] = True
+                result["import_progress"] = self._music_state.import_progress
+
+        elif action == "swap_draft_roles":
+            if payload.get("dismiss_review"):
+                draft_wf = self._get_draft_waterfall(create=False)
+                for wf in (draft_wf, self._external_draft_wf):
+                    if wf is not None and hasattr(wf, "dismiss_role_review"):
+                        try:
+                            wf.dismiss_role_review()
+                        except Exception as exc:
+                            logger.debug("DraftWaterfall.dismiss_role_review warning: %s", exc)
+                self._draft_state.role_needs_review = False
+                self._draft_state.ambiguous_roles_blue = []
+                self._draft_state.ambiguous_roles_red = []
+                self._draft_state.roles_confirmed = True
+                self._state.draft = self._draft_state
+                result["dismissed"] = True
+                result["draft"] = self._draft_state.model_dump()
+            else:
+                side = str(payload.get("side") or "blue").strip().lower()
+                side = "red" if side == "red" else "blue"
+                slot_a = max(0, min(4, int(payload.get("slot_a", 0))))
+                slot_b = max(0, min(4, int(payload.get("slot_b", 1))))
+                swapped_draft: Optional[DraftState] = None
+                has_local_picks = any(
+                    p.champion or p.champion_key
+                    for p in (self._draft_state.picks_blue + self._draft_state.picks_red)
+                )
+                draft_wf = self._get_draft_waterfall(create=False)
+                if draft_wf is not None and hasattr(draft_wf, "swap_pick_roles"):
+                    try:
+                        wf_last = getattr(draft_wf, "_last_polled_state", None)
+                        wf_has_picks = bool(
+                            wf_last is not None
+                            and any(
+                                p.champion or p.champion_key
+                                for p in (wf_last.picks_blue + wf_last.picks_red)
+                            )
+                        )
+                        if has_local_picks and not wf_has_picks:
+                            draft_wf._last_polled_state = self._draft_state.model_copy(deep=True)
+                        res_sw = draft_wf.swap_pick_roles(side, slot_a, slot_b)
+                        if isinstance(res_sw, DraftState) and (
+                            not has_local_picks
+                            or any(
+                                p.champion or p.champion_key
+                                for p in (res_sw.picks_blue + res_sw.picks_red)
+                            )
+                        ):
+                            swapped_draft = res_sw
+                    except Exception as exc:
+                        logger.debug("DraftWaterfall.swap_pick_roles warning: %s", exc)
+                if swapped_draft is not None:
+                    skin = self._draft_state.skin
+                    self._draft_state = swapped_draft
+                    self._draft_state.skin = skin
+                else:
+                    picks = (
+                        self._draft_state.picks_blue
+                        if side == "blue"
+                        else self._draft_state.picks_red
+                    )
+                    roster = (
+                        self.config.blue_team.roster
+                        if side == "blue"
+                        else self.config.red_team.roster
+                    )
+                    if slot_a < len(picks) and slot_b < len(picks) and slot_a != slot_b:
+                        pa, pb = picks[slot_a], picks[slot_b]
+                        for attr in ("champion", "champion_key", "locked", "hovering", "timed_out"):
+                            va, vb = getattr(pa, attr), getattr(pb, attr)
+                            setattr(pa, attr, vb)
+                            setattr(pb, attr, va)
+                        for idx_p, pk in enumerate(picks):
+                            pk.role = ROLE_ORDER[idx_p]  # type: ignore[assignment]
+                            if idx_p < len(roster) and roster[idx_p]:
+                                pk.player_name = roster[idx_p]
+                self._draft_state.roles_confirmed = True
+                self._draft_state.role_needs_review = False
+                if side == "blue":
+                    self._draft_state.ambiguous_roles_blue = []
+                else:
+                    self._draft_state.ambiguous_roles_red = []
+                self._draft_state.swap_notice = (
+                    f"{side.upper()} {ROLE_ORDER[slot_a]} ↔ {ROLE_ORDER[slot_b]} SWAPPED"
+                )
+                self._enrich_draft_state()
+                self._state.draft = self._draft_state
+                if (
+                    self.mode == "sim"
+                    and self.ingestor is not None
+                    and hasattr(self.ingestor, "_last_draft")
+                ):
+                    self.ingestor._last_draft = self._draft_state.model_copy(deep=True)
+                self._state.loading = self._refresh_loading_state()
+                self._emit_sfx("draft_swap", team=side, label=self._draft_state.swap_notice or "")
+                result["side"] = side
+                result["slot_a"] = slot_a
+                result["slot_b"] = slot_b
+                result["draft"] = self._draft_state.model_dump()
 
         self._attach_runtime_statuses(self._state)
         await self.ws_hub.broadcast_state(self._state)

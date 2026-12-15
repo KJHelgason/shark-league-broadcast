@@ -5,7 +5,12 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
-from broadcast.obs.client import CAMERA_INPUT_KINDS, is_break_mutable_input, is_camera_obs_input
+from broadcast.obs.client import (
+    CAMERA_INPUT_KINDS,
+    MIC_INPUT_KINDS,
+    is_break_mutable_input,
+    is_camera_obs_input,
+)
 from broadcast.schema import OBSConfig, OBSStatus, ShowPhase
 
 EventCallback = Callable[[str, Dict[str, Any]], Awaitable[None] | None]
@@ -25,6 +30,7 @@ class MockOBSClient:
         self._save_counter: int = 0
         self._event_callbacks: List[EventCallback] = []
         self._input_settings: Dict[str, Dict[str, Any]] = {}
+        self._input_volumes_db: Dict[str, float] = {}
         self._media_cursors: Dict[str, int] = {}
         self.mock_inputs: List[Dict[str, Any]] = [
             {"inputName": "Caster1_Webcam", "inputKind": "dshow_input", "muted": False},
@@ -82,6 +88,124 @@ class MockOBSClient:
             "SetInputSettings",
             {"inputName": input_name, "inputSettings": dict(input_settings), "overlay": overlay},
         )
+
+    async def set_input_volume(self, input_name: str, volume_db: float) -> None:
+        self._input_volumes_db[input_name] = float(volume_db)
+        self._log("SetInputVolume", {"inputName": input_name, "inputVolumeDb": float(volume_db)})
+
+    async def ensure_broadcast_audio_sources(self, server_port: int = 8787) -> Dict[str, Any]:
+        """Mock parity for OBSWebSocketClient.ensure_broadcast_audio_sources()."""
+        if not self.connected:
+            return {"ok": False, "ready": False, "reason": "obs_disconnected", "sources": {}}
+
+        port = int(server_port or 8787)
+        casting_scenes = [
+            self.config.scene_pregame,
+            self.config.scene_draft,
+            self.config.scene_loading,
+            self.config.scene_live,
+            self.config.scene_replay,
+            self.config.scene_postgame,
+            self.config.scene_montage,
+        ]
+        all_scenes = casting_scenes + [self.config.scene_break]
+        league_scenes = [
+            self.config.scene_live,
+            self.config.scene_replay,
+            self.config.scene_loading,
+        ]
+        music_scenes = [
+            self.config.scene_pregame,
+            self.config.scene_draft,
+            self.config.scene_loading,
+            self.config.scene_postgame,
+            self.config.scene_break,
+        ]
+
+        existing_map = {
+            str(inp.get("inputName") or ""): str(inp.get("inputKind") or "")
+            for inp in self.mock_inputs
+        }
+        mic_name = "Audio_Caster_Mic"
+        for ex_name, ex_kind in existing_map.items():
+            if ex_kind.lower() in MIC_INPUT_KINDS:
+                mic_name = ex_name
+                break
+
+        specs = [
+            ("mic", mic_name, "wasapi_input_capture", {"device_id": "default"}, 0.0, casting_scenes, None),
+            (
+                "league",
+                "Audio_League_Game",
+                "wasapi_process_output_capture",
+                {"window": "League of Legends (TM) Client:RiotWindowClass:League of Legends.exe", "priority": 2},
+                -14.0,
+                league_scenes,
+                None,
+            ),
+            (
+                "discord",
+                "Audio_Discord_Voice",
+                "wasapi_process_output_capture",
+                {"window": "Discord:Chrome_WidgetWin_1:Discord.exe", "priority": 2},
+                -3.0,
+                casting_scenes,
+                None,
+            ),
+            (
+                "music",
+                "Audio_Music",
+                "browser_source",
+                {"url": f"http://127.0.0.1:{port}/music", "width": 320, "height": 80, "reroute_audio": True},
+                -16.0,
+                music_scenes,
+                f"http://127.0.0.1:{port}/music",
+            ),
+            (
+                "sfx",
+                "Audio_SFX",
+                "browser_source",
+                {"url": f"http://127.0.0.1:{port}/sfx", "width": 320, "height": 80, "reroute_audio": True},
+                -9.0,
+                all_scenes,
+                f"http://127.0.0.1:{port}/sfx",
+            ),
+        ]
+
+        sources_summary: Dict[str, Dict[str, Any]] = {}
+        for key, src_name, kind, settings, default_db, scenes, update_url in specs:
+            existed = src_name in existing_map
+            created = False
+            if not existed:
+                self.mock_inputs.append({"inputName": src_name, "inputKind": kind, "muted": False})
+                existing_map[src_name] = kind
+                self._input_settings[src_name] = dict(settings)
+                self._log("CreateInput", {"sceneName": scenes[0], "inputName": src_name, "inputKind": kind, "inputSettings": settings})
+                await self.set_input_volume(src_name, default_db)
+                created = True
+            elif update_url:
+                await self.set_input_settings(src_name, {"url": update_url, "reroute_audio": True})
+
+            attached = 0
+            for sc in scenes:
+                items = self._scene_items.setdefault(sc, [])
+                if not any(it.get("sourceName") == src_name for it in items):
+                    self._next_scene_item_id += 1
+                    items.append({"sourceName": src_name, "sceneItemId": self._next_scene_item_id, "enabled": True, "transform": {}})
+                    self._log("CreateSceneItem", {"sceneName": sc, "sourceName": src_name})
+                attached += 1
+
+            sources_summary[key] = {
+                "name": src_name,
+                "kind": existing_map.get(src_name, kind),
+                "ready": True,
+                "created": created,
+                "reused": not created,
+                "db": float(default_db),
+                "scenes_attached": attached,
+            }
+
+        return {"ok": True, "ready": True, "sources": sources_summary}
 
     async def set_current_scene_transition(self, transition_name: str) -> None:
         self.current_transition = transition_name

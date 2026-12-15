@@ -1422,3 +1422,116 @@ html, body {
   color: #fff;
   box-shadow: 0 0 16px rgba(238, 62, 84, 0.55);
 }
+
+/* Smart Flex-Role Quick-Swap Alert */
+.flex-role-alert {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: linear-gradient(90deg, rgba(58, 38, 12, 0.88), rgba(20, 27, 45, 0.96));
+  border: 1px solid rgba(232, 194, 102, 0.65);
+  border-left: 5px solid var(--gold-bright);
+  border-radius: 3px;
+}
+.flex-role-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+  min-width: 260px;
+}
+.flex-role-title {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--gold-bright);
+  letter-spacing: 0.04em;
+  line-height: 1.05;
+}
+
+/* OBS Automatic Audio Status Strip + SFX Controls */
+.pro-audio-group {
+  flex: 1 1 100%;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+.obs-audio-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.aud-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+.aud-pill.ok {
+  background: rgba(34, 197, 94, 0.14);
+  border-color: rgba(34, 197, 94, 0.50);
+  color: #86efac;
+}
+.aud-pill.ok .st-dot { background: var(--status-live); box-shadow: 0 0 6px var(--status-live); }
+.aud-pill.warn {
+  background: rgba(245, 158, 11, 0.14);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+}
+.aud-pill.warn .st-dot { background: var(--status-warn); }
+
+/* 1-Click Riot Bo5 Music Importer Box */
+.riot-importer-box {
+  padding: 12px 14px;
+  background: rgba(7, 10, 18, 0.78);
+  border: 1px solid rgba(232, 194, 102, 0.38);
+  border-left: 4px solid var(--gold-bright);
+  border-radius: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.riot-importer-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.music-import-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 10px;
+  background: rgba(20, 27, 45, 0.72);
+  border: 1px solid var(--border-subtle);
+  border-radius: 3px;
+}
+.music-import-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.music-import-track {
+  height: 7px;
+  background: rgba(255, 255, 255, 0.10);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.music-import-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--blue-bright), var(--gold-bright));
+  transition: width 220ms ease;
+}
