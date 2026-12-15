@@ -1330,19 +1330,27 @@ function ensureCustomSidebarsDom() {
       const k = `${side}-${i}`;
       html += `
         <div class="csb-card" data-csb-card="${k}">
-          <div class="csb-top">
-            <div class="csb-port-wrap">
-              <div class="csb-port" data-csb-port="${k}"></div>
-              <span class="csb-lvl tabular" data-csb-lvl="${k}">1</span>
-              <span class="csb-dead-num tabular" data-csb-dead="${k}"></span>
-            </div>
-            <span class="csb-rune" data-csb-rune="${k}"></span>
+          <div class="csb-name-row">
+            <span class="csb-player-name" data-csb-name="${k}"></span>
           </div>
-          <div class="csb-mid-row">
-            <span class="csb-ult-diamond" data-csb-ult="${k}" title="Ultimate Ready"></span>
-            <div class="csb-summs">
-              <div class="csb-summ" data-csb-summ="${k}-0"></div>
-              <div class="csb-summ" data-csb-summ="${k}-1"></div>
+          <div class="csb-main">
+            <div class="csb-top">
+              <div class="csb-port-wrap">
+                <div class="csb-port" data-csb-port="${k}"></div>
+                <span class="csb-lvl tabular" data-csb-lvl="${k}">1</span>
+                <span class="csb-dead-num tabular" data-csb-dead="${k}"></span>
+              </div>
+              <span class="csb-rune" data-csb-rune="${k}"></span>
+            </div>
+            <div class="csb-mid-row">
+              <div class="csb-summs">
+                <div class="csb-summ" data-csb-summ="${k}-0"></div>
+                <div class="csb-summ" data-csb-summ="${k}-1"></div>
+              </div>
+              <div class="csb-ult-kda">
+                <span class="csb-ult-diamond" data-csb-ult="${k}" title="Ultimate Ready"></span>
+                <span class="csb-kda tabular" data-csb-kda="${k}">0/0/0</span>
+              </div>
             </div>
           </div>
           <div class="csb-bars">
@@ -1390,6 +1398,18 @@ function renderCustomSidebars(frame, config, portraitPopups = []) {
       card.style.visibility = 'visible';
       const isDead = Boolean(p.is_dead);
       card.classList.toggle('dead', isDead);
+
+      const nameEl = document.querySelector(`[data-csb-name="${k}"]`);
+      if (nameEl) {
+        const dispName = String(p.display_name || p.summoner_name || p.champion || '');
+        if (nameEl.textContent !== dispName) nameEl.textContent = dispName;
+      }
+
+      const kdaEl = document.querySelector(`[data-csb-kda="${k}"]`);
+      if (kdaEl) {
+        const kdaTxt = `${p.kills || 0}/${p.deaths || 0}/${p.assists || 0}`;
+        if (kdaEl.textContent !== kdaTxt) kdaEl.textContent = kdaTxt;
+      }
 
       const portEl = document.querySelector(`[data-csb-port="${k}"]`);
       const cSig = `${p.champion || ''}|${p.champion_key || ''}`;

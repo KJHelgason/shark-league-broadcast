@@ -54,6 +54,15 @@ SKIRMISH_MAX_HEIGHT_Y = 2850.0 # Cap skirmish / deadly-fight overhead height
 TEAMFIGHT_MAX_HEIGHT_Y = 3050.0 # Cap true 5v5 teamfight overhead height
 COMBAT_ENGAGED_ENEMY_RADIUS = 0.115  # Champion is actively engaged if enemy <= 0.115 (~1700u)
 COMBAT_CORE_RADIUS = 0.130           # Keep fight box tight around active combat core (~1930u)
+# Worlds 2024 Finals empirical camera pacing (measured across 277 verified cuts in G1+G4):
+#   Early-Early (0:30-5:00): calm dwell 10-15s (never frantic lane-hopping without a fight)
+#   Laning      (5:00-14:00): calm dwell 12-19s (measured G1 median 13.5s / mean 19.5s)
+#   Mid Game    (14:00-25:00): calm dwell 9.5-15.5s (measured median 9.5-10.5s)
+#   Late Game   (25:00+): calm dwell 6.5-11.0s (measured median 6.0s, mean 8.5s)
+#   Simultaneous fights: stay strictly locked on current fight until conclusion!
+FIGHT_SAME_CLUSTER_RADIUS = 0.22     # Spatial cluster radius (~3270u) defining the same fight
+FIGHT_CONCLUSION_GRACE_S = 3.0       # Hold locked fight 3.0s after last combat burst/disengage
+FIGHT_KILL_AFTERMATH_S = 1.8         # Brief aftermath hold when all opposing combatants in cluster die
 HUD_CENTER_Z_FACTOR = 0.692    # Harmonious 56-deg pitch centering across Top/Mid/Bot (above 224px bottom dock)
 SOUTH_SAFE_Z_FACTOR = 0.352    # Only nudge south if a champion would genuinely approach Y=856 scoreboard
 BOT_ALCOVE_MIN_Z = 1050.0      # Champion inside Bot alcove if min_z < 1050 or max_x > 13700
@@ -229,9 +238,9 @@ class AutoCameraDirector:
         *,
         enabled: bool = True,
         mode: str = "champion_lock",
-        min_dwell_s: float = 6.0,
+        min_dwell_s: float = 10.0,
         fight_min_dwell_s: float = 3.0,
-        lull_rotate_s: float = 14.0,
+        lull_rotate_s: float = 16.0,
         manual_yield_s: float = 10.0,
         min_post_interval_s: float = 0.09,
         deadly_window_s: float = 2.5,
@@ -261,6 +270,12 @@ class AutoCameraDirector:
         self._recent_kill_target: Optional[str] = None
         self._recent_kill_until_s: float = -1.0
         self._recent_kill_reason: str = ""
+        self._recent_kill_pos: Optional[Tuple[float, float]] = None
+        self._recent_kill_event_s: float = -999.0
+
+        # Active Fight Lock-On state: stay on the current fight until its conclusion!
+        self._active_fight_anchor_pos: Optional[Tuple[float, float]] = None
+        self._active_fight_last_combat_s: float = -999.0
 
         # Per-champion temporal position filter & pre-gank approach velocity state:
         #   _filt_pos[sel] = (nx, ny, last_seen_t)
@@ -734,6 +749,10 @@ class AutoCameraDirector:
         self._last_shown_at.clear()
         self._recent_kill_target = None
         self._recent_kill_until_s = -1.0
+        self._recent_kill_pos = None
+        self._recent_kill_event_s = -999.0
+        self._active_fight_anchor_pos = None
+        self._active_fight_last_combat_s = -999.0
         self._current_target = None
         self._current_champ = None
         self._current_role = None
@@ -764,6 +783,25 @@ class AutoCameraDirector:
             self._seq_last_goal_ver = -1
         self._last_scores.clear()
         self._last_reason = "Auto-Camera armed"
+
+    @staticmethod
+    def _worlds_phase_pacing(t_game_s: float) -> Tuple[float, float, float]:
+        """Return Worlds-calibrated ``(min_dwell_s, lull_rotate_s, calm_switch_margin)`` for ``t_game_s``.
+
+        Empirically calibrated from 277 verified observer cuts across Riot Worlds 2024 Finals
+        (T1 vs BLG G1 & G4):
+          - Early-Early (0:30-5:00): calm lane hold 10.0s min / 15.0s rotate (never frantic hopping)
+          - Laning      (5:00-14:00): calm lane hold 12.0s min / 19.0s rotate (longest calm dwells)
+          - Mid Game    (14:00-25:00): calm dwell 9.5s min / 15.5s rotate (macro wave/pit setup)
+          - Late Game   (25:00+): calm dwell 6.5s min / 11.0s rotate (faster Baron/Elder/flank checks)
+        """
+        if t_game_s < 300.0:
+            return (10.0, 15.0, 1.05)
+        if t_game_s < 840.0:
+            return (12.0, 19.0, 0.95)
+        if t_game_s < 1500.0:
+            return (9.5, 15.5, 0.80)
+        return (6.5, 11.0, 0.65)
 
     def _selection_key(self, p: PlayerFrame) -> str:
         # Riot /replay/render selectionName accepts Summoner / GameName (strip #TAG if present)
@@ -1170,6 +1208,7 @@ class AutoCameraDirector:
                 if killer or victim:
                     self._recent_kill_target = killer or victim
                     self._recent_kill_until_s = t + 4.5
+                    self._recent_kill_event_s = t
                     self._recent_kill_reason = f"Kill action: {killer or victim}"
             elif en in ("DragonKill", "BaronKill", "HeraldKill", "HordeKill"):
                 killer = str(pl.get("KillerName") or "").split("#", 1)[0].strip()
@@ -1318,6 +1357,7 @@ class AutoCameraDirector:
         scored: List[Tuple[float, PlayerFrame, str, bool]] = []
         scores_map: Dict[str, float] = {}
         fight_cluster_pts: List[Tuple[float, float]] = []
+        active_combat_sels: set[str] = set()
 
         for p in players:
             sel = self._selection_key(p)
@@ -1339,12 +1379,19 @@ class AutoCameraDirector:
                 if sel.lower() == self._recent_kill_target.lower() or p.display_name.lower() == self._recent_kill_target.lower():
                     score += 3.2
                     reason = self._recent_kill_reason
+                    if pos is not None:
+                        self._recent_kill_pos = pos
+                    # Only treat the kill itself as active combat on the kill tick so
+                    # fight-lock releases cleanly after FIGHT_KILL_AFTERMATH_S (1.8s) once foes die!
+                    if 0.0 <= (t - self._recent_kill_event_s) <= 0.35:
+                        active_combat_sels.add(sel)
 
             # 2. Deadly sudden-burst fight detection (highest snap priority!)
             if sel in mutual_deadly:
                 partner = mutual_deadly[sel]
                 score += 4.6 + max(0.0, 0.50 - hp_now) * 1.5
                 is_deadly = True
+                active_combat_sels.add(sel)
                 reason = (
                     f"Deadly fight · {p.display_name} ({int(round(hp_now * 100))}%) "
                     f"vs {partner.display_name} ({int(round(float(partner.hp_pct) * 100))}%)"
@@ -1352,6 +1399,7 @@ class AutoCameraDirector:
             elif sel in single_deadly:
                 score += 4.0 + max(0.0, 0.45 - hp_now) * 1.5
                 is_deadly = True
+                active_combat_sels.add(sel)
                 reason = f"Deadly burst · {p.display_name} ({int(round(hp_now * 100))}% HP)"
             else:
                 if hp_drop >= 0.04 or b_drop >= 0.12:
@@ -1361,6 +1409,8 @@ class AutoCameraDirector:
                     score += (0.45 - hp_now) * 1.8
 
             # 3. Cross-team proximity & pre-gank approach precursor (filtered minimap CV)
+            #    Separate calm laning proximity (gentle bonus, NEVER fakes a fight in Bot 2v2!)
+            #    from real active combat (HP burst / 3+ enemy teamfight clump).
             p_team = _player_team(p)
             enemies = red_pos if p_team == "blue" else blue_pos
             nearest_enemy_d = 9.9
@@ -1368,13 +1418,21 @@ class AutoCameraDirector:
                 nearest_enemy_d = min(_dist(pos, ep) for _, ep in enemies)
                 near_enemies = sum(1 for _, ep in enemies if _dist(pos, ep) <= 0.12)
                 close_enemies = sum(1 for _, ep in enemies if _dist(pos, ep) <= 0.07)
+                taking_pvp_dmg = (hp_drop >= 0.04 or b_drop >= 0.12) and nearest_enemy_d <= 0.18
+                if taking_pvp_dmg or near_enemies >= 3:
+                    active_combat_sels.add(sel)
                 if near_enemies > 0:
-                    score += 0.9 * min(near_enemies, 3) + 0.55 * min(close_enemies, 2)
-                    if near_enemies >= 2 or in_fight:
+                    if taking_pvp_dmg or is_deadly or near_enemies >= 3 or in_fight:
+                        score += 0.90 * min(near_enemies, 3) + 0.55 * min(close_enemies, 2)
+                    else:
+                        # Calm lane occupancy (e.g. standard Bot 2v2 or Top/Mid 1v1 farming):
+                        # modest preference over empty lanes, never triggers urgent fight cuts!
+                        score += (0.45 if near_enemies >= 2 else 0.30) + (0.18 if close_enemies > 0 else 0.0)
+                    if near_enemies >= 3 or (near_enemies >= 2 and (taking_pvp_dmg or in_fight)):
                         fight_cluster_pts.append(pos)
                         if not is_deadly:
                             reason = f"Teamfight focus · {p.display_name} ({p.champion})"
-                    elif near_enemies == 1 and not is_deadly:
+                    elif (taking_pvp_dmg or close_enemies > 0) and not is_deadly:
                         reason = f"Skirmish / trade · {p.display_name} ({p.champion})"
                 elif sel in ganking_sels:
                     # Worlds pre-gank cut: jungler/roaming support closing in <= 0.13 before engage!
@@ -1520,12 +1578,97 @@ class AutoCameraDirector:
                 cur_player = pl
                 break
 
-        # Decide whether to switch camera target (anti-jitter hysteresis + instant deadly-fight snap)
+        # Active Fight Lock-On Until Conclusion:
+        # If the camera is currently watching an active fight (deadly burst, PvP damage exchange,
+        # or recent kill inside the current camera cluster), stay strictly locked on THAT fight
+        # until its conclusion — NEVER jump away mid-fight to a second simultaneous fight!
+        cur_ref_pos = (
+            filt_by_sel.get(self._current_target)
+            if self._current_target is not None
+            else None
+        ) or self._active_fight_anchor_pos
+        cur_cluster_combat_pts: List[Tuple[float, float]] = []
+        cur_cluster_blue = 0
+        cur_cluster_red = 0
+        if cur_ref_pos is not None:
+            for pl in players:
+                if pl.is_dead:
+                    continue
+                psel = self._selection_key(pl)
+                pp = filt_by_sel.get(psel)
+                if pp is None or _dist(cur_ref_pos, pp) > FIGHT_SAME_CLUSTER_RADIUS:
+                    continue
+                if _player_team(pl) == "blue":
+                    cur_cluster_blue += 1
+                elif _player_team(pl) == "red":
+                    cur_cluster_red += 1
+                if psel in active_combat_sels:
+                    cur_cluster_combat_pts.append(pp)
+            # Also count a fresh ChampionKill at this fight cluster as active combat on the kill tick
+            if (
+                self._recent_kill_pos is not None
+                and 0.0 <= (t - self._recent_kill_event_s) <= 0.35
+                and _dist(cur_ref_pos, self._recent_kill_pos) <= FIGHT_SAME_CLUSTER_RADIUS
+            ):
+                cur_cluster_combat_pts.append(self._recent_kill_pos)
+        elif self._current_target is not None and self._current_target in active_combat_sels:
+            # Position-less fallback (e.g. unit tests without minimap positions)
+            self._active_fight_last_combat_s = t
+
+        if cur_cluster_combat_pts:
+            self._active_fight_last_combat_s = t
+            mx_f = sum(pt[0] for pt in cur_cluster_combat_pts) / len(cur_cluster_combat_pts)
+            my_f = sum(pt[1] for pt in cur_cluster_combat_pts) / len(cur_cluster_combat_pts)
+            self._active_fight_anchor_pos = (mx_f, my_f)
+
+        since_fight_combat = t - self._active_fight_last_combat_s
+        both_sides_present = (cur_cluster_blue > 0 and cur_cluster_red > 0) or (cur_ref_pos is None)
+        cur_fight_locked = (
+            self._current_target is not None
+            and 0.0 <= since_fight_combat <= (FIGHT_CONCLUSION_GRACE_S if both_sides_present else FIGHT_KILL_AFTERMATH_S)
+        )
+        if not cur_fight_locked:
+            self._active_fight_anchor_pos = None
+
+        # Worlds-calibrated phase pacing (Early-Early -> Laning -> Mid -> Late)
+        phase_min_dwell, phase_lull_rotate, phase_calm_margin = self._worlds_phase_pacing(t)
+        best_pos = filt_by_sel.get(best_sel)
+        best_in_same_fight = (
+            self._active_fight_anchor_pos is None
+            or best_pos is None
+            or _dist(best_pos, self._active_fight_anchor_pos) <= FIGHT_SAME_CLUSTER_RADIUS
+        )
+        best_is_real_fight = (
+            best_is_deadly
+            or best_sel in active_combat_sels
+            or metrics.fight_state == "TEAMFIGHT_ACTIVE"
+        )
+
+        # If our current anchor died mid-fight while the current fight is STILL ongoing,
+        # hand off to the highest-scoring living combatant INSIDE the same fight!
+        if cur_fight_locked and cur_score <= 0.0 and not best_in_same_fight and self._active_fight_anchor_pos is not None:
+            same_fight_candidates = [
+                item
+                for item in scored
+                if item[0] > 0.0
+                and filt_by_sel.get(self._selection_key(item[1])) is not None
+                and _dist(filt_by_sel[self._selection_key(item[1])], self._active_fight_anchor_pos) <= FIGHT_SAME_CLUSTER_RADIUS  # type: ignore[arg-type]
+            ]
+            if same_fight_candidates:
+                best_score, best_player, best_reason, best_is_deadly = same_fight_candidates[0]
+                best_sel = self._selection_key(best_player)
+                best_pos = filt_by_sel.get(best_sel)
+                best_in_same_fight = True
+
+        # Decide whether to switch camera target (Worlds phase pacing + fight lock-on until conclusion!)
         should_switch = False
         instant_snap = False
         if self._current_target is None:
             should_switch = True
             instant_snap = best_is_deadly
+        elif cur_fight_locked and not best_in_same_fight:
+            # STRICT WORLDS RULE: Two fights at once -> STAY on the current fight until conclusion!
+            should_switch = False
         elif cur_score <= 0.0:
             should_switch = True
             instant_snap = best_is_deadly
@@ -1541,14 +1684,28 @@ class AutoCameraDirector:
                 instant_snap = True
                 self._last_deadly_snap_s = t
         elif best_sel != self._current_target:
-            if in_fight and dwell >= self.fight_min_dwell_s and best_score >= cur_score + 0.65:
+            if cur_fight_locked and best_in_same_fight:
+                # Within the SAME fight, smoothly follow the hottest combatant after fight_min_dwell_s
+                if dwell >= self.fight_min_dwell_s and best_score >= cur_score + 0.85:
+                    should_switch = True
+            elif best_is_real_fight and best_score >= 2.2 and dwell >= 1.5 and best_score >= cur_score + 0.8:
+                # Real fight / gank / kill breaking out elsewhere while current lane is calm -> cut promptly!
                 should_switch = True
-            elif best_score >= 2.6 and dwell >= 1.5 and best_score >= cur_score + 0.8:
+                instant_snap = best_is_deadly
+            elif dwell >= phase_min_dwell and best_score >= cur_score + phase_calm_margin:
+                # Calm Worlds lane pacing: wait out phase min_dwell (10-12s early/laning, 9.5s mid, 6.5s late)
                 should_switch = True
-            elif dwell >= self.min_dwell_s and best_score >= cur_score + 0.45:
+            elif not in_fight and dwell >= phase_lull_rotate:
+                # Calm Worlds lull rotation (15s early-early, 19s laning, 15.5s mid, 11s late)
                 should_switch = True
-            elif not in_fight and dwell >= self.lull_rotate_s:
-                should_switch = True
+
+        # Reset fight lock anchor cleanly when switching to a brand-new fight zone
+        if should_switch and best_pos is not None and best_is_real_fight:
+            self._active_fight_anchor_pos = best_pos
+            self._active_fight_last_combat_s = t
+        elif should_switch and not best_is_real_fight:
+            self._active_fight_anchor_pos = None
+            self._active_fight_last_combat_s = -999.0
 
         teamfight_active = metrics.fight_state == "TEAMFIGHT_ACTIVE"
         fight_framing = in_fight or best_is_deadly
@@ -1674,6 +1831,17 @@ class AutoCameraDirector:
                     w = 1.0 if d <= 0.12 else max(0.25, min(1.0, (r_max - d) / 0.035))
                     framed_pts.append(pp)
                     framed_weights.append(w)
+
+        # Mark ALL champions currently visible in this lane/cluster as shown so calm rotations
+        # cycle cleanly across DIFFERENT lanes (Top -> Mid -> Bot) instead of bouncing inside one lane!
+        if anchor_pos is not None:
+            for pl in players:
+                if pl.is_dead:
+                    continue
+                psel = self._selection_key(pl)
+                pp = filt_by_sel.get(psel)
+                if pp is not None and _dist(anchor_pos, pp) <= 0.16:
+                    self._last_shown_at[psel] = t
 
         if should_switch:
             self._current_target = best_sel

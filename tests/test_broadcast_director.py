@@ -1467,3 +1467,136 @@ def test_rust_screen_cv_sidebar_and_minimap_locator():
     assert by_slot[0][2] >= 0.85 and by_slot[7][2] >= 0.85
 
 
+def test_auto_camera_worlds_calm_lane_pacing_and_simultaneous_fight_lock_on():
+    """Verify empirical Worlds 2024 Finals pacing & strict fight lock-on until conclusion:
+    1) Calm early game never hops every 1.5-6s just because Bot 2v2 has 4 laners standing near each other.
+    2) If Fight A (Top) is actively ongoing and Fight B (Bot) breaks out simultaneously,
+       the camera stays strictly locked on Fight A until Fight A concludes, THEN cuts to Fight B.
+    """
+    cfg = MatchConfig()
+    api = _FakeReplayAPI()
+    cam = AutoCameraDirector(replay_api=api, enabled=True, mode="free_centroid")
+
+    # Verify Worlds phase pacing progression (Early-Early -> Laning -> Mid -> Late)
+    ee = cam._worlds_phase_pacing(150.0)
+    laning = cam._worlds_phase_pacing(540.0)
+    mid = cam._worlds_phase_pacing(1100.0)
+    late = cam._worlds_phase_pacing(1700.0)
+    assert ee[0] >= 10.0 and laning[0] >= 12.0
+    assert laning[1] > mid[1] > late[1]
+
+    # 1) Calm early-game lane stability: Top 1v1 active at t=120s while Bot has calm 2v2 (no combat!)
+    calm_lanes = {
+        0: (0.14, 0.86), 5: (0.17, 0.87),  # Top 1v1
+        1: (0.30, 0.65), 6: (0.70, 0.35),
+        2: (0.48, 0.50), 7: (0.54, 0.54),  # Mid 1v1
+        3: (0.83, 0.17), 4: (0.84, 0.18),  # Bot 2v2 calm farming
+        8: (0.86, 0.20), 9: (0.87, 0.21),
+    }
+    # Force initial focus onto Top lane at t=120.0s
+    f_seed = _make_frame(120.0, players=_make_players(hp_map={0: 0.78, 5: 0.82}, pos_map=calm_lanes))
+    cam.force_focus("Baunadós", f_seed)
+    assert cam.state(120.0).target_name == "Baunadós"
+
+    # Over 9.0 seconds of calm laning (120.5 -> 129.0s), MUST NOT hop away to calm Bot 2v2!
+    for step in range(1, 19):
+        t_s = 120.0 + step * 0.5
+        st = cam.update(
+            _make_frame(t_s, players=_make_players(hp_map={i: 0.95 for i in range(10)}, pos_map=calm_lanes)),
+            [],
+            DirectorMetrics(fight_state="IDLE", combat_intensity=0.05),
+            cfg,
+        )
+        assert st.target_name == "Baunadós", f"Premature calm lane hop at t={t_s}s to {st.target_name} ({st.reason})"
+
+    # After Early-Early lull_rotate (15.0s -> t=136.0s), camera calmly rotates away from Top!
+    st_rot = cam.update(
+        _make_frame(136.0, players=_make_players(hp_map={i: 0.95 for i in range(10)}, pos_map=calm_lanes)),
+        [],
+        DirectorMetrics(fight_state="IDLE", combat_intensity=0.05),
+        cfg,
+    )
+    assert st_rot.target_name != "Baunadós"
+
+    # 2) Simultaneous Fights (Fight A in Top vs Fight B in Bot):
+    #    Stay locked on Fight A until its conclusion, THEN cut to Fight B!
+    api2 = _FakeReplayAPI()
+    cam2 = AutoCameraDirector(replay_api=api2, enabled=True, mode="free_centroid")
+    # Seed baseline full HP at t=400.0s on Top
+    cam2.update(
+        _make_frame(400.0, players=_make_players(hp_map={i: 1.0 for i in range(10)}, pos_map=calm_lanes)),
+        [],
+        DirectorMetrics(fight_state="IDLE", combat_intensity=0.05),
+        cfg,
+    )
+    # t=400.5s: Fight A breaks out in Top (Baunadós 1.0 -> 0.40, Basuban 1.0 -> 0.36) -> snaps to Top!
+    st_a = cam2.update(
+        _make_frame(400.5, players=_make_players(hp_map={0: 0.40, 5: 0.36}, pos_map=calm_lanes)),
+        [],
+        DirectorMetrics(fight_state="SKIRMISH_CANDIDATE", combat_intensity=0.55),
+        cfg,
+    )
+    assert st_a.target_name in ("Baunadós", "Basuban")
+
+    # t=401.5s & t=402.5s: Fight A continues trading in Top (0.40->0.26, 0.36->0.22) WHILE
+    # Fight B erupts with massive deadly burst in Bot (Meoki 1.0->0.22, Liam Cole 1.0->0.20)!
+    # Camera MUST STAY LOCKED ON TOP FIGHT A!
+    for t_s, top_hp_b, top_hp_r in [(401.5, 0.32, 0.28), (402.5, 0.26, 0.20)]:
+        st_lock = cam2.update(
+            _make_frame(
+                t_s,
+                players=_make_players(
+                    hp_map={0: top_hp_b, 5: top_hp_r, 3: 0.22, 8: 0.20},
+                    pos_map=calm_lanes,
+                ),
+            ),
+            [],
+            DirectorMetrics(fight_state="SKIRMISH_CANDIDATE", combat_intensity=0.70),
+            cfg,
+        )
+        assert st_lock.target_name in ("Baunadós", "Basuban"), (
+            f"Abandoned ongoing Top Fight A at t={t_s}s for Bot Fight B ({st_lock.target_name})!"
+        )
+
+    # t=403.0s: Top Fight A concludes (Basuban dies -> only Baunadós left alive in Top).
+    # Brief aftermath hold (1.8s), then at t=405.2s Bot Fight B (still fighting!) gets the cut!
+    kill_ev = GameEvent(
+        t_game_s=403.0,
+        event_id=901,
+        event_name="ChampionKill",
+        payload={"KillerName": "Baunadós#DK", "VictimName": "Basuban#DK", "Assisters": []},
+    )
+    st_kill = cam2.update(
+        _make_frame(
+            403.0,
+            players=_make_players(hp_map={0: 0.24, 3: 0.28, 8: 0.25}, pos_map=calm_lanes, dead_slots={5}),
+        ),
+        [kill_ev],
+        DirectorMetrics(fight_state="SKIRMISH_CANDIDATE", combat_intensity=0.50),
+        cfg,
+    )
+    assert st_kill.target_name == "Baunadós"  # Shows the kill!
+
+    # Once Top aftermath concludes (t=405.5s, > 1.8s after Top kill), Bot Fight B has fresh deadly burst -> cuts to Bot!
+    cam2.update(
+        _make_frame(
+            404.5,
+            players=_make_players(hp_map={0: 0.24, 3: 0.65, 8: 0.65}, pos_map=calm_lanes, dead_slots={5}),
+        ),
+        [],
+        DirectorMetrics(fight_state="SKIRMISH_CANDIDATE", combat_intensity=0.40),
+        cfg,
+    )
+    st_b = cam2.update(
+        _make_frame(
+            405.5,
+            players=_make_players(hp_map={0: 0.24, 3: 0.25, 8: 0.22}, pos_map=calm_lanes, dead_slots={5}),
+        ),
+        [],
+        DirectorMetrics(fight_state="SKIRMISH_CANDIDATE", combat_intensity=0.60),
+        cfg,
+    )
+    assert st_b.target_name in ("Meoki", "Liam Cole"), f"Did not cut to still-ongoing Bot Fight B after Top concluded: {st_b.target_name}"
+
+
+

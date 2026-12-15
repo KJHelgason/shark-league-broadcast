@@ -65,13 +65,15 @@ body.debug-backdrop .debug-minimap-guide {
 }
 
 /* ==========================================================================
-   1. PERSISTENT TOP SCOREBAR (X:480..1440, Y:0..92 | 960px WORLDS HUB)
+   1. PERSISTENT TOP SCOREBAR (X:380..1540, Y:0..96 | 1160px OPAQUE WORLDS HUB)
+      Covers 100% of Riot's underlying interfaceScore (X:395..1537, Y:0..92)
+      with zero edge bleed while keeping top-bar gold OCR readable underneath.
    ========================================================================== */
 .top-scorebar {
   position: absolute;
-  left: 480px;
+  left: 380px;
   top: 0;
-  width: 960px;
+  width: 1160px;
   display: flex;
   flex-direction: column;
   z-index: 30;
@@ -79,15 +81,14 @@ body.debug-backdrop .debug-minimap-guide {
 }
 
 .scorebar-row1 {
-  height: 62px;
+  height: 64px;
   display: grid;
-  grid-template-columns: 1fr 168px 1fr;
+  grid-template-columns: 1fr 176px 1fr;
   align-items: center;
-  background: var(--surface-obsidian);
+  background: linear-gradient(180deg, #0e1526 0%, #080c16 100%);
   border-left: 1px solid var(--border-subtle);
   border-right: 1px solid var(--border-subtle);
   box-shadow: var(--hairline-top);
-  backdrop-filter: blur(8px);
 }
 
 .sb-team {
@@ -390,12 +391,12 @@ body.debug-backdrop .debug-minimap-guide {
 .scorebar-row2 {
   height: 32px;
   display: grid;
-  grid-template-columns: 1fr 168px 1fr;
+  grid-template-columns: 1fr 176px 1fr;
   align-items: center;
-  background: rgba(7, 10, 18, 0.95);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  background: #070b15;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
   clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 100%, 14px 100%);
-  padding: 0 10px;
+  padding: 0 12px;
 }
 
 .sb-obj-strip {
@@ -535,13 +536,13 @@ body.debug-backdrop .debug-minimap-guide {
 }
 
 /* ==========================================================================
-   2. TOP-LEFT OBJECTIVE & POWER-PLAY RAIL (X:16..420, Y:12..170 — Full Dragon Names)
+   2. TOP-LEFT OBJECTIVE & POWER-PLAY RAIL (X:10..374, Y:8..170 — Cleanly Left of 1160px Scorebar)
    ========================================================================== */
 .topleft-rail {
   position: absolute;
-  left: 16px;
-  top: 12px;
-  width: 404px;
+  left: 10px;
+  top: 8px;
+  width: 364px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -551,19 +552,19 @@ body.debug-backdrop .debug-minimap-guide {
 .timer-strip {
   display: flex;
   align-items: center;
-  gap: 6px;
-  height: 40px;
+  gap: 5px;
+  height: 38px;
 }
 
 .patch-pill {
   height: 100%;
-  padding: 0 9px;
-  background: var(--surface-obsidian);
+  padding: 0 7px;
+  background: #090e1a;
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-panel);
   display: inline-flex;
   align-items: center;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 800;
   color: var(--text-secondary);
   flex-shrink: 0;
@@ -571,14 +572,15 @@ body.debug-backdrop .debug-minimap-guide {
 
 .obj-timer-pill {
   height: 100%;
-  padding: 0 10px;
-  background: var(--surface-obsidian);
+  padding: 0 8px;
+  background: #090e1a;
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-panel);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 5px;
+  min-width: 0;
   transition: border-color var(--t-micro) var(--ease-broadcast), box-shadow var(--t-micro) var(--ease-broadcast);
 }
 .obj-timer-pill.baron { flex: 0 0 132px; border-left: 3px solid var(--baron-purple); }
@@ -609,15 +611,15 @@ body.debug-backdrop .debug-minimap-guide {
 }
 
 .obj-timer-label {
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 800;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--text-secondary);
   white-space: nowrap;
 }
 .obj-timer-val {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 800;
   color: var(--text-primary);
   white-space: nowrap;
@@ -2372,28 +2374,30 @@ body.debug-backdrop .debug-minimap-guide {
 .sb10-rune-pip img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .sb10-rune-pip:empty { display: none; }
 
-/* 1. CUSTOM WORLDS SIDEBARS (Opaque X:0..68 & X:1852..1920, Y:100..685) */
+/* 1. CUSTOM WORLDS SIDEBARS (100% Opaque X:0..132 & X:1788..1920, Y:114..658)
+      Completely masks Riot's interfaceFrames portraits, ult rings, AND 16-char player names! */
 .custom-sidebar {
   position: absolute;
-  top: 100px;
-  width: 68px;
-  height: 585px;
+  top: 114px;
+  width: 132px;
+  height: 544px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 5px 4px;
-  background: linear-gradient(180deg, rgba(8, 12, 22, 0.98) 0%, rgba(6, 9, 17, 0.98) 100%);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.65);
+  gap: 5px;
+  padding: 5px;
+  background: #070b15;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.72);
   z-index: 26;
   transition: opacity 220ms var(--ease-broadcast), transform 220ms var(--ease-broadcast);
 }
 .custom-sidebar.blue {
   left: 0;
-  border-right: 2px solid rgba(43, 127, 255, 0.55);
+  border-right: 2px solid rgba(43, 127, 255, 0.62);
 }
 .custom-sidebar.red {
   right: 0;
-  border-left: 2px solid rgba(238, 62, 84, 0.55);
+  border-left: 2px solid rgba(238, 62, 84, 0.62);
 }
 .custom-sidebar.hidden {
   opacity: 0;
@@ -2402,10 +2406,10 @@ body.debug-backdrop .debug-minimap-guide {
 
 .csb-card {
   position: relative;
-  height: 109px;
+  flex: 1;
   background: #0d1424;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  padding: 4px 4px 5px;
+  padding: 4px 6px 5px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
@@ -2418,17 +2422,54 @@ body.debug-backdrop .debug-minimap-guide {
   background: #090c14;
 }
 
+.csb-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  min-width: 0;
+  height: 14px;
+}
+.custom-sidebar.red .csb-name-row {
+  flex-direction: row-reverse;
+}
+.csb-player-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: #e2e8f0;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+}
+.custom-sidebar.red .csb-player-name {
+  text-align: right;
+}
+
+.csb-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 7px;
+}
+.custom-sidebar.red .csb-main {
+  flex-direction: row-reverse;
+}
+
 .csb-top {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 .csb-port-wrap {
   position: relative;
-  width: 52px;
-  height: 52px;
-  border: 1px solid rgba(255, 255, 255, 0.22);
+  width: 50px;
+  height: 50px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
   background: #060911;
   overflow: hidden;
   flex-shrink: 0;
@@ -2467,34 +2508,73 @@ body.debug-backdrop .debug-minimap-guide {
   bottom: 0;
   left: 0;
   padding: 0 4px;
-  background: rgba(7, 10, 18, 0.92);
+  background: rgba(7, 10, 18, 0.94);
   color: var(--text-cream);
   font-size: 10px;
   font-weight: 800;
   line-height: 14px;
 }
+.custom-sidebar.red .csb-lvl {
+  left: auto;
+  right: 0;
+}
 .csb-rune {
   position: absolute;
-  top: -1px;
-  right: -1px;
-  width: 17px;
-  height: 17px;
+  top: -2px;
+  right: -2px;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
   background: #070b14;
-  border: 1px solid rgba(232, 194, 102, 0.78);
+  border: 1px solid rgba(232, 194, 102, 0.82);
   overflow: hidden;
   z-index: 3;
+}
+.custom-sidebar.red .csb-rune {
+  right: auto;
+  left: -2px;
 }
 .csb-rune img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .csb-rune:empty { display: none; }
 
-/* Ult Ready Diamond + 2 Summoner Spells row */
+/* Right-of-portrait compact column: 2 Summoner Spells + Ult Ready + K/D/A */
 .csb-mid-row {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 5px;
+  height: 50px;
+  padding: 1px 0;
+}
+.custom-sidebar.red .csb-mid-row {
+  align-items: flex-end;
+}
+.csb-summs {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 3px;
-  padding: 0 2px;
+  gap: 4px;
+}
+.csb-summ {
+  width: 22px;
+  height: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: #060911;
+  overflow: hidden;
+}
+.csb-summ img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.csb-summ.on-cd img { filter: grayscale(1) brightness(0.4); }
+
+.csb-ult-kda {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.custom-sidebar.red .csb-ult-kda {
+  flex-direction: row-reverse;
 }
 .csb-ult-diamond {
   width: 11px;
@@ -2506,25 +2586,22 @@ body.debug-backdrop .debug-minimap-guide {
   margin-left: 2px;
   transition: background 180ms ease, box-shadow 180ms ease;
 }
+.custom-sidebar.red .csb-ult-diamond {
+  margin-left: 0;
+  margin-right: 2px;
+}
 .csb-ult-diamond.ready {
   background: #22c55e;
   border-color: #bbf7d0;
   box-shadow: 0 0 8px rgba(34, 197, 94, 0.85);
 }
-.csb-summs {
-  display: flex;
-  align-items: center;
-  gap: 2px;
+.csb-kda {
+  font-size: 11px;
+  font-weight: 800;
+  color: rgba(226, 232, 240, 0.88);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
 }
-.csb-summ {
-  width: 16px;
-  height: 16px;
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  background: #060911;
-  overflow: hidden;
-}
-.csb-summ img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.csb-summ.on-cd img { filter: grayscale(1) brightness(0.4); }
 
 /* Live HP + Mana Bars */
 .csb-bars {
@@ -2566,8 +2643,8 @@ body.debug-backdrop .debug-minimap-guide {
   pointer-events: none;
   z-index: 32;
 }
-.custom-sidebar.blue .csb-popup-slot { left: 70px; }
-.custom-sidebar.red .csb-popup-slot { right: 70px; }
+.custom-sidebar.blue .csb-popup-slot { left: 138px; }
+.custom-sidebar.red .csb-popup-slot { right: 138px; }
 
 @keyframes popupSlideRight {
   from { opacity: 0; transform: translateX(-18px); }
@@ -2786,10 +2863,10 @@ body.debug-backdrop .debug-minimap-guide {
   margin-top: 3px;
 }
 
-/* 5. TOP-RIGHT KILLFEED RAIL (Max 4 Rows, Clear of Red Sidebar & Top-Right Card) */
+/* 5. TOP-RIGHT KILLFEED RAIL (Max 4 Rows, Clear of 132px Red Sidebar & Top-Right Card) */
 .killfeed-rail {
   position: absolute;
-  right: 78px;
+  right: 142px;
   top: 14px;
   display: flex;
   flex-direction: column;
@@ -3020,7 +3097,7 @@ body.debug-backdrop .debug-minimap-guide {
 /* 7. DYNAMIC CASTER LOWER-THIRD & ROTATING SPONSOR BUG */
 .worlds-lower-third {
   position: absolute;
-  left: 84px;
+  left: 142px;
   bottom: 242px;
   z-index: 34;
   display: flex;

@@ -361,6 +361,8 @@ def test_live_postgame_real_stats_zero_fabrication_and_montage_http_clips(tmp_pa
             enable_cv=False,
             tick_hz=10.0,
         )
+        # Isolate unit test from any real League replay running locally on :2999
+        app.ingestor = None
         # Keep archive & montage inside tmp_path
         archive_dir = tmp_path / "clips"
         archive_dir.mkdir(parents=True, exist_ok=True)
