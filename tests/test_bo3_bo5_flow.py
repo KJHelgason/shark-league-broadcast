@@ -787,3 +787,58 @@ def test_team_dropdowns_substitute_sub_in_and_swap_sides(tmp_path: Path):
             await app.stop()
 
     asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# 9. Zero-Git ZIP Auto-Updater Preservation & Safety
+# ---------------------------------------------------------------------------
+
+
+def test_auto_updater_zip_preserves_caster_local_files(tmp_path: Path):
+    """Verify ZIP auto-update updates code while preserving obs_local.json, music/, .venv/, and local match config."""
+    import io
+    import zipfile
+
+    from tools.auto_updater import VERSION_FILE, apply_zip_bytes
+
+    # Existing caster installation
+    (tmp_path / "broadcast" / "ui").mkdir(parents=True)
+    (tmp_path / "broadcast" / "config").mkdir(parents=True)
+    (tmp_path / "music" / "break").mkdir(parents=True)
+    (tmp_path / ".venv" / "Scripts").mkdir(parents=True)
+    (tmp_path / "obs").mkdir(parents=True)
+
+    (tmp_path / "obs_local.json").write_text('{"password":"secret-obs-pw"}\n', encoding="utf-8")
+    (tmp_path / "music" / "break" / "track.mp3").write_bytes(b"MP3_USER_TRACK")
+    (tmp_path / ".venv" / "Scripts" / "python.exe").write_bytes(b"FAKE_VENV_PY")
+    (tmp_path / "broadcast" / "config" / "whisky_danish_league.json").write_text('{"custom":true}\n', encoding="utf-8")
+    (tmp_path / "broadcast" / "ui" / "draft.css").write_text("old css\n", encoding="utf-8")
+    (tmp_path / "requirements.txt").write_text("pydantic>=2.7\n", encoding="utf-8")
+    (tmp_path / "obs" / "Shark_Gaming_Ligaen_OBS_Scenes.json").write_text('{"v":1}\n', encoding="utf-8")
+
+    # Build a simulated GitHub branch ZIP archive
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("shark-league-broadcast-main/broadcast/ui/draft.css", "new css transparent\n")
+        zf.writestr("shark-league-broadcast-main/obs_local.json", '{"password":"WIPED"}\n')
+        zf.writestr("shark-league-broadcast-main/music/break/track.mp3", b"WIPED_MP3")
+        zf.writestr("shark-league-broadcast-main/.venv/Scripts/python.exe", b"WIPED_VENV")
+        zf.writestr("shark-league-broadcast-main/broadcast/config/whisky_danish_league.json", '{"custom":false}\n')
+        zf.writestr("shark-league-broadcast-main/requirements.txt", "pydantic>=2.7\nwebsockets>=14.0\n")
+        zf.writestr("shark-league-broadcast-main/obs/Shark_Gaming_Ligaen_OBS_Scenes.json", '{"v":2}\n')
+        zf.writestr("shark-league-broadcast-main/../../evil_escape.txt", "nope")
+
+    res = apply_zip_bytes(tmp_path, buf.getvalue(), "abc1234567890")
+    assert res["updated"] is True
+    assert res["requirements_changed"] is True
+    assert res["obs_scenes_changed"] is True
+    assert (tmp_path / VERSION_FILE).read_text(encoding="utf-8").strip() == "abc1234567890"
+
+    # Code updated cleanly
+    assert (tmp_path / "broadcast" / "ui" / "draft.css").read_text(encoding="utf-8") == "new css transparent\n"
+    # Caster-local files 100% preserved!
+    assert (tmp_path / "obs_local.json").read_text(encoding="utf-8") == '{"password":"secret-obs-pw"}\n'
+    assert (tmp_path / "music" / "break" / "track.mp3").read_bytes() == b"MP3_USER_TRACK"
+    assert (tmp_path / ".venv" / "Scripts" / "python.exe").read_bytes() == b"FAKE_VENV_PY"
+    assert (tmp_path / "broadcast" / "config" / "whisky_danish_league.json").read_text(encoding="utf-8") == '{"custom":true}\n'
+    assert not (tmp_path.parent / "evil_escape.txt").exists()

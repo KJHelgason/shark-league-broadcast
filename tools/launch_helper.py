@@ -87,7 +87,20 @@ def main() -> int:
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--reset-obs", action="store_true")
     parser.add_argument("--no-cv", action="store_true", help="Disable Rust live Screen CV (sidebar HP + minimap)")
+    parser.add_argument("--no-update", action="store_true", help="Skip automatic GitHub update check on startup")
     args = parser.parse_args()
+
+    if not args.no_update:
+        try:
+            if str(ROOT) not in sys.path:
+                sys.path.insert(0, str(ROOT))
+            from tools.auto_updater import check_and_apply_update, sync_requirements_if_needed
+
+            upd = check_and_apply_update(ROOT, quiet=False, timeout_s=3.0)
+            if upd.get("updated") and upd.get("requirements_changed"):
+                sync_requirements_if_needed(ROOT, python_exe=sys.executable)
+        except Exception:
+            pass
 
     cmd = [
         sys.executable,

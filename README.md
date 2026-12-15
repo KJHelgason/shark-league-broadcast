@@ -4,10 +4,11 @@ Zero-stress, 100% Vanguard-safe Worlds-level League of Legends broadcast suite f
 
 ---
 
-## 1. Download (No Git Required)
+## 1. Download (No Git Required — Auto-Updates Automatically!)
 
 1. At the top right of this GitHub page, click the green **`<> Code`** button → **`Download ZIP`**.
 2. Right-click the downloaded ZIP → **Extract All…** into a simple folder like `Desktop\Shark_Broadcast`.
+3. **Never re-download again:** Every time you double-click `2_START_LIVE.bat` (or `UPDATE.bat`), it automatically checks GitHub for fixes/features and updates in ~2 seconds while preserving your OBS password (`obs_local.json`), `music/` tracks, and settings! *(Pass `--no-update` to skip if needed.)*
 
 ---
 

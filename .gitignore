@@ -13,6 +13,7 @@ data/vision_assets/
 broadcast/.runtime/
 recordings/
 obs_local.json
+.installed_version
 *.log
 
 # Local creator-safe music audio binaries (keep music/*/README.txt tracked)
