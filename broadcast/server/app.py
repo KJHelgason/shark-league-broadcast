@@ -2391,10 +2391,24 @@ class BroadcastServerApp:
                 ):
                     self._emit_sfx("soul_secured", team=team, label="DRAGON SOUL SECURED")
 
+    async def _on_obs_input_event(self, ev_type: str, ev_data: Dict[str, Any]) -> None:
+        """Auto-align any newly added OBS camera input immediately across Pre-Game, Draft & Post-Game."""
+        if ev_type != "InputCreated":
+            return
+        kind = str(ev_data.get("inputKind") or ev_data.get("unversionedInputKind") or "").lower()
+        if kind in ("dshow_input", "av_capture_input", "v4l2_input", "ndi_source"):
+            async def _delayed_align() -> None:
+                await asyncio.sleep(0.6)
+                await self._auto_align_obs_cameras(force=True)
+            asyncio.create_task(_delayed_align())
+
     async def _on_obs_connected(self) -> None:
         """Auto-sync OBS scenes/sources, setup studio audio, start Replay Buffer & align cameras."""
         if self.obs_client is None:
             return
+        if not getattr(self, "_obs_input_hooked", False) and hasattr(self.obs_client, "on_event"):
+            self._obs_input_hooked = True
+            self.obs_client.on_event(self._on_obs_input_event)
         if hasattr(self.obs_client, "sync_scenes_from_template"):
             tpl_path = Path(__file__).resolve().parents[2] / "obs" / "Shark_Gaming_Ligaen_OBS_Scenes.json"
             if tpl_path.is_file():

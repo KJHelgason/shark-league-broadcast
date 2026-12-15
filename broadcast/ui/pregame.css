@@ -1456,7 +1456,8 @@ body.preview-mode .cam-guide-label {
 .sponsor-bug {
   position: absolute;
   right: 36px;
-  bottom: 284px;
+  top: 750px;
+  bottom: auto;
   z-index: 25;
   display: none;
   align-items: center;

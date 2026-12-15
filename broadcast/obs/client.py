@@ -834,6 +834,7 @@ class OBSWebSocketClient:
                     "boundsAlignment": 0,
                     "boundsWidth": float(w),
                     "boundsHeight": float(h),
+                    "cropToBounds": True,
                     "cropLeft": 0,
                     "cropRight": 0,
                     "cropTop": 0,
