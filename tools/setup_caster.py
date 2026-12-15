@@ -174,6 +174,57 @@ def ensure_enable_replay_api(cfg_path: Optional[Path] = None) -> str:
         return f"WARNING ({cfg}: {exc})"
 
 
+def install_obs_scene_collection(
+    source_json: Optional[Path] = None,
+    *,
+    obs_scenes_dir: Optional[Path] = None,
+) -> str:
+    """Install Shark Gaming-Ligaen OBS Scene Collection directly into OBS's scenes folder.
+
+    Never overwrites an already-imported collection (so the caster's webcam/mic
+    sources stay intact; future scene updates sync live via OBS WebSocket).
+    """
+    src = source_json if source_json is not None else (ROOT / "obs" / "Shark_Gaming_Ligaen_OBS_Scenes.json")
+    if not src.is_file():
+        return "MISSING_TEMPLATE"
+
+    if obs_scenes_dir is not None:
+        scenes_dir = Path(obs_scenes_dir)
+    else:
+        appdata = os.environ.get("APPDATA", "")
+        if not appdata:
+            return "OBS_DIR_NOT_FOUND"
+        scenes_dir = Path(appdata) / "obs-studio" / "basic" / "scenes"
+
+    if not scenes_dir.is_dir():
+        return f"OBS_NOT_INSTALLED ({scenes_dir} not found — install OBS Studio, then re-run or import manually)"
+
+    try:
+        tpl_data = json.loads(src.read_text(encoding="utf-8"))
+        target_name = str(tpl_data.get("name") or "Shark Gaming-Ligaen Broadcast").strip()
+    except Exception as exc:
+        return f"TEMPLATE_ERROR ({exc})"
+
+    # Check if any existing scene collection in OBS already has this name
+    for existing in scenes_dir.glob("*.json"):
+        try:
+            ex_data = json.loads(existing.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(ex_data, dict) and str(ex_data.get("name") or "").strip().lower() == target_name.lower():
+                return f"ALREADY_INSTALLED ({existing.name} — live updates auto-sync over OBS WebSocket!)"
+        except Exception:
+            continue
+
+    dest = scenes_dir / "Shark_GamingLigaen_Broadcast.json"
+    if dest.exists():
+        return f"ALREADY_INSTALLED ({dest.name} — live updates auto-sync over OBS WebSocket!)"
+
+    try:
+        shutil.copy2(src, dest)
+        return f"INSTALLED automatically into OBS ({dest}) — select '{target_name}' in OBS Scene Collection!"
+    except Exception as exc:
+        return f"COPY_WARNING ({exc} — import {src.name} manually in OBS)"
+
+
 def collect_priority_splash_champs() -> Optional[List[str]]:
     """Pre-download all champions by default (None = all ~170 champions)."""
     # Returning None pre-caches all champions so any draft pick/surprise works offline.
@@ -210,15 +261,14 @@ def main() -> int:
 
     obs_json = ROOT / "obs" / "Shark_Gaming_Ligaen_OBS_Scenes.json"
     if obs_json.is_file():
-        print(f"      -> 1-click OBS Scene Collection ready: {obs_json.name}")
+        obs_install_msg = install_obs_scene_collection(obs_json)
+        print(f"      -> OBS Scene Collection: {obs_install_msg}")
     print()
     print("==================================================================")
     print("  SETUP COMPLETE!")
     print("  Next:")
-    print("   1) In OBS Studio: Scene Collection -> Import -> select")
-    print("      obs\\Shark_Gaming_Ligaen_OBS_Scenes.json")
-    print("   2) In OBS Studio: Tools -> WebSocket Server Settings -> Enable (Port 4455)")
-    print("   3) Double-click 3_TEST_SIMULATION.bat to test, or 2_START_LIVE.bat on game day!")
+    print("   1) Open OBS Studio -> Tools -> WebSocket Server Settings -> Enable (Port 4455)")
+    print("   2) Double-click 2_START_LIVE.bat (auto-selects & auto-syncs OBS scenes for you!)")
     print("==================================================================")
     print()
     return 0

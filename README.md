@@ -26,13 +26,12 @@ Double-click **`1_SETUP.bat`** inside the extracted folder. It automatically:
   - Locks `MinimapScaleSpectator=1.0000` so Riot's minimap fits our overlay frame to the exact pixel.
 - Syncs Riot Data Dragon metadata (~1 second); champion icons, items, and HD splashes auto-cache on demand.
 
-### Step B — Import the OBS Scene Collection (10 Seconds)
+### Step B — OBS Scene Collection (100% Automatic!)
 1. Open **OBS Studio** → **`Settings → Video`** → confirm Base & Output Resolution are **`1920×1080`**, **`60 fps`**.
-2. Top menu: **`Scene Collection → Import`** → browse to **`obs\Shark_Gaming_Ligaen_OBS_Scenes.json`** → click **Import**.
-3. Click **`Scene Collection`** again and select **`Shark Gaming-Ligaen Broadcast`**.
-   - All **8 scenes** (`Scene_PreGame`, `Scene_Draft`, `Scene_Loading`, `Scene_Live`, `Scene_Replay`, `Scene_PostGame`, `Scene_Montage`, `Scene_Break`) are pre-built and pre-wired to `http://127.0.0.1:8787/...`.
-   - *(Already imported the older 7-scene collection? Either re-import `obs\Shark_Gaming_Ligaen_OBS_Scenes.json` or manually add 1 scene named **`Scene_Break`** containing a single `1920×1080` Browser Source pointing to `http://127.0.0.1:8787/break` with no webcams.)*
-4. Add your webcam source in OBS once (or pick it from the Companion Deck's **OBS Camera Auto-Align** dropdown): OBS automatically positions, crops (`SCALE_OUTER`), and sizes both caster cameras into the exact gold cutouts across `Scene_PreGame`, `Scene_Draft`, and `Scene_PostGame` whenever you switch `0 / 1 / 2 Cams` or scenes!
+2. **`1_SETUP.bat` automatically installs** the **`Shark Gaming-Ligaen Broadcast`** Scene Collection straight into OBS Studio for you — **no manual `Scene Collection → Import` needed!**
+   - When `2_START_LIVE.bat` connects to OBS WebSocket, it **automatically selects** `Shark Gaming-Ligaen Broadcast`, creates any newly added scenes/sources (like `Scene_Break` or `Audio_Music`), keeps overlay URLs & `Scene_Replay` PiP aligned, and **never touches** your personal webcam/mic sources!
+   - *(Fallback: you can still manually import `obs\Shark_Gaming_Ligaen_OBS_Scenes.json` anytime if desired.)*
+3. Add your webcam source in OBS once (or pick it from the Companion Deck's **OBS Camera Auto-Align** dropdown): OBS automatically positions, crops (`SCALE_OUTER`), and sizes both caster cameras into the exact gold cutouts across `Scene_PreGame`, `Scene_Draft`, and `Scene_PostGame` whenever you switch `0 / 1 / 2 Cams` or scenes!
 
 ### Step C — Enable OBS WebSocket & Replay Buffer
 1. In OBS: **`Tools → WebSocket Server Settings`** → check **Enable WebSocket Server** (Port **`4455`**) → click **Apply → OK** → click **Show Connect Info** and copy the **Server Password**.

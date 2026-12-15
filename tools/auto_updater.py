@@ -276,7 +276,7 @@ def check_and_apply_update(
     if not quiet:
         print(f"[+] Updated {res['updated_files']} files to {remote_sha[:7]}! (Your OBS password, music & settings were preserved.)")
         if res.get("obs_scenes_changed"):
-            print("[i] Tip: obs\\Shark_Gaming_Ligaen_OBS_Scenes.json was updated (re-import in OBS only if new scenes/sources were added).")
+            print("[i] OBS scenes updated — new scenes & layouts will auto-sync live when OBS connects!")
     return res
 
 

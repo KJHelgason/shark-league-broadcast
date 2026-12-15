@@ -113,15 +113,18 @@ def main() -> int:
     ]
 
     if args.mode == "live":
-        # Quietly keep Riot game.cfg (EnableReplayApi=1, MinimapScaleSpectator=1.0000) in sync
+        # Quietly keep Riot game.cfg & OBS Scene Collection installed automatically
         try:
             if str(ROOT) not in sys.path:
                 sys.path.insert(0, str(ROOT))
-            from tools.setup_caster import ensure_enable_replay_api
+            from tools.setup_caster import ensure_enable_replay_api, install_obs_scene_collection
 
             cfg_msg = ensure_enable_replay_api()
             if not cfg_msg.startswith("ALREADY_CONFIGURED"):
                 print(f"  [League Config] {cfg_msg}")
+            obs_msg = install_obs_scene_collection()
+            if obs_msg.startswith("INSTALLED"):
+                print(f"  [OBS Scenes] {obs_msg}")
         except Exception:
             pass
         obs = _prompt_obs_config(reset=args.reset_obs)

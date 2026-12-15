@@ -2179,9 +2179,21 @@ class BroadcastServerApp:
         await self._auto_align_obs_cameras()
 
     async def _on_obs_connected(self) -> None:
-        """Auto-start OBS Replay Buffer & auto-align OBS caster cameras on connect/reconnect."""
+        """Auto-sync OBS scenes/sources, start Replay Buffer & auto-align caster cameras on connect."""
         if self.obs_client is None:
             return
+        if hasattr(self.obs_client, "sync_scenes_from_template"):
+            tpl_path = Path(__file__).resolve().parents[2] / "obs" / "Shark_Gaming_Ligaen_OBS_Scenes.json"
+            if tpl_path.is_file():
+                try:
+                    sync_res = await self.obs_client.sync_scenes_from_template(
+                        tpl_path,
+                        server_port=self.bound_port or self.port,
+                    )
+                    if sync_res.get("switched_collection") or sync_res.get("created_scenes") or sync_res.get("created_inputs"):
+                        logger.info("OBS scenes auto-synced: %s", sync_res)
+                except Exception as exc:
+                    logger.debug("OBS scene auto-sync warning: %s", exc)
         if self.mode == "live" or self.config.obs.enabled:
             if not getattr(self.obs_client, "replay_buffer_active", False) and hasattr(
                 self.obs_client, "start_replay_buffer"

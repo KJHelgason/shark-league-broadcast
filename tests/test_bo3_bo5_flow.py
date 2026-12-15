@@ -842,3 +842,96 @@ def test_auto_updater_zip_preserves_caster_local_files(tmp_path: Path):
     assert (tmp_path / ".venv" / "Scripts" / "python.exe").read_bytes() == b"FAKE_VENV_PY"
     assert (tmp_path / "broadcast" / "config" / "whisky_danish_league.json").read_text(encoding="utf-8") == '{"custom":true}\n'
     assert not (tmp_path.parent / "evil_escape.txt").exists()
+
+
+def test_obs_scene_auto_install_and_live_websocket_sync(tmp_path: Path):
+    """Verify 1_SETUP auto-installs OBS Scene Collection without overwriting, and live WS sync creates missing scenes/sources."""
+    from broadcast.obs.client import OBSWebSocketClient
+    from broadcast.schema import OBSConfig
+    from tools.setup_caster import install_obs_scene_collection
+
+    tpl_path = Path(__file__).resolve().parents[1] / "obs" / "Shark_Gaming_Ligaen_OBS_Scenes.json"
+    fake_obs_dir = tmp_path / "obs_scenes"
+    fake_obs_dir.mkdir()
+
+    # 1. Fresh install copies into OBS scenes folder
+    msg1 = install_obs_scene_collection(tpl_path, obs_scenes_dir=fake_obs_dir)
+    assert msg1.startswith("INSTALLED")
+    installed_file = fake_obs_dir / "Shark_GamingLigaen_Broadcast.json"
+    assert installed_file.is_file()
+
+    # 2. Second run never overwrites existing caster collection
+    installed_file.write_text('{"name":"Shark Gaming-Ligaen Broadcast","custom_webcam":true}\n', encoding="utf-8")
+    msg2 = install_obs_scene_collection(tpl_path, obs_scenes_dir=fake_obs_dir)
+    assert msg2.startswith("ALREADY_INSTALLED")
+    assert '"custom_webcam":true' in installed_file.read_text(encoding="utf-8")
+
+    # 3. Live WebSocket sync creates missing Scene_Break + Overlay_Break + Audio_Music & keeps custom sources untouched
+    async def _run():
+        cli = OBSWebSocketClient(OBSConfig())
+        cli._connected = True
+        scenes = ["Scene_Live", "Scene_PreGame", "Scene_Replay"]
+        inputs = [
+            {"inputName": "My_Personal_Webcam", "inputKind": "dshow_input"},
+            {"inputName": "Overlay_Live", "inputKind": "browser_source"},
+            {"inputName": "League_Spectator_Capture", "inputKind": "game_capture"},
+        ]
+        scene_items: Dict[str, List[Dict[str, Any]]] = {
+            "Scene_Live": [
+                {"sourceName": "League_Spectator_Capture", "sceneItemId": 1},
+                {"sourceName": "Overlay_Live", "sceneItemId": 2},
+            ],
+            "Scene_PreGame": [{"sourceName": "My_Personal_Webcam", "sceneItemId": 3}],
+            "Scene_Replay": [{"sourceName": "League_Spectator_Capture", "sceneItemId": 4}],
+        }
+        next_id = [10]
+        transforms: List[Dict[str, Any]] = []
+
+        async def _fake_request(req_type: str, req_data=None, *, timeout: float = 4.0):
+            d = req_data or {}
+            if req_type == "GetSceneList":
+                return {"scenes": [{"sceneName": s} for s in scenes]}
+            if req_type == "CreateScene":
+                scenes.append(d["sceneName"])
+                scene_items.setdefault(d["sceneName"], [])
+                return {}
+            if req_type == "GetInputList":
+                return {"inputs": list(inputs)}
+            if req_type == "GetSceneItemList":
+                return {"sceneItems": list(scene_items.get(d["sceneName"], []))}
+            if req_type == "CreateInput":
+                next_id[0] += 1
+                inputs.append({"inputName": d["inputName"], "inputKind": d["inputKind"]})
+                scene_items.setdefault(d["sceneName"], []).append(
+                    {"sourceName": d["inputName"], "sceneItemId": next_id[0]}
+                )
+                return {"sceneItemId": next_id[0]}
+            if req_type == "CreateSceneItem":
+                next_id[0] += 1
+                scene_items.setdefault(d["sceneName"], []).append(
+                    {"sourceName": d["sourceName"], "sceneItemId": next_id[0]}
+                )
+                return {"sceneItemId": next_id[0]}
+            if req_type == "SetSceneItemTransform":
+                transforms.append(d)
+                return {}
+            return {}
+
+        cli.request = _fake_request  # type: ignore[method-assign]
+        res = await cli.sync_scenes_from_template(tpl_path, server_port=8795)
+        assert res["ok"] is True
+        assert "Scene_Break" in res["created_scenes"]
+        assert "Overlay_Break" in res["created_inputs"]
+        assert "Audio_Music" in res["created_inputs"]
+        # Personal webcam stays intact
+        assert any(it["sourceName"] == "My_Personal_Webcam" for it in scene_items["Scene_PreGame"])
+        # Scene_Replay PiP transform set to exact 1460, 16 (436x245)
+        assert any(
+            t["sceneName"] == "Scene_Replay"
+            and t["sceneItemId"] == 4
+            and t["sceneItemTransform"]["positionX"] == 1460.0
+            and t["sceneItemTransform"]["boundsWidth"] == 436.0
+            for t in transforms
+        )
+
+    asyncio.run(_run())

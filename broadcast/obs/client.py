@@ -642,6 +642,220 @@ class OBSWebSocketClient:
             "aligned": aligned,
         }
 
+    async def sync_scenes_from_template(
+        self,
+        template_path: Any,
+        *,
+        server_port: int = 8787,
+        refresh_overlays: bool = False,
+    ) -> Dict[str, Any]:
+        """Auto-select/create missing broadcast scenes & managed sources inside live OBS.
+
+        Never touches or deletes the caster's personal sources (webcams, mics, Discord, alerts).
+        """
+        if not self._connected:
+            return {"ok": False, "reason": "obs_disconnected"}
+
+        from pathlib import Path
+
+        tpl_p = Path(template_path)
+        if not tpl_p.is_file():
+            return {"ok": False, "reason": "template_missing"}
+
+        try:
+            tpl = json.loads(tpl_p.read_text(encoding="utf-8"))
+        except Exception as exc:
+            return {"ok": False, "reason": f"template_parse_error: {exc}"}
+
+        target_collection = str(tpl.get("name") or "Shark Gaming-Ligaen Broadcast").strip()
+        sources_list = tpl.get("sources") or []
+        input_defs: Dict[str, Dict[str, Any]] = {}
+        scene_defs: List[Dict[str, Any]] = []
+        for src in sources_list:
+            if not isinstance(src, dict):
+                continue
+            if src.get("id") == "scene":
+                scene_defs.append(src)
+            else:
+                nm = str(src.get("name") or "").strip()
+                if nm:
+                    input_defs[nm] = src
+
+        def _rewrite_settings(name: str, raw_settings: Dict[str, Any]) -> Dict[str, Any]:
+            st = dict(raw_settings or {})
+            url = st.get("url")
+            if isinstance(url, str) and "127.0.0.1:8787" in url and int(server_port) != 8787:
+                st["url"] = url.replace("127.0.0.1:8787", f"127.0.0.1:{int(server_port)}")
+            return st
+
+        switched_collection = False
+        created_scenes: List[str] = []
+        created_inputs: List[str] = []
+        added_items: List[str] = []
+
+        # 1. Auto-switch to "Shark Gaming-Ligaen Broadcast" if present and current collection lacks Scene_Live
+        try:
+            sc_list_res = await self.request("GetSceneList", timeout=2.5)
+            existing_scenes = {
+                str(s.get("sceneName") or "")
+                for s in (sc_list_res.get("scenes") or [])
+                if isinstance(s, dict)
+            }
+            if "Scene_Live" not in existing_scenes and target_collection:
+                col_res = await self.request("GetSceneCollectionList", timeout=2.5)
+                cols = [str(c) for c in (col_res.get("sceneCollections") or [])]
+                cur_col = str(col_res.get("currentSceneCollectionName") or "")
+                if target_collection in cols and cur_col != target_collection:
+                    await self.request(
+                        "SetCurrentSceneCollection",
+                        {"sceneCollectionName": target_collection},
+                        timeout=4.0,
+                    )
+                    switched_collection = True
+                    await asyncio.sleep(0.6)
+                    sc_list_res = await self.request("GetSceneList", timeout=2.5)
+                    existing_scenes = {
+                        str(s.get("sceneName") or "")
+                        for s in (sc_list_res.get("scenes") or [])
+                        if isinstance(s, dict)
+                    }
+        except Exception:
+            existing_scenes = set()
+
+        # 2. Create any missing managed scenes (e.g., newly added Scene_Break)
+        for sdef in scene_defs:
+            sname = str(sdef.get("name") or "").strip()
+            if not sname or sname in existing_scenes:
+                continue
+            try:
+                await self.request("CreateScene", {"sceneName": sname}, timeout=2.5)
+                existing_scenes.add(sname)
+                created_scenes.append(sname)
+            except Exception:
+                pass
+
+        # 3. Discover existing inputs once
+        existing_inputs: set[str] = set()
+        for inp in await self.get_input_list():
+            nm = str(inp.get("name") or "").strip()
+            if nm:
+                existing_inputs.add(nm)
+
+        # 4. Ensure every managed source exists & is attached with exact transform in each template scene
+        for sdef in scene_defs:
+            sname = str(sdef.get("name") or "").strip()
+            if not sname or sname not in existing_scenes:
+                continue
+            items_existing = await self.get_scene_item_list(sname)
+            by_name = {
+                str(it.get("sourceName") or ""): int(it.get("sceneItemId"))
+                for it in items_existing
+                if it.get("sourceName") and it.get("sceneItemId") is not None
+            }
+
+            tpl_items = (sdef.get("settings") or {}).get("items") or []
+            for t_item in tpl_items:
+                if not isinstance(t_item, dict):
+                    continue
+                src_name = str(t_item.get("name") or "").strip()
+                if not src_name:
+                    continue
+                idef = input_defs.get(src_name)
+                if idef is None:
+                    continue
+                item_id = by_name.get(src_name)
+                visible = bool(t_item.get("visible", True))
+
+                if item_id is None:
+                    if src_name not in existing_inputs:
+                        kind = str(idef.get("versioned_id") or idef.get("id") or "browser_source")
+                        settings = _rewrite_settings(src_name, idef.get("settings") or {})
+                        try:
+                            res_ci = await self.request(
+                                "CreateInput",
+                                {
+                                    "sceneName": sname,
+                                    "inputName": src_name,
+                                    "inputKind": kind,
+                                    "inputSettings": settings,
+                                    "sceneItemEnabled": visible,
+                                },
+                                timeout=3.0,
+                            )
+                            item_id = res_ci.get("sceneItemId")
+                            existing_inputs.add(src_name)
+                            created_inputs.append(src_name)
+                        except Exception:
+                            continue
+                    else:
+                        try:
+                            res_si = await self.request(
+                                "CreateSceneItem",
+                                {
+                                    "sceneName": sname,
+                                    "sourceName": src_name,
+                                    "sceneItemEnabled": visible,
+                                },
+                                timeout=2.5,
+                            )
+                            item_id = res_si.get("sceneItemId")
+                            added_items.append(f"{sname}:{src_name}")
+                        except Exception:
+                            continue
+
+                if item_id is None:
+                    continue
+
+                is_managed_overlay = src_name.startswith("Overlay_") or src_name == "Audio_Music"
+                is_replay_pip = sname == "Scene_Replay" and src_name == "League_Spectator_Capture"
+                if is_managed_overlay or is_replay_pip or (src_name in created_inputs) or (f"{sname}:{src_name}" in added_items):
+                    pos = t_item.get("pos") or {}
+                    bnds = t_item.get("bounds") or {}
+                    bw = float(bnds.get("x") or 0)
+                    bh = float(bnds.get("y") or 0)
+                    if bw > 0 and bh > 0:
+                        try:
+                            await self.request(
+                                "SetSceneItemTransform",
+                                {
+                                    "sceneName": sname,
+                                    "sceneItemId": int(item_id),
+                                    "sceneItemTransform": {
+                                        "positionX": float(pos.get("x") or 0.0),
+                                        "positionY": float(pos.get("y") or 0.0),
+                                        "boundsType": "OBS_BOUNDS_SCALE_INNER",
+                                        "boundsAlignment": 0,
+                                        "boundsWidth": bw,
+                                        "boundsHeight": bh,
+                                    },
+                                },
+                                timeout=2.0,
+                            )
+                        except Exception:
+                            pass
+
+                if is_managed_overlay:
+                    try:
+                        settings = _rewrite_settings(src_name, idef.get("settings") or {})
+                        if "url" in settings:
+                            await self.set_input_settings(src_name, {"url": settings["url"]})
+                        if refresh_overlays:
+                            await self.request(
+                                "PressInputPropertiesButton",
+                                {"inputName": src_name, "propertyName": "refreshnocache"},
+                                timeout=1.5,
+                            )
+                    except Exception:
+                        pass
+
+        return {
+            "ok": True,
+            "switched_collection": switched_collection,
+            "created_scenes": created_scenes,
+            "created_inputs": created_inputs,
+            "added_items": added_items,
+        }
+
     async def switch_scene(self, scene_name: str, *, use_stinger: bool = True) -> None:
         if self._current_scene and scene_name == self._current_scene:
             return
