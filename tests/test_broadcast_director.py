@@ -1599,4 +1599,180 @@ def test_auto_camera_worlds_calm_lane_pacing_and_simultaneous_fight_lock_on():
     assert st_b.target_name in ("Meoki", "Liam Cole"), f"Did not cut to still-ongoing Bot Fight B after Top concluded: {st_b.target_name}"
 
 
+def test_auto_camera_opening_handoff_to_botlane_and_lv1_ward_crossing():
+    cfg = MatchConfig()
+    api = _FakeReplayAPI()
+    cam = AutoCameraDirector(replay_api=api, enabled=True, mode="free_centroid", min_dwell_s=6.0)
+
+    # 1. Start at Blue Base Gate (t=4.0s)
+    fountain_pos = {
+        0: (0.07, 0.08), 1: (0.08, 0.07), 2: (0.075, 0.075), 3: (0.08, 0.08), 4: (0.07, 0.07),
+        5: (0.93, 0.93), 6: (0.92, 0.92), 7: (0.93, 0.92), 8: (0.92, 0.93), 9: (0.93, 0.94),
+    }
+    cam.update(
+        _make_frame(4.0, players=_make_players(hp_map={i: 1.0 for i in range(10)}, pos_map=fountain_pos)),
+        [],
+        DirectorMetrics(fight_state="IDLE", combat_intensity=0.0),
+        cfg,
+    )
+
+    # 2. Champions leave base (t=18..28s) toward lanes; Bot duo sets up near Bot lane brushes while Top/Mid sit safe
+    lane_lv1_pos = {
+        0: (0.14, 0.72), 1: (0.30, 0.44), 2: (0.42, 0.44),
+        3: (0.80, 0.16), 4: (0.83, 0.17),  # Blue Bot + Sup pushing into Bot lane bushes
+        5: (0.28, 0.86), 6: (0.68, 0.56), 7: (0.58, 0.56),
+        8: (0.86, 0.24), 9: (0.85, 0.22),  # Red Bot + Sup contesting Bot bushes
+    }
+    # Step positions cleanly over 4 ticks so outlier filter accepts all champions in lane
+    for t_s in (20.0, 23.0, 26.0, 28.0, 30.0):
+        st = cam.update(
+            _make_frame(t_s, players=_make_players(hp_map={i: 1.0 for i in range(10)}, pos_map=lane_lv1_pos)),
+            [],
+            DirectorMetrics(fight_state="IDLE", combat_intensity=0.02),
+            cfg,
+        )
+    # Right after base exit, camera MUST target Botlane 2v2 brush control!
+    assert "Opening intro" not in st.reason
+    assert st.target_role in ("BOTTOM", "UTILITY"), f"Expected Botlane after intro, got {st.target_role} ({st.reason})"
+
+    # 3. Early Mid + Jungle deep-ward crossing clash in enemy jungle (t=44..48s) -> camera cuts to the ward encounter!
+    ward_clash_pos = dict(lane_lv1_pos)
+    ward_clash_pos[3] = (0.72, 0.14)  # Bot backs off slightly (passive)
+    ward_clash_pos[4] = (0.74, 0.15)
+    ward_clash_pos[8] = (0.88, 0.34)
+    ward_clash_pos[9] = (0.87, 0.33)
+    # Blue Jungle + Mid cross river into Red Raptors/River to place early wards, meeting Red Jungle!
+    ward_clash_pos[1] = (0.55, 0.49)
+    ward_clash_pos[2] = (0.53, 0.50)
+    ward_clash_pos[6] = (0.58, 0.52)
+    for t_s in (41.0, 42.5, 44.0, 45.5, 47.0):
+        st_w = cam.update(
+            _make_frame(t_s, players=_make_players(hp_map={i: 1.0 for i in range(10)}, pos_map=ward_clash_pos)),
+            [],
+            DirectorMetrics(fight_state="IDLE", combat_intensity=0.04),
+            cfg,
+        )
+    assert st_w.target_role in ("JUNGLE", "MIDDLE"), f"Expected Mid/Jungle early ward clash, got {st_w.target_role} ({st_w.reason})"
+
+
+def test_obs_replay_preload_before_scene_cut_and_live_capture_gate(tmp_path: Path):
+    import asyncio
+    from broadcast.obs.replay_controller import InstantReplayController, _QueuedClip
+    from broadcast.server.app import BroadcastServerApp
+    from broadcast.config.match_config import load_match_config, save_match_config
+
+    class _FakeRealOBS:
+        def __init__(self, render_seq):
+            self.connected = True
+            self._replay_buffer_active = True
+            self._last_saved_path = None
+            self.calls = []
+            self._render_seq = list(render_seq)
+
+        def on_event(self, cb):
+            pass
+
+        async def request(self, req_type, req_data=None, timeout=5.0):
+            self.calls.append((req_type, req_data or {}))
+            if req_type == "GetMediaInputStatus":
+                return {"mediaDuration": 45000, "mediaCursor": 120, "mediaState": "OBS_MEDIA_STATE_PLAYING"}
+            return {}
+
+        async def set_input_settings(self, name, settings, *, overlay=True):
+            self.calls.append(("SetInputSettings", {"name": name, **settings}))
+
+        async def trigger_media_input_action(self, name, action):
+            self.calls.append(("TriggerMediaInputAction", {"name": name, "action": action}))
+
+        async def set_media_input_cursor(self, name, ms):
+            self.calls.append(("SetMediaInputCursor", {"name": name, "ms": ms}))
+
+        async def set_current_scene_transition(self, name):
+            self.calls.append(("SetCurrentSceneTransition", {"name": name}))
+
+        async def set_current_program_scene(self, name):
+            self.calls.append(("SetCurrentProgramScene", {"name": name}))
+
+        async def ensure_loading_capture_prewarm(self):
+            self.calls.append(("EnsureLoadingCapturePrewarm", {}))
+            return True
+
+        async def is_source_rendering_frame(self, source_name="League_Spectator_Capture"):
+            if self._render_seq:
+                return self._render_seq.pop(0)
+            return True
+
+    async def _run():
+        # 1. Verify Replay_Media is loaded, sought, and PAUSED BEFORE SetCurrentProgramScene(Scene_Replay)
+        clip_file = tmp_path / "test_replay.mp4"
+        clip_file.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"X" * 4096)
+        fake_obs = _FakeRealOBS([False, False, True, True])
+        rc = InstantReplayController(obs=fake_obs, config=OBSConfig(highlight_archive_dir=str(tmp_path)))
+        clip = _QueuedClip(
+            fight_id="fight_099",
+            t_start_s=600.0,
+            t_end_s=612.0,
+            fight_dur_s=12.0,
+            highlight_score=0.92,
+            title="REPLAY · TEAMFIGHT",
+            save_at_s=615.0,
+            earliest_play_s=618.0,
+            expires_at_s=652.0,
+            save_requested=True,
+            clip_path=str(clip_file),
+            seek_start_ms=28000,
+            play_window_ms=14000,
+        )
+        ok = await rc._launch_replay(clip, 620.0)
+        assert ok is True
+        call_names = [c[0] for c in fake_obs.calls]
+        idx_settings = call_names.index("SetInputSettings")
+        idx_seek = call_names.index("SetMediaInputCursor")
+        idx_scene = call_names.index("SetCurrentProgramScene")
+        assert idx_settings < idx_seek < idx_scene, f"Expected preload+seek BEFORE scene cut, got {call_names}"
+        # Verify close_when_inactive is False so decoder stays hot
+        settings_payload = fake_obs.calls[idx_settings][1]
+        assert settings_payload["close_when_inactive"] is False
+        # Verify PLAY action triggered right before cut
+        play_indices = [
+            i for i, (cn, d) in enumerate(fake_obs.calls)
+            if cn == "TriggerMediaInputAction" and d.get("action") == "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PLAY"
+        ]
+        assert play_indices and play_indices[-1] < idx_scene
+
+        # 2. Verify Loading -> Live capture-readiness gate pauses at game start & waits for 2 non-black frames
+        cfg_p = tmp_path / "cfg.json"
+        save_match_config(load_match_config(), cfg_p)
+        app = BroadcastServerApp(mode="live", host="127.0.0.1", port=0, config_path=cfg_p, enable_cv=False)
+        app.obs_client = fake_obs
+        pause_calls = []
+
+        class _FakeRAPI:
+            def apply_worlds_spectator_hud(self, unlock_camera=True):
+                return {"ok": True}
+
+            def set_playback(self, **kw):
+                pause_calls.append(kw)
+                return {"paused": kw.get("paused")}
+
+        app.camera_director.replay_api = _FakeRAPI()
+        f0 = _make_frame(2.0, players=_make_players())
+        # Probe 1: False (black) -> holds on Loading, pauses game
+        assert await app._ensure_live_capture_ready(f0) is False
+        assert pause_calls == [{"paused": True}]
+        # Probe 2: False -> still holds
+        app._live_cut_last_probe_wall = 0.0
+        assert await app._ensure_live_capture_ready(f0) is False
+        # Probe 3: True (streak 1) -> needs 2 consecutive
+        app._live_cut_last_probe_wall = 0.0
+        assert await app._ensure_live_capture_ready(f0) is False
+        # Probe 4: True (streak 2) -> READY + auto-unpauses game!
+        app._live_cut_last_probe_wall = 0.0
+        assert await app._ensure_live_capture_ready(f0) is True
+        assert pause_calls == [{"paused": True}, {"paused": False}]
+
+    asyncio.run(_run())
+
+
+
 

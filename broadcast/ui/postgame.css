@@ -714,11 +714,13 @@ body.preview-mode .pg-cam-guide { display: flex; }
   width: 100%;
   height: 100%;
   object-fit: cover;
-  opacity: 1;
+  opacity: 0;
   display: none;
-  background: #04070e;
+  background: transparent;
+  transition: opacity 180ms ease;
 }
 .montage-video.has-src { display: block; }
+.montage-video.has-src.ready { opacity: 1; }
 
 /* When real MP4 highlight clip is playing: showcase full video with clean Worlds lower-third scrim */
 .montage-hero.video-playing .montage-splash-layer {

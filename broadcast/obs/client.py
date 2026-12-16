@@ -1312,6 +1312,111 @@ class OBSWebSocketClient:
             except Exception:
                 pass
 
+    async def ensure_loading_capture_prewarm(
+        self,
+        *,
+        capture_source: str = "League_Spectator_Capture",
+        overlay_source: str = "Overlay_Loading",
+    ) -> bool:
+        """Ensure League_Spectator_Capture sits beneath opaque Overlay_Loading in Scene_Loading.
+
+        OBS game_capture only hooks League of Legends.exe once active in the current scene.
+        Keeping it beneath the 100%-opaque 1920x1080 Overlay_Loading lets OBS hook DirectX
+        in the background during loading so Scene_Loading -> Scene_Live has ZERO black frames!
+        """
+        if not self._connected:
+            return False
+        scene_name = self.config.scene_loading
+        try:
+            col_res = await self.request("GetSceneCollectionList", timeout=2.0)
+            cur_col = str(col_res.get("currentSceneCollectionName") or "")
+            if cur_col and not self._is_broadcast_collection(cur_col):
+                return False
+            items = await self.get_scene_item_list(scene_name)
+            names = {str(it.get("sourceName") or "") for it in items}
+            if capture_source not in names:
+                inputs = await self.get_input_list()
+                if not any(str(inp.get("inputName") or "") == capture_source for inp in inputs):
+                    return False
+                res = await self.request(
+                    "CreateSceneItem",
+                    {"sceneName": scene_name, "sourceName": capture_source, "sceneItemEnabled": True},
+                    timeout=2.5,
+                )
+                item_id = res.get("sceneItemId")
+                if item_id is not None:
+                    await self.set_scene_item_transform(
+                        scene_name,
+                        int(item_id),
+                        {
+                            "positionX": 0.0,
+                            "positionY": 0.0,
+                            "boundsType": "OBS_BOUNDS_SCALE_INNER",
+                            "boundsWidth": 1920.0,
+                            "boundsHeight": 1080.0,
+                        },
+                    )
+                    await self.request(
+                        "SetSceneItemIndex",
+                        {"sceneName": scene_name, "sceneItemId": int(item_id), "sceneItemIndex": 0},
+                        timeout=2.0,
+                    )
+            else:
+                await self.ensure_scene_item_below_overlay(
+                    scene_name, capture_source, overlay_source
+                )
+            return True
+        except Exception as exc:
+            logger.debug("ensure_loading_capture_prewarm warning: %s", exc)
+            return False
+
+    async def is_source_rendering_frame(
+        self,
+        source_name: str = "League_Spectator_Capture",
+        *,
+        min_mean_luma: float = 10.0,
+        min_nonblack_ratio: float = 0.08,
+    ) -> Optional[bool]:
+        """Fast 160x90 screenshot probe (~3 KB, <40ms) verifying an OBS source is rendering real pixels.
+
+        Returns:
+          - ``True``: confirmed non-black rendered frame
+          - ``False``: source is still black / unhooked
+          - ``None``: probe unavailable (caller fails open cleanly)
+        """
+        if not self._connected:
+            return None
+        try:
+            shot = await self.request(
+                "GetSourceScreenshot",
+                {
+                    "sourceName": source_name,
+                    "imageFormat": "jpg",
+                    "imageWidth": 160,
+                    "imageHeight": 90,
+                    "imageCompressionQuality": 55,
+                },
+                timeout=1.6,
+            )
+            data_uri = str((shot or {}).get("imageData") or "")
+            if "," not in data_uri:
+                return None
+            raw = base64.b64decode(data_uri.split(",", 1)[1])
+            from PIL import Image
+            import io
+
+            im = Image.open(io.BytesIO(raw)).convert("L")
+            pixels = list(im.getdata())
+            if not pixels:
+                return False
+            n = float(len(pixels))
+            mean_luma = sum(pixels) / n
+            nonblack = sum(1 for v in pixels if v >= 18) / n
+            return bool(mean_luma >= min_mean_luma and nonblack >= min_nonblack_ratio)
+        except Exception as exc:
+            logger.debug("is_source_rendering_frame(%s) fallback: %s", source_name, exc)
+            return None
+
     async def switch_scene(self, scene_name: str, *, use_stinger: bool = True) -> None:
         if self._current_scene and scene_name == self._current_scene:
             return

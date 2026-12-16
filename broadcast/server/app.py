@@ -700,6 +700,12 @@ class BroadcastServerApp:
         self._last_history_sample_t: float = -999.0
         self._recorded_event_clip_ids: set[str] = set()
         self._current_game_started_wall: float = time.time()
+        # Zero-black-frame Loading -> Live capture-readiness gate (real OBS live game starts)
+        self._live_cut_gate_started_wall: Optional[float] = None
+        self._live_cut_last_probe_wall: float = 0.0
+        self._live_cut_nonblack_streak: int = 0
+        self._live_cut_paused_game: bool = False
+        self._live_cut_hud_prepped: bool = False
         self._last_seen_ingestor_reset_seq: int = 0
         self._replay_sel_client: Any = None
         self._last_replay_selection_name: Optional[str] = None
@@ -1606,16 +1612,23 @@ class BroadcastServerApp:
             and phase in ("pregame", "draft", "loading", "awaiting_next_draft")
             and self._manual_phase_lock is None
         ):
-            self._loading_state.live_client_ready = True
-            self._loading_state.delay_source = "live_detected"
-            self._loading_state.delay_remaining_s = 0.0
-            self._loading_state.active = False
-            if phase == "loading" and hasattr(sf, "on_live_game_detected"):
-                sf.on_live_game_detected()
+            capture_ready = await self._ensure_live_capture_ready(frame)
+            if capture_ready:
+                self._loading_state.live_client_ready = True
+                self._loading_state.delay_source = "live_detected"
+                self._loading_state.delay_remaining_s = 0.0
+                self._loading_state.active = False
+                if phase == "loading" and hasattr(sf, "on_live_game_detected"):
+                    sf.on_live_game_detected()
+                else:
+                    sf.set_phase("live")
+                phase = sf.state.phase
+                await self._sync_obs_scene_for_phase("live")
             else:
-                sf.set_phase("live")
-            phase = sf.state.phase
-            await self._sync_obs_scene_for_phase("live")
+                # Hold cleanly on Scene_Loading while OBS hooks League_Spectator_Capture
+                self._loading_state.live_client_ready = True
+                self._loading_state.delay_source = "capture_warming"
+                self._loading_state.delay_remaining_s = 0.0
         elif (
             liveclient_active
             and phase == "live"
@@ -1681,17 +1694,18 @@ class BroadcastServerApp:
                             except Exception:
                                 pass
                     if live_frame_active and frame.source_health.get("liveclient", False):
-                        self._loading_state.live_client_ready = True
-                        self._loading_state.delay_source = "live_detected"
-                        self._loading_state.delay_remaining_s = 0.0
-                        self._loading_state.active = False
-                        self._manual_phase_lock = None
-                        if hasattr(sf, "on_live_game_detected"):
-                            sf.on_live_game_detected()
-                        else:
-                            sf.set_phase("live")
-                        await self._sync_obs_scene_for_phase("live")
-                        phase = sf.state.phase
+                        if await self._ensure_live_capture_ready(frame):
+                            self._loading_state.live_client_ready = True
+                            self._loading_state.delay_source = "live_detected"
+                            self._loading_state.delay_remaining_s = 0.0
+                            self._loading_state.active = False
+                            self._manual_phase_lock = None
+                            if hasattr(sf, "on_live_game_detected"):
+                                sf.on_live_game_detected()
+                            else:
+                                sf.set_phase("live")
+                            await self._sync_obs_scene_for_phase("live")
+                            phase = sf.state.phase
                 elif self.mode == "sim":
                     if (
                         live_frame_active
@@ -2466,6 +2480,11 @@ class BroadcastServerApp:
                 except Exception as exc:
                     logger.debug("OBS scene auto-sync warning: %s", exc)
         await self._setup_obs_audio()
+        if hasattr(self.obs_client, "ensure_loading_capture_prewarm"):
+            try:
+                await self.obs_client.ensure_loading_capture_prewarm()
+            except Exception as exc:
+                logger.debug("OBS loading capture prewarm warning: %s", exc)
         if self.mode == "live" or self.config.obs.enabled:
             if not getattr(self.obs_client, "replay_buffer_active", False) and hasattr(
                 self.obs_client, "start_replay_buffer"
@@ -2537,8 +2556,100 @@ class BroadcastServerApp:
             logger.debug("OBS auto camera alignment warning: %s", exc)
             return {"ok": False, "error": str(exc)}
 
+    def _release_live_cut_gate_sync(self) -> None:
+        """Unpause League Replay API (if we paused for OBS capture hook) and clear gate state."""
+        if self._live_cut_paused_game:
+            self._live_cut_paused_game = False
+            rapi = getattr(self.camera_director, "replay_api", None) if self.camera_director is not None else None
+            if rapi is not None and hasattr(rapi, "set_playback"):
+                try:
+                    rapi.set_playback(paused=False)
+                except Exception as exc:
+                    logger.debug("Live cut gate unpause warning: %s", exc)
+        self._live_cut_gate_started_wall = None
+        self._live_cut_last_probe_wall = 0.0
+        self._live_cut_nonblack_streak = 0
+        self._live_cut_hud_prepped = False
+
+    async def _ensure_live_capture_ready(self, frame: TelemetryFrame) -> bool:
+        """Gate Loading -> Live on OBS League_Spectator_Capture rendering real non-black frames.
+
+        While waiting (max 5.5s fail-open cap):
+          1. Pre-hides Riot default HUD & unlocks camera via /replay/render while still on Scene_Loading.
+          2. Briefly pauses League at game start (t <= 6.0s) so 0 opening seconds are missed while
+             OBS game_capture hooks DirectX, then auto-unpauses the instant 2 non-black frames arrive.
+          3. Immediately returns True on MockOBSClient, mid-game joins (t > 18s), or if OBS is offline.
+        """
+        obs = self.obs_client
+        if (
+            self.mode != "live"
+            or obs is None
+            or not getattr(obs, "connected", False)
+            or not hasattr(obs, "is_source_rendering_frame")
+            or float(frame.t_game_s or 0.0) > 18.0
+        ):
+            self._release_live_cut_gate_sync()
+            return True
+
+        now_w = time.monotonic()
+        if self._live_cut_gate_started_wall is None:
+            self._live_cut_gate_started_wall = now_w
+            self._live_cut_nonblack_streak = 0
+            self._live_cut_last_probe_wall = 0.0
+            self._live_cut_hud_prepped = False
+            if hasattr(obs, "ensure_loading_capture_prewarm"):
+                try:
+                    await obs.ensure_loading_capture_prewarm()
+                except Exception:
+                    pass
+
+        # Pre-apply clean Worlds Spectator HUD + unlock camera behind Scene_Loading (zero HUD flash!)
+        rapi = getattr(self.camera_director, "replay_api", None) if self.camera_director is not None else None
+        if not self._live_cut_hud_prepped and rapi is not None:
+            self._live_cut_hud_prepped = True
+            try:
+                if hasattr(rapi, "apply_worlds_spectator_hud"):
+                    await asyncio.to_thread(rapi.apply_worlds_spectator_hud, unlock_camera=True)
+                    self._hud_configured_for_game = self.config.game_number
+                if float(frame.t_game_s or 0.0) <= 6.0 and hasattr(rapi, "set_playback"):
+                    pb = await asyncio.to_thread(rapi.set_playback, paused=True)
+                    if pb is not None:
+                        self._live_cut_paused_game = True
+                        logger.info("Live capture gate: paused League at t=%.1fs while OBS hooks game capture", frame.t_game_s)
+            except Exception as exc:
+                logger.debug("Live capture gate HUD/pause prep warning: %s", exc)
+
+        elapsed = now_w - self._live_cut_gate_started_wall
+        # Hard fail-open cap so we NEVER get stuck on Scene_Loading
+        if elapsed >= 5.5:
+            logger.info("Live capture gate reached 5.5s fail-open cap -> cutting to Scene_Live")
+            self._release_live_cut_gate_sync()
+            return True
+
+        # Probe OBS League_Spectator_Capture every 0.25s (~3KB 160x90 JPEG, <40ms)
+        if (now_w - self._live_cut_last_probe_wall) >= 0.25:
+            self._live_cut_last_probe_wall = now_w
+            rendered = await obs.is_source_rendering_frame("League_Spectator_Capture")
+            if rendered is None:
+                self._release_live_cut_gate_sync()
+                return True
+            if rendered:
+                self._live_cut_nonblack_streak += 1
+                if self._live_cut_nonblack_streak >= 2:
+                    logger.info(
+                        "Live capture gate READY in %.2fs (2 consecutive non-black frames) -> cutting to Scene_Live",
+                        elapsed,
+                    )
+                    self._release_live_cut_gate_sync()
+                    return True
+            else:
+                self._live_cut_nonblack_streak = 0
+
+        return False
+
     def _reset_per_game_runtime_trackers(self) -> None:
         """Reset per-game accumulators cleanly when a new live game starts (Game 2/3/4/5)."""
+        self._release_live_cut_gate_sync()
         self._last_valid_live_frame = None
         self._full_gold_history = []
         self._full_wp_history = []
@@ -3224,6 +3335,7 @@ class BroadcastServerApp:
             if self.mode == "live":
                 self.replay_controller.purge_stale_archive_files(min_age_s=5.0)
         self._current_game_started_wall = time.time()
+        self._release_live_cut_gate_sync()
         if self.camera_director is not None:
             self.camera_director.reset()
             self._state.camera = self.camera_director.state(0.0)
@@ -4357,6 +4469,8 @@ class BroadcastServerApp:
                     actual_phase = self.show_flow.state.phase
                     if actual_phase == "live" and self.mode == "sim" and self.ingestor is not None and hasattr(self.ingestor, "play"):
                         self.ingestor.play()
+                    if phase == "live":
+                        self._release_live_cut_gate_sync()
                     await self._sync_obs_scene_for_phase(actual_phase)
                     result["show_flow"] = self.show_flow.state.model_dump()
 

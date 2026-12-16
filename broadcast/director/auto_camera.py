@@ -77,13 +77,22 @@ TOP_CORRIDOR_CENTER = (2400.0, 12650.0)  # Top lane center wave-clash corridor f
 # Inside Riot's exact 255x255 minimap square (1654, 812, 1909, 1067), playable terrain has
 # ~7px (0.0275 norm) black padding on all 4 edges -> unpad to true [0..14870] world coords!
 MINIMAP_BORDER_PAD_NORM = 0.0275
-# Worlds Opening Intro Choreography (0:00 - 0:32, standard 56-deg overhead camera)
-INTRO_FOUNTAIN_HOLD_END_S = 14.5   # Hold tight on Blue Homeguard gate before 0:15 drop
-INTRO_GATE_PULLOUT_END_S = 16.0    # Anticipatory pull-out as barrier drops (0:14.5 - 0:16.0)
-INTRO_EXIT_GLIDE_END_S = 32.0      # Follow advancing Blue pack out of base into Lvl-1 setup
-INTRO_FOUNTAIN_WORLD = (1100.0, 1100.0)
+# Worlds Opening Intro & Level-1 Pre-Minion Choreography (0:00 - 1:35):
+#   - 0:00-0:13.0: tight Blue Homeguard gate staging with gentle forward drift (never static wall)
+#   - 0:13.0-0:15.2: anticipatory pull-out ahead of barrier right as 0:15 gates drop
+#   - 0:15.2-0:26.5: fast velocity-lead-ahead glide (+850u IN FRONT of fastest Homeguard vanguard)
+#   - 0:26.5-1:35.0: Level-1 Pre-Minion Tactical Director -> immediate Botlane 2v2 brush control
+#     priority, auto-preempted by Jungle/Mid early enemy-jungle ward crossings or Lv1 invades!
+INTRO_FOUNTAIN_HOLD_END_S = 13.0   # Pull out 2s before 0:15 barrier drop so camera leads champs
+INTRO_GATE_PULLOUT_END_S = 15.2    # Anticipatory pull-out ahead of Homeguard barrier
+INTRO_EXIT_GLIDE_END_S = 26.5      # Crisp base-exit vanguard glide (hands off early if vanguard out)
+INTRO_VANGUARD_HANDOFF_DIST = 0.38 # Hand off to Lv1 Director once vanguard clears outer turret line
+INTRO_FOUNTAIN_WORLD = (1380.0, 1380.0)
 INTRO_FOUNTAIN_NORM = (0.074, 0.074)
-INTRO_INVADE_PREEMPT_RADIUS = 0.14 # Break out immediately if opposing teams clash early
+INTRO_INVADE_PREEMPT_RADIUS = 0.165 # Break out immediately if opposing teams approach for Lv1 fight
+LEVEL1_PREMINION_END_S = 95.0      # Pre-minion Lv1 tactical window (0:25 - 1:35, first wave clash)
+BOT_LV1_BRUSH_CENTER_NORM = (12650.0 / MAP_WORLD_SIZE, 2350.0 / MAP_WORLD_SIZE)
+BOT_LV1_FRAME_RADIUS = 0.215       # Frame both approaching Bot/Sup duos around the 3 bot lane brushes
 SEQ_ROLLOUT_DTS: Tuple[float, ...] = (
     0.0, 0.06, 0.12, 0.20, 0.30, 0.42, 0.56, 0.72, 0.90, 1.12, 1.38, 1.75
 )
@@ -141,6 +150,33 @@ def _norm_to_world(pt: Tuple[float, float]) -> Tuple[float, float]:
     ux = max(0.015, min(0.985, (float(pt[0]) - pad) / span))
     uz = max(0.015, min(0.985, (float(pt[1]) - pad) / span))
     return ux * MAP_WORLD_SIZE, uz * MAP_WORLD_SIZE
+
+
+def _in_lv1_ward_or_invade_zone(pos: Tuple[float, float], team: str) -> bool:
+    """True when a champion crosses river or enters the enemy jungle for an early Lv1 ward/invade."""
+    x, z = pos
+    # Ignore pure Top-lane corner (x < 0.16, z > 0.78) and pure Bot-lane corner (x > 0.78, z < 0.16)
+    if (x < 0.16 and z > 0.78) or (x > 0.78 and z < 0.16):
+        return False
+    diag = x + z  # River runs right along x + z == 1.00
+    if team == "blue":
+        return diag >= 0.96
+    if team == "red":
+        return diag <= 1.04
+    return False
+
+
+def _in_deep_enemy_jungle_lv1(pos: Tuple[float, float], team: str) -> bool:
+    """True when a champion pushes clearly past the river line into enemy jungle quadrants."""
+    x, z = pos
+    if (x < 0.18 and z > 0.76) or (x > 0.76 and z < 0.18):
+        return False
+    diag = x + z
+    if team == "blue":
+        return diag >= 1.06
+    if team == "red":
+        return diag <= 0.94
+    return False
 
 
 def _is_base_pos(pos: Tuple[float, float]) -> bool:
@@ -974,11 +1010,12 @@ class AutoCameraDirector:
         t_game_s: float,
         *,
         force: bool = False,
+        fast_glide: bool = False,
     ) -> None:
         """Steer ``free_centroid`` camera directly to a world ground target ``(gx, gz)`` at height ``gy``.
 
-        Used by the Worlds 0:00-0:32 Opening Intro Choreography so fountain zoom-in and
-        base-exit glide use the exact same C++ ``/replay/sequence`` spring pipeline.
+        Used by the Worlds Opening Intro Choreography so fountain staging and
+        velocity-lead-ahead Homeguard exit use the exact same C++ ``/replay/sequence`` spring pipeline.
         """
         if self.replay_api is None:
             return
@@ -989,7 +1026,7 @@ class AutoCameraDirector:
                 self._goal_y = gy
                 self._goal_z = cam_z
                 self._goal_fov = desired_fov
-                self._goal_in_fight = False
+                self._goal_in_fight = bool(fast_glide)
                 self._goal_version += 1
                 if force:
                     self._snap_pending = True
@@ -1006,10 +1043,12 @@ class AutoCameraDirector:
             dz = cam_z - self._smooth_cam_z
             dist = math.hypot(dx, dz)
             if dist > 1e-3:
-                step = min(dist * 0.45, self.max_pan_step_u * 2.0)
+                gain = 0.65 if fast_glide else 0.45
+                cap = self.max_pan_step_u * (2.6 if fast_glide else 2.0)
+                step = min(dist * gain, cap)
                 self._smooth_cam_x += dx * (step / dist)
                 self._smooth_cam_z += dz * (step / dist)
-            self._smooth_cam_y += 0.55 * (gy - self._smooth_cam_y)
+            self._smooth_cam_y += (0.65 if fast_glide else 0.55) * (gy - self._smooth_cam_y)
         try:
             res = self.replay_api.set_camera_position(
                 self._smooth_cam_x,
@@ -1463,6 +1502,41 @@ class AutoCameraDirector:
             ):
                 score = max(0.01, score - 1.5)
 
+            # 4c. Worlds Level-1 Pre-Minion Tactical Director (0:20 - 1:35):
+            #     Prioritizes:
+            #       (1) Active Lv1 skirmishes / opposing champions converging in river/bushes
+            #       (2) Jungler/Mid/Support crossing river into enemy jungle for early wards
+            #       (3) Default post-exit destination: Botlane 2v2 brush & ward control!
+            if (
+                pos is not None
+                and 18.0 <= t <= LEVEL1_PREMINION_END_S
+                and not _is_base_pos(pos)
+                and not is_deadly
+            ):
+                if nearest_enemy_d <= 0.15:
+                    score += 2.65
+                    reason = f"Level-1 contest · {p.display_name} ({p.champion})"
+                elif (
+                    p.role in ("JUNGLE", "MIDDLE", "UTILITY")
+                    and _in_lv1_ward_or_invade_zone(pos, p_team)
+                    and nearest_enemy_d <= 0.24
+                ):
+                    score += 2.35
+                    reason = f"Level-1 early ward / invade · {p.display_name} ({p.champion})"
+                elif p.role in ("BOTTOM", "UTILITY"):
+                    # Primary post-base destination: Botlane 2v2 brush control before minions spawn!
+                    bot_contest_bonus = 0.70 if nearest_enemy_d <= 0.26 else 0.0
+                    score += 1.85 + bot_contest_bonus
+                    if not in_fight:
+                        reason = (
+                            f"Level-1 bot brush control · {p.display_name} ({p.champion})"
+                            if bot_contest_bonus > 0.0
+                            else f"Opening · Botlane setup ({p.display_name})"
+                        )
+                elif p.role in ("JUNGLE", "MIDDLE") and _in_deep_enemy_jungle_lv1(pos, p_team):
+                    score += 1.25
+                    reason = f"Level-1 deep ward · {p.display_name} ({p.champion})"
+
             # 5. Subtle spotlight bias for featured team (Whisky) & lane rotation during calm lulls
             if not in_fight and not is_deadly:
                 if featured_side and p_team == featured_side:
@@ -1488,11 +1562,12 @@ class AutoCameraDirector:
         best_score, best_player, best_reason, best_is_deadly = scored[0]
         best_sel = self._selection_key(best_player)
 
-        # Worlds Opening Intro Choreography (0:00 - 0:32, standard 56-deg overhead angle):
-        #   - 0:00-0:14.5: hold tight on Blue Homeguard barrier (y=1750u, FOV=43 deg)
-        #   - 0:14.5-0:16.0: anticipatory pull-out as gates drop (y: 1750->2150u, FOV: 43->45)
-        #   - 0:16.0-0:32.0: smooth base-exit glide following advancing Blue forward pack (y: 2150->2300u, FOV: 45->46)
-        #   - Immediately preempted if an early Level-1 invade / deadly burst breaks out!
+        # Worlds Opening Intro Choreography (0:00 - 0:26.5, standard 56-deg overhead angle):
+        #   - 0:00-0:13.0: tight Blue Homeguard gate staging with gentle forward drift (y: 1740->1830u, FOV=43)
+        #   - 0:13.0-0:15.2: anticipatory pull-out ahead of gate before 0:15 drop (y: 1830->2180u, FOV: 43->45)
+        #   - 0:15.2-0:26.5: fast velocity-lead-ahead glide (+850u IN FRONT of leading Blue Homeguard vanguard)
+        #   - Hands off early to Level-1 Tactical Director (Botlane / Early Wards) as soon as vanguard clears
+        #     outer turret line or opposing teams approach within INTRO_INVADE_PREEMPT_RADIUS!
         if self.mode == "free_centroid" and 0.0 <= t <= INTRO_EXIT_GLIDE_END_S:
             recent_kill_live = bool(self._recent_kill_target and t <= self._recent_kill_until_s)
             early_invade_clash = any(
@@ -1500,7 +1575,18 @@ class AutoCameraDirector:
                 for _, bp in blue_pos
                 for _, rp in red_pos
             )
-            if not best_is_deadly and not in_fight and not recent_kill_live and not early_invade_clash:
+            max_blue_exit_d = max(
+                (_dist(bp, INTRO_FOUNTAIN_NORM) for _, bp in blue_pos),
+                default=0.0,
+            )
+            vanguard_cleared_base = t >= 23.0 and max_blue_exit_d >= INTRO_VANGUARD_HANDOFF_DIST
+            if (
+                not best_is_deadly
+                and not in_fight
+                and not recent_kill_live
+                and not early_invade_clash
+                and not vanguard_cleared_base
+            ):
                 # Keep a stable Blue anchor for #champFocusPanel metadata during intro
                 blue_living = [pl for pl in players if not pl.is_dead and _player_team(pl) == "blue"]
                 intro_anchor = next((pl for pl in blue_living if pl.role == "MIDDLE"), None) or (
@@ -1516,9 +1602,12 @@ class AutoCameraDirector:
 
                 fx0, fz0 = INTRO_FOUNTAIN_WORLD
                 is_first_intro_frame = self._smooth_cam_x is None or self._smooth_cam_z is None
+                fast_glide = False
                 if t < INTRO_FOUNTAIN_HOLD_END_S:
-                    # Phase 1: Tight Blue Homeguard gate staging (no jitter from stacked icons)
-                    gx, gz = fx0, fz0
+                    # Phase 1: Tight Blue Homeguard gate staging with gentle continuous forward drift
+                    u_hold = max(0.0, min(1.0, t / max(1.0, INTRO_FOUNTAIN_HOLD_END_S)))
+                    gx = fx0 + 200.0 * u_hold
+                    gz = fz0 + 200.0 * u_hold
                     near_base = [
                         _norm_to_world(bp)
                         for _, bp in blue_pos
@@ -1527,46 +1616,52 @@ class AutoCameraDirector:
                     if near_base:
                         mx = sum(p[0] for p in near_base) / len(near_base)
                         mz = sum(p[1] for p in near_base) / len(near_base)
-                        gx = 0.70 * fx0 + 0.30 * mx
-                        gz = 0.70 * fz0 + 0.30 * mz
-                    gy, gfov = 1750.0, 43.0
-                    self._last_reason = "Opening intro · Blue Fountain"
+                        gx = 0.72 * gx + 0.28 * mx
+                        gz = 0.72 * gz + 0.28 * mz
+                    gy = 1740.0 + 90.0 * u_hold
+                    gfov = 43.0
+                    self._last_reason = "Opening intro · Blue Base Gate"
                 elif t < INTRO_GATE_PULLOUT_END_S:
-                    # Phase 2a: Anticipatory pull-out 0.5s before 0:15 barrier drops
+                    # Phase 2a: Anticipatory pull-out ahead of barrier right before 0:15 drop
                     u = max(0.0, min(1.0, (t - INTRO_FOUNTAIN_HOLD_END_S) / (INTRO_GATE_PULLOUT_END_S - INTRO_FOUNTAIN_HOLD_END_S)))
-                    gx = fx0 + 250.0 * u
-                    gz = fz0 + 250.0 * u
-                    gy = 1750.0 + 400.0 * u
+                    gx = (fx0 + 200.0) + 770.0 * u
+                    gz = (fz0 + 200.0) + 770.0 * u
+                    gy = 1830.0 + 350.0 * u
                     gfov = 43.0 + 2.0 * u
+                    fast_glide = True
                     self._last_reason = "Opening intro · Gates dropping"
                 else:
-                    # Phase 2b: Smooth base-exit glide following advancing Blue forward pack
+                    # Phase 2b: Velocity-lead-ahead vanguard glide (+850u IN FRONT of fastest Homeguard champs!)
                     u = max(0.0, min(1.0, (t - INTRO_GATE_PULLOUT_END_S) / (INTRO_EXIT_GLIDE_END_S - INTRO_GATE_PULLOUT_END_S)))
-                    gy = 2150.0 + 150.0 * u
+                    gy = 2180.0 + 160.0 * u
                     gfov = 45.0 + 1.0 * u
+                    fast_glide = True
+                    # Track ONLY the fastest 2-3 champions past the base gate (ignore slow fountain shoppers!)
                     advancing = [
                         (_dist(bp, INTRO_FOUNTAIN_NORM), _norm_to_world(bp))
                         for _, bp in blue_pos
-                        if _dist(bp, INTRO_FOUNTAIN_NORM) >= 0.05
+                        if _dist(bp, INTRO_FOUNTAIN_NORM) >= 0.08
                     ]
                     if advancing:
                         advancing.sort(key=lambda item: item[0], reverse=True)
-                        pack = [pt for _, pt in advancing[:4]]
-                        gx = sum(pt[0] for pt in pack) / len(pack)
-                        gz = sum(pt[1] for pt in pack) / len(pack)
-                        # Gentle forward lead along exit vector from fountain
+                        vanguard = [pt for _, pt in advancing[:3]]
+                        gx = sum(pt[0] for pt in vanguard) / len(vanguard)
+                        gz = sum(pt[1] for pt in vanguard) / len(vanguard)
+                        # Strong forward lead (+850u) along exit vector so champs sprint INTO frame,
+                        # never trailing behind empty base concrete!
                         vx_e, vz_e = gx - fx0, gz - fz0
                         elen = math.hypot(vx_e, vz_e)
                         if elen > 100.0:
-                            gx += 180.0 * (vx_e / elen)
-                            gz += 180.0 * (vz_e / elen)
+                            lead_u = 850.0
+                            gx = min(MAP_WORLD_SIZE - 1400.0, gx + lead_u * (vx_e / elen))
+                            gz = min(MAP_WORLD_SIZE - 1400.0, gz + lead_u * (vz_e / elen))
                     else:
-                        # Fallback diagonal exit glide while stacked base icons separate
-                        gx = 1350.0 + (3400.0 - 1350.0) * u
-                        gz = 1350.0 + (3400.0 - 1350.0) * u
-                    self._last_reason = "Opening intro · Base exit glide"
+                        # Proactive diagonal lead-ahead sweep while stacked fountain icons separate
+                        gx = 2350.0 + (4800.0 - 2350.0) * u
+                        gz = 2350.0 + (4800.0 - 2350.0) * u
+                    self._last_reason = "Opening intro · Homeguard vanguard glide"
 
-                self._send_world_pose(gx, gy, gz, gfov, t, force=is_first_intro_frame)
+                self._send_world_pose(gx, gy, gz, gfov, t, force=is_first_intro_frame, fast_glide=fast_glide)
                 return self.state(t)
 
         dwell = max(0.0, t - self._target_since_s)
@@ -1787,7 +1882,11 @@ class AutoCameraDirector:
             #   - Top/Mid 1v1: include opposing laner up to 0.145
             #   - Exclude routine farming JUNGLE unless actively ganking (<= 0.13 & closing/combat)
             is_bot_anchor = anchor_player.role in ("BOTTOM", "UTILITY")
-            r_max = BOT_2V2_FRAME_RADIUS if is_bot_anchor else LANING_FRAME_RADIUS
+            r_max = (
+                BOT_LV1_FRAME_RADIUS
+                if (is_bot_anchor and t <= LEVEL1_PREMINION_END_S)
+                else (BOT_2V2_FRAME_RADIUS if is_bot_anchor else LANING_FRAME_RADIUS)
+            )
             for pl in players:
                 if pl is anchor_player or pl.is_dead:
                     continue
@@ -1831,6 +1930,25 @@ class AutoCameraDirector:
                     w = 1.0 if d <= 0.12 else max(0.25, min(1.0, (r_max - d) / 0.035))
                     framed_pts.append(pp)
                     framed_weights.append(w)
+
+            # During Level-1 botlane brush setup (0:24 - 1:35), if only one team's bot duo is
+            # in frame so far, bias gently forward toward the 3 botlane lane brushes so viewers
+            # see the enemy duo walking into the brush ambush!
+            if (
+                is_bot_anchor
+                and t <= LEVEL1_PREMINION_END_S
+                and _dist(anchor_pos, BOT_LV1_BRUSH_CENTER_NORM) <= 0.25
+                and not any(
+                    _player_team(pl) != anchor_team
+                    and pl.role in ("BOTTOM", "UTILITY")
+                    and filt_by_sel.get(self._selection_key(pl)) is not None
+                    and _dist(anchor_pos, filt_by_sel[self._selection_key(pl)]) <= r_max
+                    for pl in players
+                    if not pl.is_dead
+                )
+            ):
+                framed_pts.append(BOT_LV1_BRUSH_CENTER_NORM)
+                framed_weights.append(0.38)
 
         # Mark ALL champions currently visible in this lane/cluster as shown so calm rotations
         # cycle cleanly across DIFFERENT lanes (Top -> Mid -> Bot) instead of bouncing inside one lane!

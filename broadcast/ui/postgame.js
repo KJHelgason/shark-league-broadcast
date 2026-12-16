@@ -445,6 +445,11 @@ function renderDebrief(pg, showFlow, config) {
       : `STATUS: ${String(showFlow.montage_status || 'IDLE').toUpperCase()}`
   );
 
+  // Background-preload montage clip 0 during Debrief so Scene_Montage opens with ZERO black flash!
+  if (montageOn && Array.isArray(showFlow.montage_clips) && showFlow.montage_clips.length) {
+    preloadMontageUrls(showFlow.montage_clips.slice(0, 2).map((c) => c?.url || c?.video_url));
+  }
+
   // 10-Player Stat Table (signature-cached!)
   const players = pg.players || [];
   const tableSig = JSON.stringify([
@@ -594,6 +599,49 @@ function ensureWaveformDom() {
   container.innerHTML = html;
 }
 
+const montagePreloadPool = new Map();
+
+function preloadMontageUrls(urls) {
+  const valid = (Array.isArray(urls) ? urls : [])
+    .filter((u) => isSafeMediaUrl(u))
+    .map((u) => String(u).trim());
+  const keep = new Set(valid.slice(0, 2));
+  // Release old preloaders outside the active lookahead window
+  for (const [u, v] of montagePreloadPool.entries()) {
+    if (!keep.has(u)) {
+      try {
+        v.pause();
+        v.removeAttribute('src');
+        v.load();
+      } catch {}
+      montagePreloadPool.delete(u);
+    }
+  }
+  for (const u of keep) {
+    if (montagePreloadPool.has(u)) continue;
+    try {
+      const pv = document.createElement('video');
+      pv.preload = 'auto';
+      pv.muted = true;
+      pv.playsInline = true;
+      pv.src = u;
+      pv.load();
+      montagePreloadPool.set(u, pv);
+    } catch {}
+  }
+}
+
+function clearMontagePreloadPool() {
+  for (const v of montagePreloadPool.values()) {
+    try {
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+    } catch {}
+  }
+  montagePreloadPool.clear();
+}
+
 function stopMontageMedia() {
   const audio = el('montageAudio');
   const video = el('montageVideo');
@@ -604,7 +652,7 @@ function stopMontageMedia() {
     audio.currentTime = 0;
   }
   if (video) {
-    video.classList.remove('has-src');
+    video.classList.remove('has-src', 'ready');
     try { video.pause(); } catch {}
     video.removeAttribute('src');
   }
@@ -848,6 +896,12 @@ function renderMontage(pg, showFlow, config) {
       videoPlayActive = true;
       video.muted = false;
       video.volume = 0.9;
+      video.preload = 'auto';
+      // Prefetch the NEXT clip in background while the current clip plays (zero black cut!)
+      if (highlights.length > 1) {
+        const nextClip = highlights[(idx + 1) % highlights.length];
+        preloadMontageUrls([nextClip?.video_url]);
+      }
       // Fallback for untrimmed raw OBS rolling buffers (/api/clips/...): seek to the action tail
       // at the end of the 45s replay buffer so viewers never sit through 35s of pre-fight laning!
       const needsTailSeek = Boolean(
@@ -855,21 +909,42 @@ function renderMontage(pg, showFlow, config) {
       );
       const desiredTailWindow = Math.max(7, Math.min(20, Number(activeClip.seek_from_end_s || activeClip.duration_s || 12)));
       video.dataset.tailStart = '0';
+      let awaitingTailSeek = false;
+      const revealDecodedVideo = () => {
+        if (activeVideoUrl !== clipVideoUrl) return;
+        video.classList.add('ready');
+        heroEl?.classList.add('video-playing');
+      };
+      // Keep Worlds highlight splash visible until the exact target frame is decoded (ZERO black flash!)
+      video.classList.remove('ready');
       video.onloadedmetadata = () => {
         if (needsTailSeek && Number.isFinite(video.duration) && video.duration > desiredTailWindow + 2.0) {
           const seekStart = Math.max(0, video.duration - desiredTailWindow);
           video.dataset.tailStart = String(seekStart);
-          try { video.currentTime = seekStart; } catch {}
+          awaitingTailSeek = true;
+          try { video.currentTime = seekStart; } catch { awaitingTailSeek = false; }
         }
+      };
+      video.onseeked = () => {
+        if (awaitingTailSeek) {
+          awaitingTailSeek = false;
+          revealDecodedVideo();
+        }
+      };
+      video.oncanplay = () => {
+        if (!awaitingTailSeek) revealDecodedVideo();
+      };
+      video.onplaying = () => {
+        if (!awaitingTailSeek) revealDecodedVideo();
       };
       video.src = clipVideoUrl;
       video.currentTime = 0;
       video.classList.add('has-src');
-      heroEl?.classList.add('video-playing');
       const vp = video.play();
       if (vp && typeof vp.catch === 'function') {
         vp.then(() => {
           if (unmuteBtn && !commsOn) unmuteBtn.classList.remove('visible', 'video-unmute-needed');
+          if (!awaitingTailSeek && video.readyState >= 2) revealDecodedVideo();
         }).catch(() => {
           // Browser autoplay blocked unmuted video — gracefully retry muted & show unmute button
           video.muted = true;
@@ -878,9 +953,10 @@ function renderMontage(pg, showFlow, config) {
               unmuteBtn.textContent = '🔊 CLICK TO UNMUTE CLIP';
               unmuteBtn.classList.add('visible', 'video-unmute-needed');
             }
+            if (!awaitingTailSeek && video.readyState >= 2) revealDecodedVideo();
           }).catch(() => {
             videoPlayActive = false;
-            video.classList.remove('has-src');
+            video.classList.remove('has-src', 'ready');
             heroEl?.classList.remove('video-playing');
           });
         });
@@ -888,13 +964,13 @@ function renderMontage(pg, showFlow, config) {
     } else if (!clipVideoUrl && activeVideoUrl !== null) {
       activeVideoUrl = null;
       videoPlayActive = false;
-      video.classList.remove('has-src');
+      video.classList.remove('has-src', 'ready');
       heroEl?.classList.remove('video-playing');
       try { video.pause(); } catch {}
       video.removeAttribute('src');
     } else if (!clipVideoUrl) {
       videoPlayActive = false;
-      video.classList.remove('has-src');
+      video.classList.remove('has-src', 'ready');
       heroEl?.classList.remove('video-playing');
     }
   }

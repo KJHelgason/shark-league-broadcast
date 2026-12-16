@@ -247,6 +247,9 @@ class InstantReplayController:
         self._media_ended_flag: bool = False
         self._launching: bool = False
         self._finishing: bool = False
+        self._preloading: bool = False
+        self._preloaded_fight_id: Optional[str] = None
+        self._preloaded_clip_path: Optional[str] = None
         self._last_obs_saved_path: Optional[str] = None
         self._last_obs_saved_wall: float = 0.0
         self._last_archive_save_wall: float = 0.0
@@ -687,6 +690,20 @@ class InstantReplayController:
                 self.state.status = "countdown"
                 self._countdown_end_s = t + self.COUNTDOWN_S
                 self.state.countdown_s = self.COUNTDOWN_S
+                # Pre-load & seek Replay_Media during the 3.0s countdown while still on Scene_Live
+                # so Scene_Replay opens immediately on the exact first decoded frame (ZERO black flash!).
+                if (
+                    hasattr(self.obs, "request")
+                    and not self._preloading
+                    and self._preloaded_fight_id != clip.fight_id
+                ):
+                    try:
+                        asyncio.get_running_loop().create_task(
+                            self._preload_replay_media(clip),
+                            name=f"preload-replay-{clip.fight_id}",
+                        )
+                    except RuntimeError:
+                        pass
         elif self.state.status == "countdown":
             if combat_intensity >= 0.35 or p_lull < 0.45:
                 # Action picked back up during countdown -> pause back to buffering
@@ -703,6 +720,84 @@ class InstantReplayController:
     # ------------------------------------------------------------------
     # OBS Execution Helpers
     # ------------------------------------------------------------------
+
+    async def _preload_replay_media(self, clip: _QueuedClip) -> bool:
+        """Warm Replay_Media decoder, seek to exact fight start, and pause BEFORE switching scenes.
+
+        Eliminates the black-screen / Frame-0 jump on Scene_Replay transitions by decoding
+        the target keyframe in GPU memory while Scene_Live is still on program!
+        """
+        if self._preloading:
+            return False
+        playable_path = self._resolve_playable_clip_path(clip.clip_path)
+        if not playable_path:
+            return False
+        self._preloading = True
+        try:
+            await self.obs.set_input_settings(
+                self.config.replay_media_input,
+                {
+                    "local_file": playable_path,
+                    "is_local_file": True,
+                    "speed_percent": self.config.replay_speed_pct,
+                    "restart_on_activate": False,
+                    "looping": False,
+                    "close_when_inactive": False,
+                    "clear_on_media_end": False,
+                    "hw_decode": True,
+                },
+            )
+            if hasattr(self.obs, "request"):
+                try:
+                    await self.obs.trigger_media_input_action(
+                        self.config.replay_media_input, "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_RESTART"
+                    )
+                except Exception:
+                    pass
+                media_dur_ms: Optional[int] = None
+                for _ in range(12):
+                    try:
+                        ms = await self.obs.request(
+                            "GetMediaInputStatus",
+                            {"inputName": self.config.replay_media_input},
+                            timeout=1.5,
+                        )
+                        if isinstance(ms, dict):
+                            dur = ms.get("mediaDuration")
+                            mstate = str(ms.get("mediaState") or "")
+                            if dur and int(dur) > 0:
+                                media_dur_ms = int(dur)
+                            if mstate == "OBS_MEDIA_STATE_PLAYING" and media_dur_ms:
+                                break
+                    except Exception:
+                        break
+                    await asyncio.sleep(0.08)
+
+                seek_ms = max(0, int(clip.seek_start_ms))
+                if media_dur_ms is not None and media_dur_ms > 0:
+                    max_seek = max(0, media_dur_ms - max(3000, int(clip.play_window_ms)))
+                    if seek_ms > max_seek:
+                        seek_ms = max_seek
+                    clip.seek_start_ms = seek_ms
+                    self.state.seek_start_ms = seek_ms
+                try:
+                    await self.obs.set_media_input_cursor(self.config.replay_media_input, seek_ms)
+                    await asyncio.sleep(0.14)
+                    await self.obs.trigger_media_input_action(
+                        self.config.replay_media_input, "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PAUSE"
+                    )
+                except Exception as exc:
+                    logger.debug("Replay preload seek/pause warning: %s", exc)
+                    return False
+                self._preloaded_fight_id = clip.fight_id
+                self._preloaded_clip_path = playable_path
+                return True
+            return False
+        except Exception as exc:
+            logger.debug("Replay preload warning: %s", exc)
+            return False
+        finally:
+            self._preloading = False
 
     async def _launch_replay(
         self, clip: _QueuedClip, t_game_s: float, *, manual: bool = False
@@ -758,22 +853,40 @@ class InstantReplayController:
         )
 
         try:
-            try:
-                await self.obs.set_input_settings(
-                    self.config.replay_media_input,
-                    {
-                        "local_file": playable_path,
-                        "is_local_file": True,
-                        "speed_percent": self.config.replay_speed_pct,
-                        "restart_on_activate": True,
-                        "looping": False,
-                        "close_when_inactive": True,
-                        "clear_on_media_end": False,
-                        "hw_decode": True,
-                    },
-                )
-            except Exception as exc:
-                logger.warning("OBS SetInputSettings warning: %s", exc)
+            is_real_obs = hasattr(self.obs, "request")
+            # Wait briefly if background countdown preload is finishing
+            if is_real_obs and self._preloading:
+                for _ in range(15):
+                    if not self._preloading:
+                        break
+                    await asyncio.sleep(0.06)
+
+            already_preloaded = bool(
+                is_real_obs
+                and self._preloaded_fight_id == clip.fight_id
+                and self._preloaded_clip_path == playable_path
+            )
+            if is_real_obs and not already_preloaded:
+                # Pre-load & seek BEFORE cutting to Scene_Replay (even on F10 manual force!)
+                already_preloaded = await self._preload_replay_media(clip)
+
+            if not already_preloaded:
+                try:
+                    await self.obs.set_input_settings(
+                        self.config.replay_media_input,
+                        {
+                            "local_file": playable_path,
+                            "is_local_file": True,
+                            "speed_percent": self.config.replay_speed_pct,
+                            "restart_on_activate": True,
+                            "looping": False,
+                            "close_when_inactive": False,
+                            "clear_on_media_end": False,
+                            "hw_decode": True,
+                        },
+                    )
+                except Exception as exc:
+                    logger.warning("OBS SetInputSettings warning: %s", exc)
 
             try:
                 await self.obs.set_current_scene_transition(self.config.stinger_transition)
@@ -786,61 +899,71 @@ class InstantReplayController:
                 except Exception:
                     pass
 
+            if already_preloaded:
+                # Unpause pre-decoded frame right as the Stinger cuts to Scene_Replay -> ZERO black flash!
+                try:
+                    await self.obs.trigger_media_input_action(
+                        self.config.replay_media_input, "OBS_WEBSOCKET_MEDIA_INPUT_ACTION_PLAY"
+                    )
+                except Exception as exc:
+                    logger.debug("Replay resume PLAY warning: %s", exc)
+
             try:
                 await self.obs.set_current_program_scene(self.config.scene_replay)
             except Exception as exc:
                 logger.warning("OBS SetCurrentProgramScene(Scene_Replay) warning: %s", exc)
 
-            # Wait briefly for OBS ffmpeg_source to open the MP4 (usually ~100-180ms)
-            # and clamp seek_ms against actual mediaDuration so short buffers never seek past EOF.
-            seek_ms = max(0, int(clip.seek_start_ms))
-            if hasattr(self.obs, "request"):
-                media_dur_ms: Optional[int] = None
-                for _ in range(10):
-                    try:
-                        ms = await self.obs.request(
-                            "GetMediaInputStatus",
-                            {"inputName": self.config.replay_media_input},
-                            timeout=1.5,
-                        )
-                        if isinstance(ms, dict):
-                            dur = ms.get("mediaDuration")
-                            cur = ms.get("mediaCursor")
-                            mstate = str(ms.get("mediaState") or "")
-                            if dur and int(dur) > 0:
-                                media_dur_ms = int(dur)
-                            if (
-                                mstate == "OBS_MEDIA_STATE_PLAYING"
-                                and media_dur_ms
-                                and cur is not None
-                                and int(cur) >= 80
-                            ):
-                                break
-                    except Exception:
-                        break
-                    await asyncio.sleep(0.08)
-                if media_dur_ms is not None and media_dur_ms > 0:
-                    max_seek = max(0, media_dur_ms - max(3000, int(clip.play_window_ms)))
-                    if seek_ms > max_seek:
-                        seek_ms = max_seek
-                        self.state.seek_start_ms = seek_ms
+            if not already_preloaded:
+                # Fallback path (MockOBSClient or if preload failed): seek cleanly after scene cut
+                seek_ms = max(0, int(clip.seek_start_ms))
+                if is_real_obs:
+                    media_dur_ms: Optional[int] = None
+                    for _ in range(10):
+                        try:
+                            ms = await self.obs.request(
+                                "GetMediaInputStatus",
+                                {"inputName": self.config.replay_media_input},
+                                timeout=1.5,
+                            )
+                            if isinstance(ms, dict):
+                                dur = ms.get("mediaDuration")
+                                cur = ms.get("mediaCursor")
+                                mstate = str(ms.get("mediaState") or "")
+                                if dur and int(dur) > 0:
+                                    media_dur_ms = int(dur)
+                                if (
+                                    mstate == "OBS_MEDIA_STATE_PLAYING"
+                                    and media_dur_ms
+                                    and cur is not None
+                                    and int(cur) >= 80
+                                ):
+                                    break
+                        except Exception:
+                            break
+                        await asyncio.sleep(0.08)
+                    if media_dur_ms is not None and media_dur_ms > 0:
+                        max_seek = max(0, media_dur_ms - max(3000, int(clip.play_window_ms)))
+                        if seek_ms > max_seek:
+                            seek_ms = max_seek
+                            self.state.seek_start_ms = seek_ms
 
-            # Seek cleanly with 1 automatic 250ms retry; NEVER abort or leave status stuck on error!
-            try:
-                await self.obs.set_media_input_cursor(self.config.replay_media_input, seek_ms)
-            except Exception as first_exc:
-                logger.debug("SetMediaInputCursor initial attempt failed (%s); retrying in 250ms", first_exc)
-                await asyncio.sleep(0.25)
                 try:
                     await self.obs.set_media_input_cursor(self.config.replay_media_input, seek_ms)
-                except Exception as retry_exc:
-                    logger.warning("SetMediaInputCursor retry warning (continuing playback): %s", retry_exc)
+                except Exception as first_exc:
+                    logger.debug("SetMediaInputCursor initial attempt failed (%s); retrying in 250ms", first_exc)
+                    await asyncio.sleep(0.25)
+                    try:
+                        await self.obs.set_media_input_cursor(self.config.replay_media_input, seek_ms)
+                    except Exception as retry_exc:
+                        logger.warning("SetMediaInputCursor retry warning (continuing playback): %s", retry_exc)
 
             # Anchor wall-clock playback timer right after seek settles & discard any stale EOF event
             self._play_started_wall = time.monotonic()
             if manual:
                 self._manual_launch_wall = self._play_started_wall
             self._media_ended_flag = False
+            self._preloaded_fight_id = None
+            self._preloaded_clip_path = None
             return True
         finally:
             self._launching = False
